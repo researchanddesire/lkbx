@@ -27,4 +27,6 @@ This directory contains STEP exports from the Lockbox Onshape document. Each fil
 
 ## Variants
 
+- `wrist-restraints/`: cuff dock and strap plate that turn the lockbox into a hub locking two soft wrist cuffs, with a screw-out emergency release (FreeCAD source, see its README).
+- `phone-vault/`: tall barred bottom housing that holds a phone or a cigarette pack (FreeCAD source, see its README).
 - `plug-lockout/`: bottom housing that locks away an appliance's wall plug, its cord leaving through a slot too narrow for the plug (FreeCAD source, see its README).

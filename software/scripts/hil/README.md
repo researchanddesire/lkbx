@@ -10,10 +10,10 @@ validation` pass without work. Each repository's `FIRMWARE_PATHS` in
 
 | Repositories | Staging and production suffixes | Physical coverage |
 | --- | --- | --- |
-| Open-Source-Chastity-Lockbox_LKBX | r2, r8 | Both 16 MB ESP32-S3 boards, verified R2/R8 PSRAM |
-| Open-Source-Deepthroat-Trainer_DTT | v1, v2 | 4 MB and 16 MB profiles; actual chip capacities recorded separately |
+| lkbx | r2, r8 | Both 16 MB ESP32-S3 boards, verified R2/R8 PSRAM |
+| dtt | v1, v2 | 4 MB and 16 MB profiles; actual chip capacities recorded separately |
 | OSSM | 4mb, 16mb | One ESP32, selected by measured capacity |
-| Open-Source-Wireless-Remote_RADR | existing staging/production aliases | Enrolled 16 MB R8 remote, application and LittleFS |
+| radr | existing staging/production aliases | Enrolled 16 MB R8 remote, application and LittleFS |
 
 OSSM retains its original development/staging/production aliases. Its restored
 Software tree comes from this repository's main firmware; staging hardware and
@@ -25,6 +25,10 @@ OSSM's 4 MB profiles use the standard 4 MB min_spiffs layout and size optimizati
 Measured capacity alone does not authorize a partition migration. A 16 MB fixture
 still carrying the older 4 MB table fails preflight until a separately reviewed,
 storage-preserving migration has been completed. Never relabel it as a 4 MB board.
+The one exception is the dual-lane OSSM below: release V1 jobs leave the reviewed
+4 MB OSSM table on it, and the next 16 MB write puts its own table back. Both
+tables keep NVS, otadata and app0 at the same offsets, the write verifies NVS
+byte for byte, and the OSSM stores nothing in its filesystem or coredump partitions.
 
 ## Interfaces and trust boundary
 
@@ -68,7 +72,10 @@ reading its factory MAC/chip/flash, and verifying PSRAM where relevant. The owne
 has authorized a 16 MB Trainer to exercise the 4 MB V1 image/partition profile.
 That V1 fixture must retain `flash_bytes: 16777216` and explicitly set
 `allow_larger_flash: true`; boot evidence still verifies the actual 16 MB chip.
-This is profile coverage, not evidence of testing a physically 4 MB chip. The
+This is profile coverage, not evidence of testing a physically 4 MB chip.
+The single enrolled 16 MB OSSM may set `allow_larger_flash: true` too. It stays
+the one `16mb` OSSM fixture (one capacity, one guard) and then serves both
+release lanes, `ossm:v1` and `ossm:v2`; PR runs still flash it as `16mb`. The
 exception is refused for every other product/variant or capacity. Missing, duplicate, ambiguous,
 or incompatible fixtures fail before writes. Every write rechecks chip, MAC,
 flash and PSRAM and reads the installed partition table. A different table
@@ -144,9 +151,198 @@ be under 5 s old, stream bench telemetry at 30 Hz or more, hold a verified stop
 path, report no fault, and be in `collision-only` mode with a verified handback,
 which lets the firmware home within the guard's hard-stop contact limits. The
 harness watches the guard throughout the run and fails it on any guard fault,
-latch or stale status. It never clears a latch or hands the motor back; a latched
-guard waits for human review. The guard's before/after state is
+latch or stale status. The guard's before/after state is
 `results/rs485-guard.json`, and the comment shows motor stills from camera 2.
+
+The rig's Radar is held in its ROM loader for the whole OSSM run. A running
+Radar connects to a booting OSSM over BLE and asks for a mode, which starts a
+second homing that the guard latches on. The run takes `radr.lock` with the
+usual PR precedence and holds the enrolled Radar before any OSSM is flashed or
+reset, checking its factory MAC; a Radar that cannot be held fails the run
+before any write. At the end, on every path, each OSSM is parked in its ROM
+loader first and the Radar is then reset into its application; if an OSSM cannot
+be parked, the Radar stays held. The timeline and `results.json` (`radar`) record
+each step, and `results/radar-hold.log` keeps the esptool output. A rig without
+an enrolled Radar skips the hold and says so in the log.
+
+The guard allows one homing (two hard-stop contacts, lower and upper) per homing
+session, and ends a session only after 10 seconds without motion. Two homings
+inside one session trip "Unexpected repeated hard-stop contact". Flashing leaves
+the OSSM in its loader; before its observed boot the run waits, for 30 seconds
+at most, until the guard reports no contacts and the carriage has been still for
+longer than that. The boot's homing is then the only one in its session. If the
+session never clears, the run fails before the reset.
+
+### Install the release queue worker
+
+Use the reviewed LKBX checkout as the source of the shared worker. Upgrade the
+local Test Bench agent with the matching Dashboard revision, then install the
+reviewed base harness. Enroll the USB fixtures before starting the worker. The
+queue endpoint needs a dedicated `FIRMWARE_VALIDATION_RIG_TOKEN` scoped to
+this rig and its deployment. Configure the same value at the console prompt
+below. The task stores it using the bench operator's Windows DPAPI account.
+The runner service can read only the short-lived admission receipt. Release
+claims, tokens and journals are private to the bench operator.
+
+```powershell
+# In the bench operator's elevated PowerShell, from the reviewed checkout
+.\software\scripts\hil\install-release-queue.ps1 -Track main
+```
+
+The task starts in the current session and on operator logon. It runs the
+launcher with `-ExecutionPolicy Bypass`, as the hardware workflow does, because
+Windows client editions default to the Restricted policy. Before cutover it sends an empty-lane heartbeat and cannot reserve jobs. At idle it
+polls every 15 seconds. Inspect `RAD Firmware Validation Queue` in Task
+Scheduler and check **Firmware validation** in the admin dashboard for its
+heartbeat and enrolled variants. An OSSM candidate that can emit the required physical evidence may boot on the fixture
+only when its enrolled factory ID is in the operator-owned JSON array
+`C:\rad-hil\release-worker\motion-devices.json`. Independent guard monitoring,
+its verified stop path and its verified handback remain required.
+The operator can also pause release testing per product with the JSON array
+`C:\rad-hil\release-worker\release-families.json`, for example `["radr"]`,
+naming the families that may run (`lkbx`, `dtt`, `ossm`, `radr`). Without the file
+every family runs. A claimed release job for a family not listed ends blocked,
+before any download, lock, flash or other hardware step, with "Release testing for
+<Product> is paused on this rig (operator setting)". A file that is not such an
+array blocks every release job and names the problem; it never allows everything.
+PR jobs and the advertised lanes are unchanged. The worker reads both files when it
+starts, so restart `RAD Firmware Validation Queue` after changing either.
+The worker checks the SHA-256 of the published application and whether it can emit the required release health records before claiming operator control. On supported binaries it verifies flash readback, resets the enrolled board, and observes the exact running image and continuing application/network progress for 180 seconds. A serial identity reply or a BLE connection alone cannot qualify a release. Missing instrumentation, incomplete coverage and disconnected fixtures are
+visible in the queue. No run can certify another board or another binary.
+
+Ordinary production images print one always-on health line, `<PREFIX>_HEALTH {json}`:
+`boot` (identity), network events, and a `heartbeat` at most every 5 seconds with
+`main_menu` and `menu_age_ms`. `release_health.py` picks the product's production
+observer when the image contains its `boot` and `heartbeat` records (the Lockbox:
+also its network records), before falling back to the staging-only `RAD_HEALTH`
+observer. Readiness needs these events before the 180-second soak, and a repeat
+of any of them during the soak fails the run:
+
+| Product | Prefix | Before the soak |
+| --- | --- | --- |
+| lkbx | `LKBX_HEALTH` | `wifi_connected`, `mqtt_connected` (production broker) |
+| ossm | `OSSM_HEALTH` | `wifi_connected`, `mqtt_connected` (production broker), heartbeat `hat` and `homed` for the case |
+| dtt | `DTT_HEALTH` | `wifi_connected`, `cloud_ok` (the app's own `/health-check`) |
+| radr | `RADR_HEALTH` | `wifi_connected` |
+
+A damaged record (cut by the reset, merged with the ROM banner, or split by
+another writer) never counts as evidence and never starts or extends a deadline.
+Before this boot's record, damaged records and the previous boot's records are
+ignored. After it, more than five damaged records fail the run; fewer are counted
+in the soak check.
+
+A board that booted the candidate and kept sending heartbeats on time (uptime
+advancing, no reset, fault or identity mismatch) but never became ready within
+180 seconds is **blocked**, not failed: the cause is its environment, such as a
+rig Lockbox whose device key production does not accept. The detail names what
+never arrived, for example "Readiness not reached in 180 s: production MQTT never
+connected; main menu never reached (heartbeats continued)"; OSSM details start
+with the HAT case. A reset, panic, watchdog or brownout, an identity mismatch, a
+heartbeat gap over 20 seconds, uptime that stops, no heartbeat at all, readiness
+lost or a reconnect during the soak, and repeated damaged records still fail.
+
+Every OSSM release job runs two cases on the enrolled board, and passes only if
+both pass. Every OSSM boot that homes gets a guard homing session of its own (see
+"OSSM RS-485 interlock"): before it the OSSM is parked in its ROM loader and the
+worker waits until the guard's session is empty, and after it the OSSM is parked
+again. That covers the bench's probe and flash, which start from a parked board
+and are parked right after. Each case then:
+
+- boots the OSSM only to store its HAT setting: `hat auto` or `hat off` is sent
+  the moment the console starts, until the OSSM acknowledges it with
+  `RAD_HAT {"mode":...,"applies":"next_boot"}`. Only a reply naming the requested
+  mode counts; a refused write adds `error` and names the unchanged mode, and is
+  retried. The OSSM is parked at once, before or while its homing starts;
+- waits for the guard's session to clear again and checks the guard;
+- resets the OSSM and observes boot, homing and the soak. That homing is the
+  only one in its session, and the evidence counts its contacts (two expected).
+
+The cases:
+
+1. **With HAT**: `hat auto`. The guard polls the servo, so the HAT only listens
+   and motion stays on STEP/DIR, as in PR runs. Boot reports `hat_mode` `auto`;
+   heartbeats need `hat: true` and `homed: true`, and a HAT that takes the bus fails.
+2. **No HAT**: `hat off`. The OSSM never transmits on RS-485 and homes on its own
+   current sensor. Boot reports `hat_mode` `off`; heartbeats need `hat: false`
+   and `homed: true`.
+
+The rig's Radar is kept away from the OSSM for the whole job. A running Radar
+connects to a booting OSSM over BLE and asks for a mode, which starts a second
+homing that the guard latches on. Before the OSSM is probed, flashed or reset,
+the worker takes `radr.lock` (it never preempts a holder), stops bench monitoring
+of the Radar and holds the enrolled Radar in its ROM loader, checking that it
+answers with its factory MAC. The Radar stays there through both cases and the
+restore. On every path out the OSSM is then parked in its ROM loader (checking
+its factory MAC) and the Radar is reset into its application and monitored
+again; if the OSSM cannot be parked, the Radar stays held. A parked OSSM is not
+handed back to bench monitoring, which could reset it. If the Radar is not enrolled, its lock is held or it cannot be held,
+the OSSM job is blocked before anything moves. The evidence lists "Radar held in
+its bootloader so it cannot connect to the OSSM", "OSSM parked in its bootloader
+before the Radar was released" and whether the Radar was released.
+
+Afterwards, including after a failure, the worker sends `hat auto`, resets and
+waits for the homed boot. If the guard is not ready at that point it never
+resets the board: it parks the OSSM in its ROM loader and reports the job
+blocked. The evidence lists each case's checks ("With HAT: ...", "No HAT: ...")
+and whether HAT detection was restored. An image without `OSSM_HEALTH` or the
+serial HAT switch is blocked before anything is written. The OSSM is never run as
+RS-485 bus master with serial motion (a HAT without the guard); that mode is not
+qualified. A V1 job on the 16 MB board expects boot `variant` `4mb`, as a DTT
+V1 job on its 16 MB board expects `v1`; the board's identity keeps its measured capacity.
+The flash request sends `allowLargerFlash` (and the older `allowDttV1On16Mb`)
+only for such smaller-flash lanes.
+
+Each release job keeps its redacted serial logs (the same `safe_line` filter as
+PR runs, which keeps production and `main` health records) and the OSSM's
+`rs485-guard.json` in `C:\rad-hil\release-worker\<release id>\`.
+The published artifacts are downloaded by their immutable production URLs;
+the worker does not require the optional Test Bench catalog credential.
+
+**Cutover.** Install the worker first and confirm it polls. Roll out the hosted
+admission workflows and default-branch reconciliation workflows in all four firmware repositories. Set the repository variable `FIRMWARE_VALIDATION_QUEUE_ENV=production` in all four, drain existing PR
+hardware jobs, then enable physical admission by creating the marker below.
+The worker checks the authenticated reservation and creates a fresh receipt.
+The approved GitHub wrapper waits for its exact identity. A stale receipt or
+a rerun with a different attempt cannot initiate a flash.
+
+```powershell
+New-Item -ItemType File 'C:\rad-hil\release-admission\enabled'
+```
+
+**Rollback.** Drain the current physical run and its reservation. Disable the
+hosted waiters by clearing the repository variable in all four repositories, stop the idle scheduled task, then remove only the `enabled`
+marker to restore the earlier PR-only behavior. Keep the private journal if a
+lease is still open. Reconcile interrupted runs and their evidence before
+retrying. Keep only one queue environment active per physical rig.
+
+### Shared queue and fixture ownership
+
+The dashboard orders PR and release jobs together. Critical jobs can move ahead
+of queued jobs. A started run keeps its fixture until cleanup and no queue
+reorder interrupts a flash. After queue cutover, the installed launcher
+checks a fresh host receipt for the exact repository, run, attempt and SHA.
+Manual bench sessions still yield to a reviewed PR. The release queue uses
+the same fixture locks as the PR harness and protects a started release run
+from watchdog preemption.
+
+- **Fixture.** `rig_lock` records its holder in `<lock>.holder`. A pull-request
+  run that finds a fixture taken leaves `<lock>.preempt` and waits up to five
+  minutes. The rig watchdog (`C:\rad-hil\watchdog`, scheduled task
+  `RAD Rig Watchdog`) terminates a preemptible manual holder. PR and release jobs mark
+  their owned fixture as protected. Manual sessions must hold the fixture
+  through `rig_lock` and expect to be stopped.
+- **Guard.** When the OSSM guard is missing, latched or not handed back, the run
+  first holds every OSSM in its ROM loader, so none sends pulses, then leaves
+  `locks\ossm-guard.request`. The watchdog starts a missing guard. The guard
+  checks that the motor is idle, healthy and between its measured stops, moves
+  it slowly to mid-rail, hands it back and clears its latch. It refuses, and the
+  run fails before any write, if those checks fail.
+- **Record.** The fault that was cleared stays in the guard's `events.jsonl` and
+  `latch.cleared.json`, in `results/rs485-guard.json`, and in the "Before
+  flashing" line of the PR comment.
+
+The firmware's own stop latch on a guarded bus is not stored, so the reset that
+follows flashing clears it.
 
 ## Installation and runner migration
 
@@ -173,7 +369,8 @@ guard waits for human review. The guard's before/after state is
    lock directories; grant read/execute access to the harness and fixture.
 5. Hardware jobs do not cancel in-progress flashing. One worker serializes jobs
    across repositories; OS locks additionally cover shared product families and
-   the legacy Lockbox `C:\lkbx-hil\fixture.lock`. Within a job both required
+   the legacy Lockbox `C:\lkbx-hil\fixture.lock`, and a pull-request run takes
+   them from a bench session (see above). Within a job both required
    variants flash and observe in parallel. A killed flash is a failure and needs
    explicit recovery; it never becomes a passing run on retry.
 6. Run real PRs against both persistent branches for each product, plus a
