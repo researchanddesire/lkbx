@@ -210,8 +210,9 @@ void LKBX::answerChasterAsk(const AskAnswer &answer) {
 
     // Opens at the end of the timer. The deadline, a freeze and a pending
     // offer are checked again before the motor moves. acceptNaturalUnlock
-    // records the session as completed, so it runs only for a question
-    // still waiting.
+    // accepts the unlock that the Unlock event then carries out; the session
+    // is stored as finished only once the paddle has opened
+    // (utils/naturalUnlock.h). It runs only for a question still waiting.
     auto unlockIfStillReady = [this]() {
         switch (unlockGrantStep(sm->is("locked.asking"_s),
                                 sm->is("locked.asking"_s) &&
