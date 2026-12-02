@@ -57,6 +57,19 @@ jobs:
       - name: Scan software and retained history
         run: python software/scripts/check_software.py --history
 
+  rig-health:
+    # The Test Rig's own watchdogs are Windows PowerShell 5.1 scripts, so they are tested on Windows.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: Test the Test Rig health watchdogs
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File software/scripts/rig-health/Test-RigHealth.ps1
+
   repository-secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -400,6 +400,16 @@ When editing any `hardware/<product>/bom.csv`, follow the RAD BOM standard (fixe
 - Keep Wi-Fi credentials, fixture identities, and raw device logs outside the repository.
 - A missing device or incomplete three-minute observation must fail validation.
 
+## Test Rig host health
+
+- `software/scripts/rig-health/` is the only source of the watchdogs that keep the shared Test Rig itself up (see its `README.md`): four SYSTEM scheduled tasks named `RAD Rig Health ...` that keep it on Wi-Fi and the tailnet, relieve memory pressure, clean the system drive by retention rules and put each other back. They serve every firmware product; do not copy them into the other repositories.
+- Install or update from a reviewed checkout with `Install-RigHealth.ps1` (elevated); it installs to `C:\rad-hil\rig-health`. Run `Test-RigHealth.ps1` on the rig's Windows PowerShell 5.1 first. The directory is outside the firmware directory and the validation tooling, so a change needs no build or hardware run.
+- The watchdogs never open a serial port, take a fixture lock, talk to a device or touch the RS-485 guard, and that must stay so. A hardware job in progress (a live `*.holder`, a fresh `*.preempt`, `Runner.Worker`, a release job on file) blocks a restart of Windows and makes cleanup rules marked `skipWhenBusy` wait.
+- Restarting Windows is the last rung of the network ladder and is off by default (`network.allowReboot`): a restart boots every device on the rig, and the OSSM must not boot or home without a fresh guard.
+- The janitor removes only what a rule in `disk.rules` names and never anything matched by `disk.neverDelete`. Add a new evidence or build location as a rule; a new location that must survive goes in `neverDelete`. Never clean the rig's drive by hand-written `Remove-Item` loops.
+- Host values (Wi-Fi profile, adapter, extra rules, expendable programs) live only in `C:\rad-hil\rig-health\config.json` on the rig. Set `maintenance.flag` there while working on the rig's network or disks and remove it afterwards.
+- A rig that "dropped off Wi-Fi" may have stopped altogether: read `state\events.jsonl` and the System event log (Kernel-Power 41, BugCheck 1001) before blaming the network. `README.md` there lists what to check.
+
 ## Development display capture
 
 - Development builds expose the read-only USB `screen` command; staging and production omit it.
