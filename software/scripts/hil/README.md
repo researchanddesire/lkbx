@@ -95,7 +95,8 @@ seconds, followed by 180 continuous seconds measured by both host time and devic
 uptime. A heartbeat gap over 20 seconds, stalled progress, network loss, reset,
 panic, watchdog, brownout or serial error fails permanently. There is no crash
 retry or restarted observation window. Keep Lockboxes unlocked and all devices
-idle before starting. No test issues motion/lock commands.
+idle before starting. No test issues lock commands, and only the OSSM play
+phase issues motion commands (see the OSSM repository's copy of this README).
 
 ## Provisioning and evidence
 
