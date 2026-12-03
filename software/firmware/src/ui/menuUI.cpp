@@ -203,14 +203,14 @@ void compose(int rawCurrentOption, int numOptions, const MenuItem* options) {
     }
 }
 
-void blitTo(Adafruit_ST7789& display) {
-    if (!sMenuCanvas.isValid()) return;
+bool blitTo(Adafruit_ST7789& display) {
+    if (!sMenuCanvas.isValid()) return false;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        ui::fastBlit(display, 0, Display::StatusbarHeight, sMenuCanvas.buffer(),
-                     kCanvasWidth, kCanvasHeight);
-        xSemaphoreGive(displayMutex);
-    }
+    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return false;
+    ui::fastBlit(display, 0, Display::StatusbarHeight, sMenuCanvas.buffer(),
+                 kCanvasWidth, kCanvasHeight);
+    xSemaphoreGive(displayMutex);
+    return true;
 }
 
 void drawDirect(Adafruit_ST7789& display, int rawCurrentOption, int numOptions,

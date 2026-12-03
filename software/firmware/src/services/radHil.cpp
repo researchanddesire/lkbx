@@ -47,6 +47,8 @@ extern "C" esp_err_t esp_crt_bundle_attach(void *conf);
 #if ESP_IDF_VERSION_MAJOR >= 5
 #include <esp_mac.h>
 #endif
+#include "radPerf.h"
+#include "radPerfTasks.h"
 
 namespace {
 // Arduino 2's log_printf uses the ROM character writer, bypassing the serial
@@ -247,6 +249,9 @@ void observeTask(void*) {
             WiFi.SSID() == "IoT_PHB" ? "true" : "false", WiFi.localIP().toString().c_str(),
             internet ? "true" : "false", static_cast<unsigned long>(sampled-lastNetworkMs),
             static_cast<unsigned long>(disconnects.load(std::memory_order_relaxed)));
+        // Memory, frame rates and task stacks, after the heartbeat has gone
+        // out: its line buffer and this report's are never on the stack together.
+        radPerfReport(bootId, radPerfTasks, sizeof(radPerfTasks) / sizeof(radPerfTasks[0]));
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 }

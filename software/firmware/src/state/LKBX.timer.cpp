@@ -6,6 +6,7 @@
 #include "LockboxDuration.h"
 
 #include "Fonts/FreeSans9pt7b.h"
+#include "services/radPerf.h"
 #include "ui/Animation.h"
 #include "utils/clearDisplay.h"
 #include "utils/memory.h"
@@ -204,11 +205,18 @@ void drawTimerConfigTask(void *pvParameters) {
         timerCanvas->setTextColor(ST77XX_WHITE);
         timerCanvas->println(durationString);
 
-        if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            ui::fastBlit(lkbx->display, Display::WIDTH / 2 - 64,
-                         Display::HEIGHT / 2 - 64 + Display::StatusbarHeight,
-                         timerCanvas->getBuffer(), 128, 128);
-            xSemaphoreGive(displayMutex);
+        {
+            // One dial frame for the Test Rig's frame count
+            // (services/radPerf.h): the wait for the display and the push.
+            RadPerfDraw draw;
+            if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+                ui::fastBlit(lkbx->display, Display::WIDTH / 2 - 64,
+                             Display::HEIGHT / 2 - 64 + Display::StatusbarHeight,
+                             timerCanvas->getBuffer(), 128, 128);
+                xSemaphoreGive(displayMutex);
+            } else {
+                draw.cancel();
+            }
         }
 
         lkbx->duration = duration;

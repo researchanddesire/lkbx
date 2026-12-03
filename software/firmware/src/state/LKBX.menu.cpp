@@ -1,5 +1,6 @@
 #include "LKBX.h"
 #include "services/radHil.h"
+#include "services/radPerf.h"
 
 #include "services/tasks.h"
 #include "services/hardwareHealth.h"
@@ -72,11 +73,16 @@ void drawMenuTask(void *pvParameters) {
             continue;
         }
 
-        if (useCanvas) {
-            MenuUI::compose(value, numItems, items);
-            MenuUI::blitTo(lkbx->display);
-        } else {
-            MenuUI::drawDirect(lkbx->display, value, numItems, items);
+        {
+            // One menu frame, composed and sent, for the Test Rig's frame
+            // count (services/radPerf.h).
+            RadPerfDraw draw;
+            if (useCanvas) {
+                MenuUI::compose(value, numItems, items);
+                if (!MenuUI::blitTo(lkbx->display)) draw.cancel();
+            } else {
+                MenuUI::drawDirect(lkbx->display, value, numItems, items);
+            }
         }
 
         lastEncoderValue = value;

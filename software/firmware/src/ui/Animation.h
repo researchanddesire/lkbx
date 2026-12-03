@@ -83,7 +83,8 @@ const uint16_t* composeFrame(const uint16_t* frame, int pixelCount,
 void fastBlit(Adafruit_ST7789& display, int x, int y, const uint16_t* src,
               int width, int height);
 
-void blitFrame(Adafruit_ST7789& display, int x, int y, const uint16_t* src,
+// Takes displayMutex. False when the display was busy and nothing was sent.
+bool blitFrame(Adafruit_ST7789& display, int x, int y, const uint16_t* src,
                int width, int height, PostBlitFn afterBlit = nullptr,
                void* afterBlitContext = nullptr);
 
