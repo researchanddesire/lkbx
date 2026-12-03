@@ -7,6 +7,7 @@
 #include "services/serverOnline.h"
 #include "ui/Animation.h"
 #include "utils/breakTiming.h"
+#include "utils/chasterAsk.h"
 #include "utils/psram.h"
 
 static constexpr int kBreakCanvasWidth = 170;  // Display::WIDTH - 150
@@ -28,8 +29,10 @@ static bool ensureBreakCanvasAllocated() {
     return breakCanvas != nullptr && breakCanvas->getBuffer() != nullptr;
 }
 
-void startBreakTimerTask(void *pvParameters) {
-    LKBX *plkbx = (LKBX *)pvParameters;
+// The break page's work. Its strings are freed when it returns; declared in
+// the task function they never would be, because vTaskDelete does not return
+// (see LKBX::runUnlockTimer).
+static void runBreakTimer(LKBX *plkbx) {
     auto isInCorrectState = [](LKBX *lkbx) {
         // Add any states that you want to support here.
         return lkbx->sm->is("locked.break"_s);
@@ -46,6 +49,14 @@ void startBreakTimerTask(void *pvParameters) {
     uint64_t breakMax = 0;
     uint64_t lockEnd = 0;
     int64_t timeRemaining = 0;
+    // On a Chaster session the box's own deadline ends nothing: Chaster, the
+    // keyholder or the wearer ends the break.
+    bool chasterControlled = false;
+
+    // Whether the break page is still up. Read before the preferences are
+    // taken, so this task never waits on the state machine while holding
+    // them.
+    const bool onBreakPage = isInCorrectState(plkbx);
 
     // Check if we're resuming from a previous break (after wake-up from sleep)
     // or starting a new break.
@@ -57,6 +68,8 @@ void startBreakTimerTask(void *pvParameters) {
             preferences.getULong64(Keys::Session::breakStart, 0);
         breakMax = preferences.getULong64(Keys::Session::breakMax, 0);
         lockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
+        chasterControlled =
+            preferences.getBool(Keys::Session::chasterControlled, false);
 
         // Resume a previously-started break regardless of whether its window has
         // already elapsed. If it's late, timeRemaining goes negative below and the
@@ -67,18 +80,23 @@ void startBreakTimerTask(void *pvParameters) {
         if (shouldResumeBreak(wasActiveBreak, savedBreakStart)) {
             breakStart = savedBreakStart;
             ESP_LOGD(BREAK_TIMER_TAG, "Resuming break from %llu", breakStart);
-        } else {
+        } else if (onBreakPage) {
             // Start new break - persist the start time and set active flag
             breakStart = currentDatetimeMs;
             preferences.putULong64(Keys::Session::breakStart, breakStart);
             preferences.putBool(Keys::Session::isActiveBreak, true);
             ESP_LOGD(BREAK_TIMER_TAG, "Starting new break at %llu", breakStart);
+        } else {
+            // The break page was left before this task ran, and leaving it
+            // removed the break's record. Writing one now would leave a
+            // record with no break, which the next restart would resume.
+            breakStart = currentDatetimeMs;
         }
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
 
-    if (breakStart == 0) {
+    if (breakStart == 0 && onBreakPage) {
         breakStart = currentDatetimeMs;
         ESP_LOGW(BREAK_TIMER_TAG, "breakStart was 0 after init, using %llu",
                  breakStart);
@@ -94,13 +112,12 @@ void startBreakTimerTask(void *pvParameters) {
 
     // Expiry ends a normal break by re-locking into Ready to unlock. A pending
     // dashboard break-end request still waits for the wearer's acceptance.
-    if (isTimeSynced && isLockWindowOver(lockEnd, currentDatetimeMs) &&
+    if (breakEndsAtLockWindow(chasterControlled, isTimeSynced, lockEnd,
+                              currentDatetimeMs) &&
         plkbx->sm->process_event(TimerExpired{})) {
         ESP_LOGW(BREAK_TIMER_TAG,
                  "Lock window ended (lockEnd=%llu) -- ready to unlock",
                  lockEnd);
-        TaskHandles::breakTimer = nullptr;
-        vTaskDelete(nullptr);
         return;
     }
 
@@ -126,6 +143,8 @@ void startBreakTimerTask(void *pvParameters) {
             breakMax = preferences.getULong64(Keys::Session::breakMax, 0);
             //            breakMax = 1000 * 30;  // 30 seconds.
             lockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
+            chasterControlled =
+                preferences.getBool(Keys::Session::chasterControlled, false);
             const bool requested = preferences.getString(Keys::Session::lockState, "") == Str::Protocol::BREAK_ENDING;
             String requestedBy = preferences.getString(Keys::Session::requestedBy, "");
             if (requestedBy.isEmpty()) requestedBy = "Your dashboard";
@@ -146,7 +165,8 @@ void startBreakTimerTask(void *pvParameters) {
             endRequested = requested;
         }
 
-        if (isTimeSynced && isLockWindowOver(lockEnd, currentDatetimeMs) &&
+        if (breakEndsAtLockWindow(chasterControlled, isTimeSynced, lockEnd,
+                                  currentDatetimeMs) &&
             plkbx->sm->process_event(TimerExpired{})) {
             ESP_LOGW(BREAK_TIMER_TAG,
                      "Lock window ended mid-break (lockEnd=%llu) -- ready to unlock",
@@ -223,7 +243,10 @@ void startBreakTimerTask(void *pvParameters) {
 
         vTaskDelay(250 / portTICK_PERIOD_MS);
     }
+}
 
+void startBreakTimerTask(void *pvParameters) {
+    runBreakTimer(static_cast<LKBX *>(pvParameters));
     TaskHandles::breakTimer = nullptr;
     vTaskDelete(nullptr);
 }
@@ -259,10 +282,10 @@ void LKBX::startBreakTimer() {
         xSemaphoreGive(preferencesMutex);
     }
 
-    xTaskCreatePinnedToCore(startBreakTimerTask, Tasks::breakTimer.name,
-                            Tasks::breakTimer.stackSize, this,
-                            Tasks::breakTimer.priority,
-                            &TaskHandles::breakTimer, Tasks::breakTimer.core);
+    // Without the task the break page never draws and the break never ends
+    // by itself. The box is open meanwhile; End Break still re-locks it.
+    startTaskWithRetry(startBreakTimerTask, Tasks::breakTimer, this,
+                       &TaskHandles::breakTimer);
 }
 void LKBX::checkBreakCooldown() {
     if (sm->is("locked.breakCooldown"_s) &&
@@ -341,6 +364,13 @@ void LKBX::startBreakPreflight() const {
             return;
         case BreakPreflight::ALLOWED:
             break;
+    }
+
+    // Chaster decides a break on a session it controls. The box's own rules
+    // passed, so ask the dashboard; it opens only on a granted answer.
+    if (isChasterSession()) {
+        sm->process_event(Error{.error = ErrorT::ASK_CHASTER});
+        return;
     }
 
     sm->process_event(Break{});

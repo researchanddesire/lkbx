@@ -6,6 +6,9 @@
 
 #include <boost/sml.hpp>
 
+#include <atomic>
+#include <mutex>
+
 #include "../constants/LogTags.h"
 #include "../constants/Pins.h"
 #include "../services/ina.h"
@@ -14,6 +17,7 @@
 #include "../services/serverOnline.h"
 #include "../services/tasks.h"
 #include "../services/wm.h"
+#include "services/deviceIdentity.h"
 #include "../utils/RecusiveMutex.h"
 #include "../utils/StateLogger.h"
 #include "../utils/clockCorrection.h"
@@ -26,12 +30,26 @@
 #include "motor/Motor.h"
 #include "structs/Action.h"
 #include "structs/MenuItem.h"
+#include "tasks/TaskStart.h"
 #include "utils/breakTiming.h"
+#include "utils/chasterAsk.h"
+#include "utils/countdownWatch.h"
+#include "utils/decisionReport.h"
+#include "utils/emergencyReport.h"
+#include "utils/emergencyStore.h"
 #include "utils/getPairingCode.h"
+#include "utils/heldLock.h"
+#include "utils/lockMenuCountdown.h"
 #include "utils/lockedReport.h"
+#include "utils/logBacklog.h"
+#include "utils/missingTask.h"
+#include "utils/naturalUnlock.h"
 #include "utils/normalizeOption.h"
+#include "utils/psram.h"
 #include "utils/savedTimerSleep.h"
+#include "utils/stateRead.h"
 #include "utils/stringFormat.h"
+#include "utils/unsentReport.h"
 
 namespace sml = boost::sml;
 
@@ -64,7 +82,54 @@ class LKBX {
     void drawBreakCooldown(bool initial);
     void checkBreakCooldown();
     uint32_t breakCooldownUpdatedMs = 0;
+    // A Chaster session asks the dashboard before a break or an unlock. The
+    // question runs on the delay task, one step per pass (LKBX.chaster.cpp).
+    void startChasterAsk();
+    void serviceChasterAsk();
+    void answerChasterAsk(const AskAnswer &answer);
+    // A plain page: a heading, a few lines and its buttons.
+    void drawNotice(const char *title, const String &body, const Action &right,
+                    const Action &left);
+    void drawAskAnswer();
+    // The newest question: its number and what it asks (nextAskOrder). Only
+    // the newest question may answer; an older one's result is dropped.
+    std::atomic<uint32_t> askOrder{kNoAskOrder};
+    // What the box is asking, set by the transition into "locked.asking".
+    AskAction askAction = AskAction::UNLOCK;
+    // The answer and why Chaster refused, as the dashboard worded it. Written
+    // by the asking task just before it reports the answer, read by the page
+    // it leads to.
+    AskOutcome askOutcome = AskOutcome::UNANSWERED;
+    char askReason[kAskReasonBytes] = "";
+    // Which heading the held-session page was last drawn with, so a freeze
+    // that turns into an unlock hold (or back) repaints it.
+    volatile bool heldPageShowsWaiting = false;
+    // The state read from the dashboard runs on the delay task too, one step
+    // per pass (LKBX.wifi.cpp, utils/stateRead.h). confirmServerClear asks
+    // for it.
+    void serviceStateRead();
+    StateRead stateReadPlan;
+    bool onLockMenuPage() const;
+    // Whether the lock menu must run the countdown (utils/lockMenuCountdown.h).
+    bool lockMenuNeedsCountdown() const;
+    // A locked timer must have its countdown task (LKBX.cpp).
+    void restoreUnlockTimer();
+    std::mutex unlockTimerStart;
+    uint32_t unlockTimerCheckedMs = 0;
+    bool unlockTimerMissing = false;
+    // While that task cannot be created, the delay task watches the deadline
+    // in its place (utils/countdownWatch.h). Set by restoreUnlockTimer on the
+    // activity log task, read by the delay task.
+    void serviceCountdownWatch();
+    std::atomic<bool> countdownNeedsWatch{false};
+    uint32_t countdownWatchedMs = 0;
+    // A menu page must have its task too (LKBX.menu.cpp,
+    // utils/missingTask.h).
+    void restoreMenu();
+    std::mutex menuTaskStart;
+    MissingTask menuWatch;
     void checkOfferedLock();
+    void repeatDecisionReport(const char *state, const String &sessionId);
     uint32_t offerStartedMs = 0;
     String offerSessionId;
     uint32_t decisionPublishedMs = 0;
@@ -74,6 +139,7 @@ class LKBX {
     void startWifiConnection();
     void startMqttConnection();
     static void startMqttConnectionTask(void *pvParameters);
+    static void runMqttConnection(LKBX *plkbx);
     void calibrate();
     void calibrateButton();
     static void calibrateTask(void *pvParameters);
@@ -116,6 +182,13 @@ class LKBX {
             auto startDelay = [](LKBX &) { delayTimeout = 2000; };
             auto startPreflight = [](LKBX &o) { o.startPreflight(); };
             auto startUnlockTimer = [](LKBX &o) { o.startUnlockTimer(); };
+            // The lock menu keeps the countdown of the page it was opened
+            // from. Coming back from a page that ends it (the break pages,
+            // the emergency page, an answer from Chaster) it is started
+            // again, so the menu still moves on at the deadline.
+            auto resumeUnlockTimer = [](LKBX &o) {
+                if (o.lockMenuNeedsCountdown()) o.startUnlockTimer();
+            };
             auto startUpdate = [](LKBX &o) { o.startUpdate(); };
             auto startDeferredServices = [](LKBX &o) {
                 o.startDeferredServices();
@@ -154,8 +227,14 @@ class LKBX {
                 return [message](LKBX &o) { o.sendMessage(message); };
             };
 
-            auto saveDuration = [](LKBX &o) {
-                saveLocalLockTimerDuration(o.duration);
+            // A local timer locks only once its end is saved. The guard saves
+            // it, and refuses the press when the page never showed a duration
+            // or the end could not be stored (LocalTimerTransitions.inc).
+            auto saveLocalTimer = [](LKBX &o) {
+                return saveLocalLockTimerDuration(o.duration);
+            };
+            auto showTimerUnavailable = [](LKBX &o) {
+                o.drawTimerUnavailable();
             };
 
             auto drawLoadingScreen = [](const char *title,
@@ -186,10 +265,16 @@ class LKBX {
                 };
             };
 
-            auto drawWifiSetupQR = [](LKBX &o) {
+            // Draws the Wi-Fi setup page and asks for its portal. The portal
+            // is opened by the activity log task, which first stops the MQTT
+            // client so the portal's task never has to fit in memory beside
+            // it (services/wm.cpp). If the portal cannot be opened, that task
+            // replaces the QR code with a notice.
+            auto openWifiSetup = [](LKBX &o) {
                 o.drawQRCode(Str::Screen::WIFI_SETUP_TITLE,
                              Str::Screen::WIFI_SETUP_DESC,
                              Str::Screen::WIFI_SETUP_QR, Str::Label::WIFI);
+                requestWifiPortal();
             };
 
             auto drawWifiErrorNetworkQR = [](LKBX &o) {
@@ -228,6 +313,30 @@ class LKBX {
                              {Str::Action::SKIP}, {Str::Action::RETRY});
             };
 
+            auto drawAuthRateLimitedQR = [](LKBX &o) {
+                o.drawQRCode(Str::Screen::AUTH_RATE_LIMITED_TITLE,
+                             Str::Screen::AUTH_RATE_LIMITED_DESC,
+                             Str::Url::DOCS_RATE_LIMITED_ERROR,
+                             Str::Label::HELP, {Str::Action::SKIP},
+                             {Str::Action::RETRY});
+            };
+
+            auto drawSignInFailedQR = [](LKBX &o) {
+                o.drawQRCode(Str::Screen::SIGN_IN_FAILED_TITLE,
+                             Str::Screen::SIGN_IN_FAILED_DESC,
+                             Str::Url::DOCS_SIGN_IN_FAILED_ERROR,
+                             Str::Label::HELP, {Str::Action::SKIP},
+                             {Str::Action::RETRY});
+            };
+
+            auto drawDeviceKeyFailedQR = [](LKBX &o) {
+                o.drawQRCode(Str::Screen::DEVICE_KEY_FAILED_TITLE,
+                             Str::Screen::DEVICE_KEY_FAILED_DESC,
+                             Str::Url::DOCS_DEVICE_KEY_ERROR,
+                             Str::Label::HELP, {Str::Action::BACK},
+                             {Str::Action::CONTINUE});
+            };
+
             auto drawWelcomeQR = [](LKBX &o) {
                 o.drawQRCode(
                     Str::Screen::WELCOME_TITLE, Str::Screen::WELCOME_DESC,
@@ -252,6 +361,8 @@ class LKBX {
                 ESP_LOGD(BLE_TAG, "Stored WiFi credentials for SSID: %s",
                          e.ssid.c_str());
             };
+
+            auto drawVoteQR = [](LKBX &o) { o.drawVoteQR(); };
 
             auto drawSleepQR = [](LKBX &o) {
                 o.drawQRCode(Str::Screen::SLEEP_TITLE, Str::Screen::SLEEP_DESC,
@@ -392,15 +503,43 @@ class LKBX {
                 o.motor.lock();
                 switchToTimer();
             };
-            auto unlockAction = [](LKBX &o) { o.motor.unlock(); };
+            // An unlock the box accepted at the end of the session's timer
+            // (acceptExpiredTimer) tells the paddle to open and stores
+            // nothing: the session is finished only once the check has seen
+            // the paddle open (utils/naturalUnlock.h). Any other unlock ends
+            // the stored lock here, as it always has.
+            auto unlockAction = [](LKBX &o) {
+                if (naturalUnlock::tracker.begin(millis())) {
+                    const bool wasHeld = isLockHeld();
+                    o.motor.unlock(false);
+                    naturalUnlock::tracker.opening(o.motor.lockId, wasHeld);
+                    return;
+                }
+                o.motor.unlock();
+            };
             auto movePaddleToLock = [](LKBX &o) { o.motor.lock(false); };
             auto movePaddleToUnlock = [](LKBX &o) { o.motor.unlock(false); };
             auto emergencyUnlockAction = [](LKBX &o) {
+                // Whose session this ends, read before the local flag goes.
+                const bool wasLocal = isLocalPlay();
                 clearLocalPlay();
                 o.motor.unlock();
 
                 if (xSemaphoreTake(preferencesMutex,
                                    portTICK_PERIOD_MS * 1000) == pdTRUE) {
+                    // The dashboard's session this ends, kept so that it is
+                    // never taken up again (utils/emergencyRecord.h). A local
+                    // session is not the dashboard's: none is recorded.
+                    String endedSession;
+                    if (!wasLocal) {
+                        preferences.begin(Keys::session);
+                        if (preferences.isKey(Keys::Session::sessionId)) {
+                            endedSession = preferences.getString(
+                                Keys::Session::sessionId, "");
+                        }
+                        preferences.end();
+                    }
+
                     struct timeval tv{};
                     lockboxGetTimeOfDay(&tv, nullptr);
                     uint64_t currentDatetimeMs = ((uint64_t)tv.tv_sec) * 1000 +
@@ -420,12 +559,20 @@ class LKBX {
                     preferences.putBool(Keys::Base::isEBlocked, true);
                     preferences.putULong64(Keys::Base::emergencyEnd,
                                            emergencyEndDatetimeMs);
+                    preferences.putString(Keys::Base::emergencySession,
+                                          endedSession);
                     preferences.end();
                     xSemaphoreGive(preferencesMutex);
 
                     ESP_LOGD(EMERGENCY_TAG, "emergencyEndDatetimeMs: %llu",
                              emergencyEndDatetimeMs);
                 }
+            };
+            // The EMERGENCY report is kept in flash and repeated until the
+            // broker has acknowledged it (utils/emergencyReport.h). Runs
+            // after emergencyUnlockAction, so the report carries the lockout.
+            auto reportEmergencyUnlock = [](LKBX &o) {
+                o.reportEmergencyUnlock();
             };
             auto calibrateButton = [](LKBX &o) { o.calibrate(); };
 
@@ -464,33 +611,37 @@ class LKBX {
                 esp_restart();
             };
 
+            // A boot step whose task cannot be created must not hold the box
+            // on the loading page: a locked box that restarts has to reach its
+            // locked page. The delay task reports such a step as done instead,
+            // which is how each of these steps ends when the box is offline.
             auto checkWifi = [](LKBX &o) {
                 ESP_LOGD(TASKDEBUG_TAG, "Creating check wifi task");
-                xTaskCreatePinnedToCore(
-                    o.checkWifiTask, Tasks::checkWifi.name,
-                    Tasks::checkWifi.stackSize, &o, Tasks::checkWifi.priority,
-                    &TaskHandles::checkWifi, Tasks::checkWifi.core);
+                if (!startTaskWithRetry(o.checkWifiTask, Tasks::checkWifi, &o,
+                                        &TaskHandles::checkWifi)) {
+                    delayTimeout = 100;
+                }
             };
 
             // Async update check for onboarding flow.
             // Skips if offline, otherwise checks for major/minor version bumps.
             auto checkForUpdates = [](LKBX &o) {
                 ESP_LOGD(TASKDEBUG_TAG, "Creating check for updates task");
-                xTaskCreatePinnedToCore(
-                    o.checkForUpdatesTask, Tasks::checkUpdates.name,
-                    Tasks::checkUpdates.stackSize, &o,
-                    Tasks::checkUpdates.priority, &TaskHandles::checkUpdates,
-                    Tasks::checkUpdates.core);
+                if (!startTaskWithRetry(o.checkForUpdatesTask,
+                                        Tasks::checkUpdates, &o,
+                                        &TaskHandles::checkUpdates)) {
+                    delayTimeout = 100;
+                }
             };
 
             // One-shot pairing check. Reuses MQTT auth status when available.
             auto startPairingCheck = [](LKBX &o) {
                 ESP_LOGD(TASKDEBUG_TAG, "Creating pairing check task");
-                xTaskCreatePinnedToCore(
-                    o.startPairingCheckTask, Tasks::pairingCheck.name,
-                    Tasks::pairingCheck.stackSize, &o,
-                    Tasks::pairingCheck.priority, &TaskHandles::pairingCheck,
-                    Tasks::pairingCheck.core);
+                if (!startTaskWithRetry(o.startPairingCheckTask,
+                                        Tasks::pairingCheck, &o,
+                                        &TaskHandles::pairingCheck)) {
+                    delayTimeout = 100;
+                }
             };
 
             // Pull current lock state during onboarding and route to
@@ -498,11 +649,14 @@ class LKBX {
             auto syncLockStateOnBoot = [](LKBX &o) {
                 ESP_LOGD(TASKDEBUG_TAG,
                          "Creating sync lock state on boot task");
-                xTaskCreatePinnedToCore(
-                    o.syncLockStateOnBootTask, Tasks::syncLockState.name,
-                    Tasks::syncLockState.stackSize, &o,
-                    Tasks::syncLockState.priority, &TaskHandles::syncLockState,
-                    Tasks::syncLockState.core);
+                if (!startTaskWithRetry(o.syncLockStateOnBootTask,
+                                        Tasks::syncLockState, &o,
+                                        &TaskHandles::syncLockState)) {
+                    // No memory for the task: carry on as after a failed pull,
+                    // through the delay task, instead of waiting here forever.
+                    bootHttpDone = true;
+                    delayTimeout = 1000;
+                }
             };
 
             // Synchronously sync the clock during boot when it's unset and
@@ -510,13 +664,39 @@ class LKBX {
             // clock.
             auto syncClockOnBoot = [](LKBX &o) {
                 ESP_LOGD(TASKDEBUG_TAG, "Creating sync clock on boot task");
-                xTaskCreatePinnedToCore(
-                    o.syncClockOnBootTask, Tasks::syncClock.name,
-                    Tasks::syncClock.stackSize, &o, Tasks::syncClock.priority,
-                    &TaskHandles::syncClock, Tasks::syncClock.core);
+                if (!startTaskWithRetry(o.syncClockOnBootTask, Tasks::syncClock,
+                                        &o, &TaskHandles::syncClock)) {
+                    // A clock restored offline still counts, as it does in
+                    // the task. Online the clock stays unverified; a held
+                    // LOCKED report retries the sync (startClockRetry).
+                    if (isOffline() && isWallClockSet()) isTimeSynced = true;
+                    delayTimeout = 100;
+                }
             };
 
-            auto timerNearExpiry = []() { return savedTimerSleepDelayMs() == 1; };
+            // With a hidden timer the Sleep item must behave the same at any
+            // time, or it would say the end is near.
+            auto sleepReturnsToCountdown = []() {
+                return sleepReturnsToTimer(isTimerDisplayed(), isFrozen(),
+                                           savedTimerSleepDelayMs() == 1);
+            };
+
+            // A Chaster session asks the dashboard before it opens.
+            auto setAskUnlock = [](LKBX &o) { o.askAction = AskAction::UNLOCK; };
+            auto setAskBreak = [](LKBX &o) { o.askAction = AskAction::BREAK; };
+            auto drawAskingChaster = [](LKBX &o) {
+                // Chaster is asked for a Chaster session; for any other, the
+                // dashboard checks its own end time.
+                const bool chaster = isChasterSession();
+                o.drawNotice(chaster ? Str::Screen::ASKING_CHASTER_TITLE
+                                     : Str::Screen::CHECKING_LOCK_TITLE,
+                             chaster ? Str::Screen::ASKING_CHASTER_DESC
+                                     : Str::Screen::CHECKING_LOCK_DESC,
+                             Action{.visible = false},
+                             Action{.visible = false});
+            };
+            auto startChasterAsk = [](LKBX &o) { o.startChasterAsk(); };
+            auto drawAskAnswer = [](LKBX &o) { o.drawAskAnswer(); };
             auto deepSleep = [](LKBX &o) {
                 enterSleep(savedTimerSleepDelayMs(), [&o]() {
                     o.sendMessage(Str::Protocol::DISCONNECTED);
@@ -543,11 +723,8 @@ class LKBX {
             auto startPairingPoll = [](LKBX &o) {
                 if (TaskHandles::pairingPoll != nullptr) return;
                 ESP_LOGD(TASKDEBUG_TAG, "Creating pairing poll task");
-                xTaskCreatePinnedToCore(
-                    o.pollPairingTask, Tasks::pairingPoll.name,
-                    Tasks::pairingPoll.stackSize, &o,
-                    Tasks::pairingPoll.priority, &TaskHandles::pairingPoll,
-                    Tasks::pairingPoll.core);
+                startTaskWithRetry(o.pollPairingTask, Tasks::pairingPoll, &o,
+                                   &TaskHandles::pairingPoll);
             };
 
             auto needsPairing = [](LKBX &o) { return o.initNeedsPairing; };
@@ -591,7 +768,7 @@ class LKBX {
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NO_IP)] = "init.preflight.wifiErrorNoIp"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::SERVER_UNREACHABLE)] = "init.preflight.wifiErrorServer"_s,
 
-                "init.preflight.wifiSetup"_s + on_entry<_> / (pauseLoadingAnimation, drawWifiSetupQR, startTask(processWifiTask, Tasks::wifi, TaskHandles::wifi)),
+                "init.preflight.wifiSetup"_s + on_entry<_> / (pauseLoadingAnimation, openWifiSetup),
                 "init.preflight.wifiSetup"_s + wifiConnected = "init.preflight.wifiConnecting"_s,
                 "init.preflight.wifiSetup"_s + buttonPress = "init.preflight.updateCheck"_s,
 
@@ -621,7 +798,25 @@ class LKBX {
                 "init.preflight.mqttConnecting"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_SESSION), startMqttConnection),
                 "init.preflight.mqttConnecting"_s + done = "init.preflight.pairingCheck"_s,
                 "init.preflight.mqttConnecting"_s + error[hasFinishedOnboarding && isMqttConnectionError] = "init.preflight.pairingCheck"_s,
+                "init.preflight.mqttConnecting"_s + error[isError(ErrorT::AUTH_RATE_LIMITED)] = "init.preflight.authRateLimited"_s,
+                "init.preflight.mqttConnecting"_s + error[isError(ErrorT::DASHBOARD_SIGN_IN_FAILED)] = "init.preflight.signInFailed"_s,
+                "init.preflight.mqttConnecting"_s + error[isError(ErrorT::DEVICE_KEY_FAILED)] = "init.preflight.deviceKeyFailed"_s,
                 "init.preflight.mqttConnecting"_s + error[isMqttConnectionError] = "init.preflight.mqttError"_s,
+
+                "init.preflight.authRateLimited"_s + on_entry<_> / (pauseLoadingAnimation, drawAuthRateLimitedQR),
+                "init.preflight.authRateLimited"_s + buttonPress = "init.preflight.mqttConnecting"_s,
+                "init.preflight.authRateLimited"_s + backPress = "init.preflight.wifiCheck"_s,
+
+                "init.preflight.signInFailed"_s + on_entry<_> / (pauseLoadingAnimation, drawSignInFailedQR),
+                "init.preflight.signInFailed"_s + buttonPress = "init.preflight.mqttConnecting"_s,
+                "init.preflight.signInFailed"_s + backPress = "init.preflight.wifiCheck"_s,
+
+                // E-LOCK-999, first setup only: the key could not be stored.
+                // Continuing signs in with v1; the key is not requested again
+                // this boot.
+                "init.preflight.deviceKeyFailed"_s + on_entry<_> / (pauseLoadingAnimation, drawDeviceKeyFailedQR),
+                "init.preflight.deviceKeyFailed"_s + buttonPress = "init.preflight.mqttConnecting"_s,
+                "init.preflight.deviceKeyFailed"_s + backPress = "init.preflight.wifiCheck"_s,
 
                 "init.preflight.mqttError"_s + on_entry<_> / (pauseLoadingAnimation, drawMqttErrorQR),
                 "init.preflight.mqttError"_s + buttonPress = "init.preflight.mqttConnecting"_s,
@@ -650,15 +845,14 @@ class LKBX {
                 "init.preflight.syncLockState"_s + lock / (stopLoadingAnimation, lockAction) = "locking"_s,
                 "init.preflight.syncLockState"_s + locktimer [isOnActiveBreak] / stopLoadingAnimation = "locked.break"_s,
                 "init.preflight.syncLockState"_s + locktimer / (stopLoadingAnimation, lockTimerAction) = "locking"_s,
-                "init.preflight.syncLockState"_s + lockOffered[isEmergencyKnownHeld] / (stopLoadingAnimation, declineLockAction) = "home"_s,
-                "init.preflight.syncLockState"_s + lockOffered[!isEmergencyHeld] / (stopLoadingAnimation, movePaddleToUnlock) = "acceptLock"_s,
+                "init.preflight.syncLockState"_s + lockOffered / (stopLoadingAnimation, movePaddleToUnlock) = "acceptLock"_s,
                 "init.preflight.syncLockState"_s + breakE / stopLoadingAnimation = "locked.break"_s,
                 "init.preflight.syncLockState"_s + done / stopLoadingAnimation = "home"_s,
 
 
                 "home"_s + on_entry<_> / [](LKBX &) { bootHttpDone = true; },
-                "home"_s [isEmergencyBlocked] / (clearLocalPlay, unlockAction) = "emergency.blocked"_s,
                 "home"_s [isLockOffered] / movePaddleToUnlock = "acceptLock"_s,
+                "home"_s [isEmergencyBlocked] / (clearLocalPlay, unlockAction) = "emergency.blocked"_s,
                 "home"_s [isOnActiveBreak] = "locked.break"_s,
                 "home"_s [isLockedTimer] / lockTimerAction = "locking"_s,
                 "home"_s [isLocked] / lockAction = "locking"_s,
@@ -704,11 +898,9 @@ class LKBX {
                 "pairing"_s + forceUpdate = "update"_s,
 
                 "pairing.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "pairing.wifi"_s + on_entry<_> / (drawWifiSetupQR, startTask(processWifiTask, Tasks::wifi, TaskHandles::wifi)),
+                "pairing.wifi"_s + on_entry<_> / (openWifiSetup),
                 "pairing.wifi"_s + buttonPress = "home.settings"_s,
                 "pairing.wifi"_s + backPress = "home.settings"_s,
-                "pairing.wifi"_s + buttonPress[isOnline] = "pairing"_s,
-                "pairing.wifi"_s + buttonPress[isOffline] = "wmConfig.error"_s,
                 "pairing.wifi"_s + wifiConnected = "pairing"_s,
                 
                 "home.sleep"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
@@ -723,7 +915,7 @@ class LKBX {
                 "timer"_s + backPress = "home.idle"_s,
                 "timer"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "timer"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
-                "timer"_s + buttonPress / (saveDuration, lockTimerAction) = "locking"_s,
+#include "LocalTimerTransitions.inc"
                 "timer"_s + forceUpdate = "update"_s,
 
                 "locking"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
@@ -741,12 +933,13 @@ class LKBX {
                 "locking.preflight"_s + on_entry<_> / (startPreflight),
 #include "FrozenTransitions.inc"
 #include "TimerExpiryTransitions.inc"
+#include "ChasterAskTransitions.inc"
                 "locking.preflight"_s + done[isReadyToUnlock] / sendMessage(Str::Protocol::LOCKED) = "locked.ready"_s,
                 "locking.preflight"_s + done[isLockedTimer] / sendMessage(Str::Protocol::LOCKED) = "locked.timer"_s,
                 "locking.preflight"_s + done[isLocked] / sendMessage(Str::Protocol::LOCKED) = "locked"_s,
                 "locking.preflight"_s + done / sendMessage(Str::Protocol::UNLOCKED) = "home"_s,
                 "locking.preflight"_s + error[isError(ErrorT::CANNOT_LOCK)] / (movePaddleToUnlock) = "locking.errorLock"_s,
-                "locking.preflight"_s + error[isError(ErrorT::CANNOT_UNLOCK)] / (movePaddleToLock) = "locking.errorUnlock"_s,
+                // CANNOT_UNLOCK is in UnlockErrorTransitions.inc, below.
                 "locking.preflight"_s + error[isError(ErrorT::NO_BACKPLATE)] / (movePaddleToUnlock) = "locking.errorBackplate"_s,
                 "locking.preflight"_s + forceUpdate = "update"_s,
 
@@ -757,11 +950,7 @@ class LKBX {
                 "locking.errorLock"_s + backPress / clearCalibration = "calibrate"_s,
                 "locking.errorLock"_s + forceUpdate = "update"_s,
 
-                "locking.errorUnlock"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "locking.errorUnlock"_s + on_entry<_> / (drawErrorUnlock),
-                "locking.errorUnlock"_s + buttonPress = "restart"_s,
-                "locking.errorUnlock"_s + backPress / clearCalibration = "calibrate"_s,
-                "locking.errorUnlock"_s + forceUpdate = "update"_s,
+#include "UnlockErrorTransitions.inc"
 
                 "locking.errorBackplate"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locking.errorBackplate"_s + on_entry<_> / (movePaddleToUnlock, drawErrorNoBackplateQR),
@@ -771,7 +960,7 @@ class LKBX {
 
                 "permalock.confirm"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "acceptLock"_s + on_entry<_> / drawAcceptLockQR,
-                "acceptLock"_s + buttonPress[!isEmergencyHeld && acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
+                "acceptLock"_s + buttonPress[acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
                 "acceptLock"_s + backPress / declineLockAction = "home"_s,
                 "acceptLock"_s + decline / declineLockAction = "home"_s,
                 "acceptLock"_s + lockOffered / drawAcceptLockQR,
@@ -801,7 +990,8 @@ class LKBX {
                 "locked.timer"_s + forceUpdate = "update"_s,
 
                 "locked.ready"_s + on_entry<_> / (drawReadyToUnlock, startUnlockTimer),
-                "locked.ready"_s + buttonPress[acceptNaturalUnlock] / (clearLocalPlay, unlockAction) = "locking"_s,
+                // The Unlock button's rows are in ChasterAskTransitions.inc:
+                // a Chaster session asks first, any other unlocks.
                 "locked.ready"_s + backPress = "locked.ready.addTime"_s,
                 "locked.ready"_s + locktimer[!isReadyToUnlock] / switchToTimer = "locked.timer"_s,
                 "locked.ready"_s + lock / switchToLock = "locked"_s,
@@ -818,12 +1008,13 @@ class LKBX {
                 "locked.ready.addTime"_s + forceUpdate = "update"_s,
 
                 "lockMenu"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "lockMenu"_s + on_entry<_> / (drawEmergencyMenu),
+                "lockMenu"_s + on_entry<_> / (drawEmergencyMenu, resumeUnlockTimer),
                 "lockMenu"_s + buttonPress[(isOption(MenuItemE::SLEEP))] = "lockMenu.sleep"_s,
                 "lockMenu"_s + buttonPress[(isOption(MenuItemE::WIFI_SETTINGS))] = "wmConfig"_s,
                 "lockMenu"_s + buttonPress[(isOption(MenuItemE::RESTART))] = "restart"_s,
                 "lockMenu"_s + buttonPress[(isOption(MenuItemE::BREAK))] = "locked.breaking"_s,
                 "lockMenu"_s + buttonPress[(isOption(MenuItemE::EMERGENCY))] = "emergency.unlock"_s,
+                "lockMenu"_s + buttonPress[(isOption(MenuItemE::VOTE))] = "lockMenu.vote"_s,
                 "lockMenu"_s + lock / (switchToLock) = "locking"_s,
                 "lockMenu"_s + locktimer / (switchToTimer) = "locking"_s,
                 "lockMenu"_s + unlock / (clearLocalPlay, unlockAction) = "locking"_s,
@@ -862,11 +1053,9 @@ class LKBX {
                 "locked.break"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
 
                 "lockMenu.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "lockMenu.wifi"_s + on_entry<_> / (drawWifiSetupQR, startTask(processWifiTask, Tasks::wifi, TaskHandles::wifi)),
+                "lockMenu.wifi"_s + on_entry<_> / (openWifiSetup),
                 "lockMenu.wifi"_s + buttonPress = "lockMenu"_s,
                 "lockMenu.wifi"_s + backPress = "lockMenu"_s,
-                "lockMenu.wifi"_s + buttonPress[isOnline] = "lockMenu"_s,
-                "lockMenu.wifi"_s + buttonPress[isOffline] = "lockMenu"_s,
                 "lockMenu.wifi"_s + wifiConnected = "lockMenu"_s,
                 "lockMenu.wifi"_s + forceUpdate = "update"_s,
 
@@ -874,7 +1063,7 @@ class LKBX {
                 "lockMenu.sleep"_s + on_entry<_> / (drawSleepQR),
                 // Keep the timer alive instead of spending its last seconds
                 // rebooting through preflight after a short sleep.
-                "lockMenu.sleep"_s + buttonPress[!isFrozen && timerNearExpiry] = "locked.timer"_s,
+                "lockMenu.sleep"_s + buttonPress[sleepReturnsToCountdown] = "locked.timer"_s,
                 "lockMenu.sleep"_s + buttonPress / deepSleep = "lockMenu"_s,
                 "lockMenu.sleep"_s + backPress = "lockMenu"_s,
                 "lockMenu.sleep"_s + lock / (switchToLock) = "locking"_s,
@@ -883,10 +1072,21 @@ class LKBX {
                 "lockMenu.sleep"_s + breakE = "locked.break"_s,
                 "lockMenu.sleep"_s + forceUpdate = "update"_s,
 
+                // The session's voting link as a QR code; either button returns.
+                "lockMenu.vote"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+                "lockMenu.vote"_s + on_entry<_> / (drawVoteQR),
+                "lockMenu.vote"_s + buttonPress = "lockMenu"_s,
+                "lockMenu.vote"_s + backPress = "lockMenu"_s,
+                "lockMenu.vote"_s + lock / (switchToLock) = "locking"_s,
+                "lockMenu.vote"_s + locktimer / (switchToTimer) = "locking"_s,
+                "lockMenu.vote"_s + unlock / (clearLocalPlay, unlockAction) = "locking"_s,
+                "lockMenu.vote"_s + breakE = "locked.break"_s,
+                "lockMenu.vote"_s + forceUpdate = "update"_s,
+
                 "emergency.unlock"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "emergency.unlock"_s + on_entry<_> / (drawEUnlockQR),
                 "emergency.unlock"_s + backPress = "lockMenu"_s,
-                "emergency.unlock"_s + buttonPress / (emergencyUnlockAction, sendMessage(Str::Protocol::EMERGENCY)) = "locking"_s,
+                "emergency.unlock"_s + buttonPress / (emergencyUnlockAction, reportEmergencyUnlock) = "locking"_s,
                 "emergency.unlock"_s + lock / (switchToLock)= "locking"_s,
                 "emergency.unlock"_s + locktimer / (switchToTimer)= "locking"_s,
                 "emergency.unlock"_s + unlock / (clearLocalPlay, unlockAction) = "locking"_s,
@@ -897,17 +1097,15 @@ class LKBX {
                 "emergency.blocked"_s + buttonPress = "emergency.wifi"_s,
                 "emergency.blocked"_s + forceUpdate = "update"_s,
 
-                "emergency.wifi"_s + on_entry<_> / (drawWifiSetupQR, startTask(processWifiTask, Tasks::wifi, TaskHandles::wifi)),
+                "emergency.wifi"_s + on_entry<_> / (openWifiSetup),
                 "emergency.wifi"_s + buttonPress = "emergency.blocked"_s,
                 "emergency.wifi"_s + backPress = "emergency.blocked"_s,
-                "emergency.wifi"_s + buttonPress[isOnline] = "emergency.blocked"_s,
-                "emergency.wifi"_s + buttonPress[isOffline] = "emergency.blocked"_s,
                 "emergency.wifi"_s + wifiConnected = "emergency.blocked"_s,
-                "emergency.wifi"_s + forceUpdate = "update"_s,
 #include "EmergencyTransitions.inc"
+                "emergency.wifi"_s + forceUpdate = "update"_s,
 
                 "wmConfig"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "wmConfig"_s + on_entry<_> / (drawWifiSetupQR, startTask(processWifiTask, Tasks::wifi, TaskHandles::wifi)),
+                "wmConfig"_s + on_entry<_> / (openWifiSetup),
                 "wmConfig"_s + buttonPress = "home"_s,
                 "wmConfig"_s + backPress = "home"_s,
                 "wmConfig"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
@@ -921,7 +1119,7 @@ class LKBX {
                 "wmConfig.error"_s + backPress = "home"_s,
                 "wmConfig.error"_s + forceUpdate = "update"_s,
 
-                "update.wifi"_s + on_entry<_> / (drawWifiSetupQR, startTask(processWifiTask, Tasks::wifi, TaskHandles::wifi)),
+                "update.wifi"_s + on_entry<_> / (openWifiSetup),
                 "update.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "update.wifi"_s + backPress = "home"_s,
                 "update.wifi"_s + buttonPress[isOnline] = "update"_s,
@@ -941,8 +1139,7 @@ class LKBX {
                 "update.failed"_s + done / restart = X,
 
                 "update.none"_s + on_entry<_> / ([](LKBX &) { bootHttpDone = true; }, drawNoUpdateQR),
-                "update.none"_s + lockOffered[isEmergencyKnownHeld] / declineLockAction,
-                "update.none"_s + lockOffered[!isEmergencyHeld] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+                "update.none"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "update.none"_s + buttonPress = "home"_s,
                 "update.none"_s + backPress = "home"_s,
 
@@ -987,9 +1184,16 @@ class LKBX {
      * ////
      * ///////////////////////////////////////////
      */
+    // A task function ends with vTaskDelete, which never returns, so nothing
+    // declared in it is ever destroyed. A task that owns memory while it runs
+    // (a canvas, a String, a sign-in answer) therefore does its work in a
+    // run* function and only calls that function and vTaskDelete itself.
     static void drawHelloTask(void *pvParameters);
+    static void runHello(LKBX *plkbx);
     static void startUnlockTimerTask(void *pvParameters);
+    static void runUnlockTimer(LKBX *plkbx);
     static void startWifiConnectionTask(void *pvParameters);
+    static void runWifiConnection(LKBX *plkbx);
     static void checkWifiTask(void *pvParameters);
     static void checkForUpdatesTask(void *pvParameters);
     static void startPairingCheckTask(void *pvParameters);
@@ -1003,6 +1207,14 @@ class LKBX {
          esp_mqtt_client_handle_t &client);
 
     void initDelayTask();
+    // A dashboard clear that names no session: re-read the state over HTTPS.
+    // Also what a box does when it may have missed a message. Safe from any
+    // task: it only notes that the read is wanted. The delay task runs it and
+    // tries until one read has completed (serviceStateRead).
+    void confirmServerClear() { stateReadPlan.want(); }
+    // Shown over the Wi-Fi setup page when its portal could not be opened,
+    // so the page does not offer a network that is not there.
+    void drawWifiSetupUnavailable();
 
     Adafruit_ST7789 &display;
     AiEsp32RotaryEncoder &encoder;
@@ -1015,7 +1227,17 @@ class LKBX {
         sm = nullptr;  // The state machine
 
     String errorMessage = "";
+    // The local timer's duration in ms, as the timer page last showed it. Zero
+    // until the page has drawn a duration: nothing can be locked for it.
     uint64_t duration = 0;
+    // What the timer page shows. The dial task repaints the whole page when
+    // the page was entered again (REDRAW), and once the dial is turned after
+    // a notice was drawn over it (NOTICE).
+    enum class TimerPage : uint8_t { DIAL, REDRAW, NOTICE };
+    std::atomic<TimerPage> timerPage{TimerPage::DIAL};
+    // Shown when the timer page cannot be drawn or the timer's end cannot be
+    // saved. The box does not lock.
+    void drawTimerUnavailable();
     // Set by the phase-1 pairing check; routes preflight to the pairing prompt.
     bool initNeedsPairing = false;
     bool initPairingStatusKnown = false;
@@ -1030,15 +1252,20 @@ class LKBX {
                     const Action &left = backAction,
                     bool descriptionOnly = false);
     void drawBreakEndRequest(const String &requestedBy);
+    void drawVoteQR();
 
     void sendMessage(const String &message, const String &sessionId = "") {
         // Only LOCKED is tracked until the broker acknowledges it. Any other
         // state message means the device has moved on, except DISCONNECTED:
         // it is sent on the way to sleep, and sleep can still be cancelled.
         const bool isLockedReport = message == Str::Protocol::LOCKED;
-        if (!isLockedReport && message != Str::Protocol::DISCONNECTED) {
+        const bool isSleepReport = message == Str::Protocol::DISCONNECTED;
+        if (!isLockedReport && !isSleepReport) {
             lockedReport::tracker.clear();
         }
+        // A report that could not go out earlier is out of date now, with the
+        // same exception.
+        if (!isSleepReport) unsentReport::holder.clear();
         if (!client || !isTimeSynced) {
             ESP_LOGW(MQTT_TAG, "%s, skipping state message: %s",
                      client ? "Time not synced yet" : "No MQTT client yet",
@@ -1050,17 +1277,225 @@ class LKBX {
 
         String msg = createStateMessage(message, true, sessionId);
 
+        const String topic = cloudTopic();
+        // The tracker keeps the plain report, so each retry is sealed afresh.
+        const String sealed = sealCloudReport(
+            topic.c_str(), lockbox::security::ReportKind::state, msg);
+        if (sealed.isEmpty()) {
+            // Never sent in plain JSON; a LOCKED report retries once it seals,
+            // and any other is kept for a retry.
+            if (isLockedReport) lockedReport::tracker.onReport(-1, millis(), msg.c_str());
+            else if (!isSleepReport) holdUnsentReport(msg);
+            return;
+        }
 
-
-        String topic = getMacAddresss();
-
-        int result = esp_mqtt_client_enqueue(client, topic.c_str(), msg.c_str(),
+        int result = esp_mqtt_client_enqueue(client, topic.c_str(), sealed.c_str(),
                                              0, 2, false, true);
         if (isLockedReport) {
             lockedReport::tracker.onReport(result, millis(), msg.c_str());
+        } else if (result < 0 && !isSleepReport) {
+            // No memory for the client's outbox either.
+            holdUnsentReport(msg);
         }
 
         ESP_LOGD(MQTT_TAG, "Message enqueue result: %d", result);
+    }
+
+    // The wearer used the emergency unlock. The report is written to flash
+    // before anything is sent and is owed until the broker has acknowledged
+    // it: the activity log task sends it, now if the box is connected, and
+    // again after a reconnect or a restart for as long as the dashboard still
+    // holds the session (serviceEmergencyReport, utils/emergencyReport.h).
+    // Sent once, as it was, a report that was lost left the dashboard holding
+    // the session as locked for good.
+    void reportEmergencyUnlock() {
+        // The box has moved on from whatever it reported before.
+        lockedReport::tracker.clear();
+        unsentReport::holder.clear();
+
+        const String report =
+            createStateMessage(Str::Protocol::EMERGENCY, true, "");
+        bool stored = false;
+        // Whether it reports the end of a dashboard session, as
+        // emergencyUnlockAction has just recorded.
+        bool forSession = false;
+        if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) ==
+            pdTRUE) {
+            preferences.begin(Keys::base, false);
+            stored = preferences.putString(Keys::Base::emergencyReport,
+                                           report) == report.length();
+            preferences.putBool(Keys::Base::emergencyOwed, stored);
+            forSession =
+                !emergencyStringLocked(Keys::Base::emergencySession).isEmpty();
+            preferences.end();
+            xSemaphoreGive(preferencesMutex);
+        }
+        // Owed in RAM either way, so it is sent during this boot at least.
+        emergencyReport::owed.owe(report.c_str(), forSession);
+        emergencyReportLoaded = true;
+        if (!stored) {
+            ESP_LOGE(EMERGENCY_TAG,
+                     "The emergency report could not be stored; it is only "
+                     "repeated until the next restart");
+        }
+    }
+
+    // From the activity log task: sends the emergency report while it is
+    // owed, and records the broker's acknowledgement.
+    void serviceEmergencyReport() {
+        // Once per boot: a report that was still owed when the box restarted.
+        if (!emergencyReportLoaded) loadOwedEmergencyReport();
+
+        // The acknowledgement is noted on the MQTT task and written to flash
+        // here, where waiting for the preferences is harmless.
+        if (emergencyReport::owed.takeAcknowledgement()) {
+            emergencyAckToRecord = true;
+        }
+        if (emergencyAckToRecord && recordEmergencyReportDelivered()) {
+            emergencyAckToRecord = false;
+        }
+
+        // A report for a dashboard session waits for the dashboard's state.
+        // The boot reads it and so does every reconnect, but if that read
+        // failed nothing would ask again while the connection holds. So
+        // after half a minute of waiting on a live connection the state read
+        // is asked for once; it is tried until one has completed.
+        if (!mqttConnected || !emergencyReport::owed.isWaitingForState()) {
+            emergencyWaitSinceMs = 0;
+            emergencyStateAsked = false;
+        } else if (emergencyWaitSinceMs == 0) {
+            emergencyWaitSinceMs = millis() | 1;
+        } else if (!emergencyStateAsked &&
+                   static_cast<uint32_t>(millis() - emergencyWaitSinceMs) >=
+                       30000) {
+            emergencyStateAsked = true;
+            ESP_LOGI(EMERGENCY_TAG,
+                     "The emergency report is waiting for the dashboard's "
+                     "state; reading it");
+            confirmServerClear();
+        }
+
+        if (!mqttConnected || !client || !isTimeSynced ||
+            !emergencyReport::owed.due(millis())) {
+            return;
+        }
+        const std::string report = emergencyReport::owed.report();
+        const String topic = cloudTopic();
+        // Sealed afresh each time; the report inside keeps its id, so the
+        // dashboard takes a second copy as a duplicate.
+        const String sealed = sealCloudReport(
+            topic.c_str(), lockbox::security::ReportKind::state,
+            String(report.c_str()));
+        int result = -1;
+        if (!sealed.isEmpty()) {
+            result = esp_mqtt_client_enqueue(client, topic.c_str(),
+                                             sealed.c_str(), 0, 2, false, true);
+        }
+        emergencyReport::owed.onAttempt(result, millis());
+        ESP_LOGW(MQTT_TAG, "Emergency report %s (%u/%u), id %d",
+                 result >= 0 ? "sent" : "could not be sent yet",
+                 static_cast<unsigned>(emergencyReport::owed.attemptCount()),
+                 static_cast<unsigned>(emergencyReport::kMaxAttempts), result);
+    }
+
+    // Reads a report that was owed when the box last stopped. False when the
+    // preferences are busy; tried again on the next pass.
+    bool loadOwedEmergencyReport() {
+        if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+            return false;
+        }
+        preferences.begin(Keys::base);
+        const bool owed = preferences.getBool(Keys::Base::emergencyOwed, false);
+        const String report =
+            owed ? emergencyStringLocked(Keys::Base::emergencyReport)
+                 : String();
+        const bool forSession =
+            !emergencyStringLocked(Keys::Base::emergencySession).isEmpty();
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+
+        emergencyReportLoaded = true;
+        // The boot's own state read may have been first: then it has already
+        // said whether the report is still owed.
+        if (owed && !report.isEmpty() && !emergencyReport::owed.isOwed()) {
+            emergencyReport::owed.restore(report.c_str(), forSession);
+            ESP_LOGW(EMERGENCY_TAG,
+                     "An emergency report is still owed from before the "
+                     "restart; it is sent %s",
+                     forSession ? "if the dashboard still holds the session"
+                                : "once the box is connected");
+        }
+        return true;
+    }
+
+    // The broker has the report. False when the preferences are busy.
+    bool recordEmergencyReportDelivered() {
+        if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+            return false;
+        }
+        preferences.begin(Keys::base, false);
+        // Owed again meanwhile (the dashboard still showed the session):
+        // that newer fact stands.
+        if (!emergencyReport::owed.isOwed()) {
+            preferences.putBool(Keys::Base::emergencyOwed, false);
+            // The text is kept while the dashboard may still show the
+            // session it ended; without one it cannot be owed again.
+            if (emergencyStringLocked(Keys::Base::emergencySession).isEmpty() &&
+                preferences.isKey(Keys::Base::emergencyReport)) {
+                preferences.remove(Keys::Base::emergencyReport);
+            }
+        }
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+        ESP_LOGI(EMERGENCY_TAG,
+                 "The broker has acknowledged the emergency report");
+        return true;
+    }
+
+    // Keeps a state report that could not be sealed or queued, for
+    // retryUnsentReport (utils/unsentReport.h). This happens when internal
+    // RAM is short, so the copy lives in PSRAM where there is any, and
+    // nothing here can throw.
+    void holdUnsentReport(const String &report) {
+        if (!unsentReport::holder.hasStorage()) {
+            char *storage = static_cast<char *>(
+                lockboxAllocPreferPsram(unsentReport::kCapacity));
+            if (storage != nullptr &&
+                !unsentReport::holder.setStorage(storage,
+                                                 unsentReport::kCapacity)) {
+                heap_caps_free(storage);  // another task was first
+            }
+        }
+        const bool kept = unsentReport::holder.hold(
+            report.c_str(), report.length(), millis());
+        ESP_LOGW(MQTT_TAG, "A state report could not be sent; %s",
+                 kept ? "it is kept and tried again"
+                      : "it could not be kept either");
+    }
+
+    // Seals and sends the held report again. From the activity log task.
+    void retryUnsentReport() {
+        String report;
+        uint32_t ticket = 0;
+        if (!unsentReport::holder.read(report, ticket)) {
+            // Nothing held any more, or no memory for the copy: the latter
+            // counts as a try.
+            unsentReport::holder.retried(ticket, false, millis());
+            return;
+        }
+        const String topic = cloudTopic();
+        const String sealed = sealCloudReport(
+            topic.c_str(), lockbox::security::ReportKind::state, report);
+        int result = -1;
+        // A newer report may have been made while this one was sealed; it
+        // must not be followed by the older one.
+        if (!sealed.isEmpty() && unsentReport::holder.stillHeld(ticket)) {
+            result = esp_mqtt_client_enqueue(client, topic.c_str(),
+                                             sealed.c_str(), 0, 2, false, true);
+        }
+        unsentReport::holder.retried(ticket, result >= 0, millis());
+        ESP_LOGW(MQTT_TAG, "Held state report %s",
+                 result >= 0 ? "sent" : "still not sent");
     }
 
     void sendActivityLog(const String &message) {
@@ -1070,21 +1505,27 @@ class LKBX {
                      message.c_str());
             return;
         }
+        // Off the broker the client's outbox only grows (utils/logBacklog.h).
+        // Connected, the outbox is not looked at.
+        if (!mqttConnected &&
+            !activityLogIsQueued(false,
+                                 esp_mqtt_client_get_outbox_size(client))) {
+            return;
+        }
 
         String currentState = "";
         if (sm) {
             sm->visit_current_states(
                 [&](auto state) { currentState = state.c_str(); });
         }
-        String msg = createActivityLogMessage(message, currentState);
+        const String topic = cloudTopic();
+        const String msg = sealCloudReport(
+            topic.c_str(), lockbox::security::ReportKind::log,
+            createActivityLogMessage(message, currentState));
+        if (msg.isEmpty()) return;
 
-
-
-        char topic[24];
-        snprintf(topic, sizeof(topic), "%s%s", getMacAddresss().c_str(),
-                 Str::Protocol::LOG_TOPIC_SUFFIX);
-
-        int result = esp_mqtt_client_enqueue(client, topic, msg.c_str(), 0, 2,
+        const String logTopic = topic + Str::Protocol::LOG_TOPIC_SUFFIX;
+        int result = esp_mqtt_client_enqueue(client, logTopic.c_str(), msg.c_str(), 0, 2,
                                              false, true);
 
         ESP_LOGD(MQTT_TAG, "Message enqueue result: %d", result);
@@ -1093,6 +1534,9 @@ class LKBX {
     void checkPendingStateChange() {
         checkOfferedLock();
         checkBreakCooldown();
+        restoreUnlockTimer();
+        restoreMenu();
+        serviceEmergencyReport();
         if (logger.stateChangeMessagePending) {
             logger.stateChangeMessagePending = false;
             sendActivityLog(Str::Protocol::STATE_CHANGE);
@@ -1103,6 +1547,11 @@ class LKBX {
         if (lockedReport::tracker.dueForResend(millis()) && mqttConnected) {
             if (isLocked()) resendLockedReport();
             else lockedReport::tracker.clear();  // no longer locked: moot
+        }
+        // Any other state report that could not be sealed or queued.
+        if (mqttConnected && client && isTimeSynced &&
+            unsentReport::holder.due(millis())) {
+            retryUnsentReport();
         }
     }
 
@@ -1125,9 +1574,15 @@ class LKBX {
         if (payload.empty()) {
             payload = createStateMessage(Str::Protocol::LOCKED, true, "").c_str();
         }
-        String topic = getMacAddresss();
+        const String topic = cloudTopic();
+        const String sealed = sealCloudReport(
+            topic.c_str(), lockbox::security::ReportKind::state, String(payload.c_str()));
+        if (sealed.isEmpty()) {
+            lockedReport::tracker.onRetry(-1, millis(), payload);
+            return;
+        }
         int result = esp_mqtt_client_enqueue(client, topic.c_str(),
-                                             payload.c_str(), 0, 2, false, true);
+                                             sealed.c_str(), 0, 2, false, true);
         lockedReport::tracker.onRetry(result, millis(), payload);
         ESP_LOGW(MQTT_TAG, "LOCKED report unconfirmed, resent (%u/%u), id %d",
                  static_cast<unsigned>(lockedReport::tracker.attemptCount()),
@@ -1151,6 +1606,14 @@ class LKBX {
     }
 
     uint32_t clockRetryStartedMs = 0;
+    // The emergency report owed from before a restart has been read. Only
+    // the activity log task and the emergency unlock itself touch these.
+    std::atomic<bool> emergencyReportLoaded{false};
+    bool emergencyAckToRecord = false;
+    // Since when a report has waited for the dashboard's state on a live
+    // connection (0: it is not waiting), and whether the state was asked for.
+    uint32_t emergencyWaitSinceMs = 0;
+    bool emergencyStateAsked = false;
 };
 
 #endif  // LOCKBOX_LKBX_H

@@ -100,6 +100,25 @@ namespace Str {
             "Could not connect to the messaging server within 30 seconds. You "
             "can retry or skip for now.";
 
+        constexpr char AUTH_RATE_LIMITED_TITLE[] PROGMEM =
+            "E-LOCK-13: Too Many Requests";
+        constexpr char AUTH_RATE_LIMITED_DESC[] PROGMEM =
+            "The dashboard is receiving too many requests from your network. "
+            "Wait a minute, then retry, or skip for now.";
+
+        constexpr char SIGN_IN_FAILED_TITLE[] PROGMEM =
+            "E-LOCK-14: Dashboard Sign-In Failed";
+        constexpr char SIGN_IN_FAILED_DESC[] PROGMEM =
+            "The Lockbox could not finish signing in to the dashboard. Check "
+            "your internet connection, then retry, or skip for now.";
+
+        constexpr char DEVICE_KEY_FAILED_TITLE[] PROGMEM =
+            "E-LOCK-999: Secure ID Not Saved";
+        constexpr char DEVICE_KEY_FAILED_DESC[] PROGMEM =
+            "The Lockbox could not store its secure ID. It still works and "
+            "signs in as before. Press to continue, and contact support if "
+            "this keeps appearing.";
+
         constexpr char WELCOME_TITLE[] PROGMEM = "Welcome to your new Lockbox!";
         constexpr char WELCOME_DESC[] PROGMEM =
             "Scan the QR code for setup instructions and documentation.";
@@ -186,6 +205,11 @@ namespace Str {
             "Your session will pause immediately. You must lock the device "
             "before this period ends.";
 
+        // Voting link of the session (Chaster Share links), from the lock menu
+        constexpr char VOTE_TITLE[] PROGMEM = "Vote On This Lock";
+        constexpr char VOTE_DESC[] PROGMEM =
+            "Scan to add or remove time on this lock.";
+
         // Locked screen
         constexpr char TIME_HIDDEN[] PROGMEM = "Time Hidden";
         constexpr char WIFI_FOR_TIME[] PROGMEM =
@@ -194,8 +218,63 @@ namespace Str {
         // session. The optional reason is drawn beneath it.
         constexpr char FROZEN_BY_CHASTER[] PROGMEM = "Frozen by Chaster";
 
+        // A Chaster session asks the dashboard before it opens for a break or
+        // unlocks. These pages are shown while it asks and for each answer.
+        constexpr char ASKING_CHASTER_TITLE[] PROGMEM = "Asking Chaster";
+        constexpr char ASKING_CHASTER_DESC[] PROGMEM =
+            "Checking with Chaster first. The box stays locked while it "
+            "waits for the answer.";
+        constexpr char UNLOCK_REFUSED_TITLE[] PROGMEM = "Waiting for Chaster";
+        constexpr char UNLOCK_REFUSED_DEFAULT[] PROGMEM =
+            "Chaster does not allow unlocking yet.";
+        constexpr char UNLOCK_REFUSED_SUFFIX[] PROGMEM =
+            " The box stays locked until Chaster allows it.";
+        constexpr char BREAK_REFUSED_TITLE[] PROGMEM = "Break Refused";
+        constexpr char BREAK_REFUSED_DEFAULT[] PROGMEM =
+            "Chaster did not allow this break.";
+        constexpr char BREAK_REFUSED_SUFFIX[] PROGMEM =
+            " The box stays locked.";
+        // A session Chaster does not control asks the dashboard whether its
+        // end time has passed (utils/chasterAsk.h).
+        constexpr char CHECKING_LOCK_TITLE[] PROGMEM = "Checking";
+        constexpr char CHECKING_LOCK_DESC[] PROGMEM =
+            "Checking this lock with the dashboard. The box stays locked "
+            "while it waits for the answer.";
+        constexpr char STILL_LOCKED_TITLE[] PROGMEM = "Still Locked";
+        constexpr char STILL_LOCKED_DEFAULT[] PROGMEM =
+            "This lock's time has not run out.";
+        constexpr char STILL_LOCKED_SUFFIX[] PROGMEM =
+            " The box stays locked until it has.";
+        constexpr char CHASTER_NO_ANSWER_TITLE[] PROGMEM =
+            "Can't Reach Chaster";
+        constexpr char UNLOCK_NO_ANSWER_DESC[] PROGMEM =
+            "Chaster decides when this lock opens, and the box could not "
+            "ask. It stays locked. Check Wi-Fi, then press Unlock again.";
+        constexpr char BREAK_NO_ANSWER_DESC[] PROGMEM =
+            "Chaster decides breaks on this lock, and the box could not "
+            "ask. It stays locked. Check Wi-Fi, then try again.";
+        // Headings of the held-session page (see drawLockedActions).
+        constexpr char HELD_FROZEN[] PROGMEM = "FROZEN";
+        constexpr char HELD_FROZEN_BY[] PROGMEM = "by Chaster";
+        constexpr char HELD_WAITING[] PROGMEM = "WAITING";
+        constexpr char HELD_WAITING_FOR[] PROGMEM = "for Chaster";
+
         // Timer unit defaults
         constexpr char TIMER_DEFAULT[] PROGMEM = "10 minutes";
+
+        // The Wi-Fi setup page when its setup network could not be started.
+        constexpr char WIFI_SETUP_UNAVAILABLE_TITLE[] PROGMEM =
+            "Wi-Fi Setup Not Open";
+        constexpr char WIFI_SETUP_UNAVAILABLE_DESC[] PROGMEM =
+            "Wi-Fi setup could not be opened just now. Leave this page and "
+            "try again.";
+
+        // The timer page could not be drawn, or the timer's end could not be
+        // saved. The box does not lock.
+        constexpr char TIMER_UNAVAILABLE_TITLE[] PROGMEM = "Timer Not Set";
+        constexpr char TIMER_UNAVAILABLE_DESC[] PROGMEM =
+            "The timer could not be set, so the box did not lock. Go back "
+            "and try again.";
     }  // namespace Screen
 
     // ── QR label badges
@@ -207,6 +286,7 @@ namespace Str {
         constexpr char INFO[] PROGMEM = "INFO";
         constexpr char SCAN[] PROGMEM = "SCAN";
         constexpr char PAIR[] PROGMEM = "PAIR";
+        constexpr char VOTE[] PROGMEM = "VOTE";
     }  // namespace Label
 
     // ── Menu item names
@@ -224,6 +304,7 @@ namespace Str {
         constexpr char PAIRING[] PROGMEM = "Pairing";
         constexpr char UPDATE_DEVICE[] PROGMEM = "Update Device";
         constexpr char ENROL_IN_ALPHA[] PROGMEM = "Enrol in Alpha";
+        constexpr char VOTE_LINK[] PROGMEM = "Vote Link";
         constexpr char MENU[] PROGMEM = "Menu";
     }  // namespace Menu
 
@@ -261,9 +342,6 @@ namespace Str {
         constexpr char STATE_CHANGE[] PROGMEM = "state_change";
         constexpr char PENDING[] PROGMEM = "pending";
         constexpr char ABANDONED[] PROGMEM = "abandoned";
-        constexpr char PROCESS_UNLOCK[] PROGMEM = "unlock";
-        constexpr char PROCESS_LOCK[] PROGMEM = "lock";
-        constexpr char PROCESS_LOCK_TIMER[] PROGMEM = "lockTimer";
         constexpr char MQTT_CONNECTED[] PROGMEM = "MQTT Connected";
         constexpr char MQTT_DISCONNECTED[] PROGMEM = "MQTT Disconnected";
         constexpr char MQTT_SUBSCRIBED[] PROGMEM = "MQTT Subscribed";
@@ -285,6 +363,7 @@ namespace Str {
         constexpr char LOCK_NAME[] PROGMEM = "lockName";
         constexpr char REQUESTED_BY[] PROGMEM = "requestedBy";
         constexpr char BREAK_LAST[] PROGMEM = "breakLast";
+        constexpr char BREAK_START[] PROGMEM = "breakStart";
         constexpr char IS_ACTIVITY_LOG[] PROGMEM = "isActivityLog";
         constexpr char CURRENT_STATE[] PROGMEM = "currentState";
         constexpr char TMR1[] PROGMEM = "tmr1";
@@ -320,6 +399,12 @@ namespace Str {
         constexpr char IS_FROZEN[] PROGMEM = "isFrozen";
         constexpr char FROZEN_AT[] PROGMEM = "frozenAt";
         constexpr char FREEZE_REASON[] PROGMEM = "freezeReason";
+        // True while Chaster controls the session (HTTP state + MQTT sync).
+        constexpr char CHASTER_CONTROLLED[] PROGMEM = "chasterControlled";
+        // The older name for "ask before opening"; either one makes the box ask.
+        constexpr char REQUIRES_PERMISSION[] PROGMEM = "requiresPermission";
+        // Voting link (HTTP state + MQTT sync + BLE session.apply)
+        constexpr char VOTE_URL[] PROGMEM = "voteUrl";
         constexpr char VERSION_KEY[] PROGMEM = "version";
         constexpr char MAJOR[] PROGMEM = "major";
         constexpr char MINOR[] PROGMEM = "minor";
@@ -330,6 +415,10 @@ namespace Str {
         constexpr char PASSWORD[] PROGMEM = "password";
         constexpr char PAIRING_CODE[] PROGMEM = "pairingCode";
         constexpr char HUE_SHIFT[] PROGMEM = "hueShift";
+        constexpr char DEVICE_SECRET[] PROGMEM = "deviceSecret";
+        constexpr char COMMAND_KEY[] PROGMEM = "commandKey";
+        constexpr char DEVICE_TOKEN[] PROGMEM = "deviceToken";
+        constexpr char FAILURE_CODE[] PROGMEM = "failureCode";
         // Message parsing
         constexpr char TYPE[] PROGMEM = "type";
         constexpr char MESSAGE[] PROGMEM = "message";
@@ -341,7 +430,6 @@ namespace Str {
     namespace MsgType {
         constexpr char EVENT[] PROGMEM = "event";
         constexpr char STATE[] PROGMEM = "state";
-        constexpr char PROCESS[] PROGMEM = "process";
         constexpr char SYNC[] PROGMEM = "sync";
         constexpr char REBOOT[] PROGMEM = "reboot";
     }  // namespace MsgType
@@ -351,6 +439,14 @@ namespace Str {
     namespace Api {
         constexpr char LOCKBOX_STATE[] PROGMEM = "/api/lockbox/state/";
         constexpr char LOCKBOX_IS_PAIRED[] PROGMEM = "/api/lockbox/is-paired";
+        // v2 routes identify the device by its eFuse token, never its MAC.
+        constexpr char LOCKBOX_V2_PROVISION[] PROGMEM = "/api/lockbox/v2/provision";
+        constexpr char LOCKBOX_V2_AUTH[] PROGMEM = "/api/lockbox/v2/auth";
+        constexpr char LOCKBOX_V2_IS_PAIRED[] PROGMEM = "/api/lockbox/v2/is-paired";
+        constexpr char LOCKBOX_V2_STATE[] PROGMEM = "/api/lockbox/v2/state";
+        // A Chaster session asks here before it opens for a break or unlocks.
+        constexpr char LOCKBOX_ASK[] PROGMEM = "/api/lockbox/ask";
+        constexpr char LOCKBOX_V2_ASK[] PROGMEM = "/api/lockbox/v2/ask";
         constexpr char HEALTH_CHECK[] PROGMEM = "/api/health-check";
         constexpr char VERSION_JSON[] PROGMEM = "version.json";
         constexpr char FIRMWARE_BIN[] PROGMEM = "firmware.bin";
@@ -393,6 +489,15 @@ namespace Str {
         constexpr char DOCS_SERVER_HEALTH_ERROR[] PROGMEM =
             "https://docs.researchanddesire.com/common-errors/"
             "e-lock-12-server-unreachable";
+        constexpr char DOCS_RATE_LIMITED_ERROR[] PROGMEM =
+            "https://docs.researchanddesire.com/common-errors/"
+            "e-lock-13-too-many-requests";
+        constexpr char DOCS_SIGN_IN_FAILED_ERROR[] PROGMEM =
+            "https://docs.researchanddesire.com/common-errors/"
+            "e-lock-14-dashboard-sign-in-failed";
+        constexpr char DOCS_DEVICE_KEY_ERROR[] PROGMEM =
+            "https://docs.researchanddesire.com/common-errors/"
+            "e-lock-999-secure-id-not-saved";
         constexpr char DOCS_CALIBRATION[] PROGMEM =
             "https://docs.researchanddesire.com/calibration";
         constexpr char DOCS_UPDATES[] PROGMEM =

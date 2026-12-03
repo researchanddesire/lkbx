@@ -63,9 +63,17 @@ void drawLockAnimationTask(void* pvParameters) {
 
     ESP_LOGD(LKBX_TAG, "hueShiftAmount: %d", hueShiftAmount);
 
+    // The unlock at the end of a session's timer leaves the lock and the
+    // local flag stored until its paddle is seen open (utils/naturalUnlock.h).
+    // It is drawn as the unlock it is, as it was while both were cleared
+    // before the motor moved.
+    const bool endingSession =
+        naturalUnlock::tracker.isOpening(lkbx->motor.lockId);
+    if (endingSession) isLocalPlay = false;
+
     // Lock animation plays the frames forwards; unlock plays them in reverse
     // and therefore holds on the first frame instead of the last.
-    const bool animateAsLock = isLocked();
+    const bool animateAsLock = isLocked() && !endingSession;
     const int lastIndex = lock_icons_length - 1;
 
     const ui::FrameSequence sequence = {
@@ -110,10 +118,9 @@ void LKBX::drawLockAnimation() {
     }
 
     ESP_LOGD(TASKDEBUG_TAG, "Creating draw lock animation task");
-    xTaskCreatePinnedToCore(
-        drawLockAnimationTask, Tasks::drawLockAnim.name,
-        Tasks::drawLockAnim.stackSize, this, Tasks::drawLockAnim.priority,
-        &TaskHandles::drawLockAnim, Tasks::drawLockAnim.core);
+    // Only the animation: the delay task moves the box on to preflight.
+    startTaskChecked(drawLockAnimationTask, Tasks::drawLockAnim, this,
+                     &TaskHandles::drawLockAnim);
 }
 
 // ── Preflight loading animation ─────────────────────────────────────────────
@@ -236,10 +243,9 @@ void LKBX::drawLoadingAnimation() {
     sLoadingTextDirty = true;
 
     ESP_LOGD(TASKDEBUG_TAG, "Creating loading animation task");
-    xTaskCreatePinnedToCore(loadingAnimationTask, Tasks::loadingAnim.name,
-                            Tasks::loadingAnim.stackSize, this,
-                            Tasks::loadingAnim.priority,
-                            &TaskHandles::loadingAnim, Tasks::loadingAnim.core);
+    // Only the spinner: the preflight steps do not wait for it.
+    startTaskChecked(loadingAnimationTask, Tasks::loadingAnim, this,
+                     &TaskHandles::loadingAnim);
 }
 
 void LKBX::pauseLoadingAnimation() {

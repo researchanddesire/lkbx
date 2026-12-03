@@ -13,17 +13,22 @@
 #include "constants/Pins.h"
 #include "constants/dashboard.h"
 #include "constants/strings.h"
+#include "services/deviceIdentity.h"
 #include "services/magnetics.h"
 #include "services/settings.h"
 #include "services/wm.h"
 #include "state/Guard.h"
 #include "utils/breakTiming.h"
+#include "utils/chasterAsk.h"
+#include "utils/emergencyStore.h"
 #include "utils/freezeState.h"
 #include "utils/generateId.h"
 #include "utils/lockReportReconcile.h"
+#include "utils/naturalUnlock.h"
 #include "utils/offeredLock.h"
 #include "utils/syncEffect.h"
 #include "utils/getEfuseMac.h"
+#include "utils/voteLink.h"
 
 static String createStateMessage(const String& state,
                                  bool includeState = true,
@@ -61,6 +66,15 @@ static String createStateMessage(const String& state,
         preferences.begin(Keys::session);
         doc[Str::Json::SESSION_ID] = preferences.getString(Keys::Session::sessionId, "");
         doc[Str::Json::BREAK_LAST] = preferences.getULong64(Keys::Session::breakLast, 0);
+        // While the box is on a break its reports say when that break began,
+        // so the dashboard dates the break from the box and not from the
+        // moment the report arrived. The box compares that date with its own
+        // break stamp when the dashboard reports a break (isStaleServerBreak).
+        const uint64_t breakStart =
+            preferences.getBool(Keys::Session::isActiveBreak, false)
+                ? preferences.getULong64(Keys::Session::breakStart, 0)
+                : 0;
+        if (breakStart != 0) doc[Str::Json::BREAK_START] = breakStart;
         doc["breakEndAccepted"] = preferences.getBool(Keys::Session::breakEndAccepted, false);
         // The box witnessed the accept: carry its own dates in every report
         // so the server can date the session from any of them, not only from
@@ -184,6 +198,20 @@ struct SyncMessage {
     // Only the keyholder may start a break. Missing in older payloads, which
     // keeps the wearer's break button working as before.
     bool breakKeyholderOnly;
+    // Chaster controls the session: the box asks the dashboard before it
+    // opens for a break or unlocks. hasChasterControlled records whether the
+    // payload carried the field, as for the freeze fields above.
+    bool chasterControlled;
+    bool hasChasterControlled;
+    // Voting link shown as a QR code from the lock menu. hasVoteUrl is false
+    // when the payload left it out (older servers, unencrypted commands, BLE
+    // writes without it): the stored link is then kept. See utils/voteLink.h.
+    bool hasVoteUrl;
+    String voteUrl;
+    // When the break the dashboard reports began, in ms; 0 when the payload
+    // has none (no break, a break no box has opened for yet, older servers,
+    // BLE writes). See isServerBreakAlreadyTaken in utils/breakTiming.h.
+    uint64_t breakStart;
 };
 
 // Separate persisted metadata from physical transitions. Runtime callers use
@@ -195,6 +223,9 @@ struct SyncOutcome {
     // or locked with no end time): the accept report was lost. The caller
     // repeats the LOCKED report, which now carries the box's own dates.
     bool serverMissedLock = false;
+    // The dashboard reports a break this box has already taken and closed
+    // (utils/breakTiming.h). The caller must not open for it again.
+    bool breakAlreadyTaken = false;
     // What the caller must route: nothing, a timer repaint, a freeze change, or
     // the motor sequence. See classifySyncEffect.
     SyncEffect effect = SyncEffect::NONE;
@@ -227,6 +258,56 @@ inline void applyFreezeSync(const TJsonObject& document, SyncMessage& message) {
         sync.reason != nullptr ? String(sync.reason) : String();
 }
 
+// Apply the Chaster-controlled flag of a parsed payload. Templated so the HTTP
+// (`data`) object and the MQTT sync document use one implementation.
+template <typename TJsonObject>
+inline void applyChasterSync(const TJsonObject& document, SyncMessage& message) {
+    bool controlled = false;
+    bool permission = false;
+    const bool hasControlled = sessionFlagFromJson(
+        document, Str::Json::CHASTER_CONTROLLED, controlled);
+    const bool hasPermission = sessionFlagFromJson(
+        document, Str::Json::REQUIRES_PERMISSION, permission);
+    const AskFlag flag =
+        combineAskFlags(hasControlled, controlled, hasPermission, permission);
+    message.hasChasterControlled = flag.present;
+    message.chasterControlled = flag.asks;
+}
+
+// Apply the voting-link presence rules to a parsed payload, for the same three
+// parsers as applyFreezeSync.
+template <typename TJsonObject>
+inline void applyVoteUrlSync(const TJsonObject& document, SyncMessage& message) {
+    const VoteUrlSync sync = voteUrlFromJson(document, Str::Json::VOTE_URL);
+    message.hasVoteUrl = sync.present;
+    message.voteUrl = String(sync.url);
+}
+
+// Store the voting link a sync carried. The caller holds preferencesMutex with
+// the session namespace open for writing.
+inline void persistVoteUrlLocked(const SyncMessage& message) {
+    if (!message.hasVoteUrl) return;
+    if (message.voteUrl.isEmpty()) {
+        if (preferences.isKey(Keys::Session::voteUrl))
+            preferences.remove(Keys::Session::voteUrl);
+        return;
+    }
+    if (preferences.getString(Keys::Session::voteUrl, "") != message.voteUrl)
+        preferences.putString(Keys::Session::voteUrl, message.voteUrl);
+}
+
+// The stored voting link, or "" when the session has none.
+inline String readVoteUrl() {
+    String url;
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::session);
+        url = preferences.getString(Keys::Session::voteUrl, "");
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+    }
+    return voteUrlUsable(url.c_str()) ? url : String();
+}
+
 // Read the persisted freeze state. The caller must already hold
 // preferencesMutex with the session namespace open.
 inline FreezeState readStoredFreezeLocked() {
@@ -248,6 +329,10 @@ static SyncResult clearState() {
         preferences.begin(Keys::base, false);
         preferences.putBool(Keys::Base::isLocked, false);
         preferences.putBool(Keys::Base::isLockTimer, false);
+        // No lock is stored, so none is held (utils/heldLock.h).
+        if (preferences.getBool(Keys::Base::lockHeld, false)) {
+            preferences.putBool(Keys::Base::lockHeld, false);
+        }
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
@@ -265,11 +350,26 @@ static SyncResult saveState(SyncMessage lockSession,
         return SyncResult::FAILED;
     }
 
+    // A session this box ended by emergency unlock is never taken up again
+    // (utils/emergencyRecord.h). The dashboard still names it when the
+    // emergency report never arrived; taken as any other answer, it locked
+    // the box again at the next boot. Nothing is stored and nothing moves;
+    // the report is sent again.
+    if (refusesEmergencyEndedSessionLocked(lockSession.sessionId)) {
+        xSemaphoreGive(preferencesMutex);
+        return SyncResult::NO_CHANGE;
+    }
+
     preferences.begin(Keys::session, false);
 
     const String savedId = preferences.getString(Keys::Session::sessionId, "");
     const String savedState = preferences.getString(Keys::Session::lockState, "");
     const bool sameSession = !savedId.isEmpty() && savedId == lockSession.sessionId;
+    // Read before the namespace is cleared for a new session below.
+    const bool chasterControlled = mergeChasterControlled(
+        savedId != lockSession.sessionId,
+        preferences.getBool(Keys::Session::chasterControlled, false),
+        lockSession.hasChasterControlled, lockSession.chasterControlled);
 
     // The box's own deadline for the session it holds. The server learns the
     // dates only from the box's reports; when the accept report was lost it
@@ -277,10 +377,18 @@ static SyncResult saveState(SyncMessage lockSession,
     const uint64_t savedLockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
     const uint64_t savedLockStart = preferences.getULong64(Keys::Session::lockStart, 0);
     if (outcome) {
+        const bool onBreak =
+            preferences.getBool(Keys::Session::isActiveBreak, false);
         outcome->serverMissedLock = serverMissedLock(
-            sameSession, savedState.c_str(),
-            preferences.getBool(Keys::Session::isActiveBreak, false), savedLockEnd,
+            sameSession, savedState.c_str(), onBreak, savedLockEnd,
             lockSession.lockState.c_str(), lockSession.lockEnd);
+        // A break the box is on now is not one it has finished: the
+        // dashboard's messages about it (an end request among them) apply.
+        outcome->breakAlreadyTaken =
+            sameSession && !onBreak &&
+            isServerBreakAlreadyTaken(
+                lockSession.breakStart,
+                preferences.getULong64(Keys::Session::breakLast, 0));
     }
     if (keepLocalDeadline(sameSession, lockSession.lockState.c_str(),
                           lockSession.lockEnd, savedLockEnd)) {
@@ -362,6 +470,7 @@ static SyncResult saveState(SyncMessage lockSession,
         !preferences.getBool(Keys::Session::isActiveBreak, false)) {
         preferences.putBool(Keys::Session::breakKeyholderOnly,
                             lockSession.breakKeyholderOnly);
+        persistVoteUrlLocked(lockSession);
         persistFreeze();
         return finish(SyncResult::NO_CHANGE);
     }
@@ -371,8 +480,10 @@ static SyncResult saveState(SyncMessage lockSession,
         (!lockSession.sessionId.isEmpty() && !sameSession) ||
         (sameSession && savedState == Str::Protocol::PENDING);
     // MQTT retries / HTTP reconciliation must not undo the wearer's decision.
-    if ((sameSession && (savedState == Str::Protocol::ABANDONED ||
-                        savedState == Str::Protocol::COMPLETED)) ||
+    // A session is only stored as completed once its paddle has opened, so
+    // one whose unlock failed is still locked here and takes the sync
+    // (utils/naturalUnlock.h).
+    if (boxEndedSession(sameSession, savedState.c_str()) ||
         (isPending && preserveOfferedDecision(
             sameSession,
             savedState == Str::Protocol::LOCKED || savedState == Str::Protocol::BREAK ||
@@ -397,11 +508,14 @@ static SyncResult saveState(SyncMessage lockSession,
         preferences.putString(Keys::Session::lockName, lockSession.lockName);
     if (!lockSession.requestedBy.isEmpty())
         preferences.putString(Keys::Session::requestedBy, lockSession.requestedBy);
+    // Read only when the lock menu opens, so it never repaints the screen.
+    persistVoteUrlLocked(lockSession);
 
     // boolean values
     preferences.putBool(Keys::Session::isBreak, lockSession.isBreak);
     preferences.putBool(Keys::Session::breakKeyholderOnly,
                         lockSession.breakKeyholderOnly);
+    preferences.putBool(Keys::Session::chasterControlled, chasterControlled);
     preferences.putBool(Keys::Session::isEUnlock, lockSession.isEUnlock);
     preferences.putBool(Keys::Session::isTimeDisp, lockSession.isTimeDisp);
     preferences.putBool(Keys::Session::displayElapsedTime,
@@ -435,6 +549,10 @@ static SyncResult saveState(SyncMessage lockSession,
     preferences.putBool(Keys::Base::isLocalPlay, false);
     preferences.putBool(Keys::Base::isLocked, !isPending);
     preferences.putBool(Keys::Base::isLockTimer, !isPending);
+    // An offer is not locked, so nothing is held (utils/heldLock.h).
+    if (isPending && preferences.getBool(Keys::Base::lockHeld, false)) {
+        preferences.putBool(Keys::Base::lockHeld, false);
+    }
     // A new session with a "locked" state but no deadline is a permanent lock:
     // keep isLockTimer clear so a reboot routes straight into "locked" instead
     // of the countdown page. A timed lock always keeps it set.
@@ -499,17 +617,23 @@ static bool serverBreakOnCooldown() {
     return isServerBreakEcho(breakLast, now);
 }
 
-static SyncResult pullSession(SyncOutcome* outcome = nullptr) {
-    if (WiFiClass::status() != WL_CONNECTED) {
-        ESP_LOGD(SYNC_STATE_TAG, "Not connected to WiFi");
-        return SyncResult::FAILED;
-    }
+// Whether a break the dashboard reports must not open the box: it is the echo
+// of the break just ended (serverBreakOnCooldown) or a break the box has
+// already taken and closed (SyncOutcome::breakAlreadyTaken). Asked wherever
+// the dashboard's word arrives: the MQTT sync, the state read after a
+// reconnect, and the read at boot. The boot's read had no such check, so a
+// box that restarted while the dashboard still showed a finished break opened
+// again.
+static bool serverBreakIsStale(const SyncOutcome& outcome) {
+    return outcome.breakAlreadyTaken || serverBreakOnCooldown();
+}
 
-    String url = String(RAD_SERVER) + Str::Api::LOCKBOX_STATE + getMacAddresss();
-
-    String payload;
-    int httpResponseCode = get(url, &payload);
-
+// Applies the dashboard's answer to a state request. Shared by the pull that
+// waits for its answer (pullSession) and the one the delay task polls
+// (startSessionPull, LKBX::serviceStateRead).
+static SyncResult applySessionResponse(int httpResponseCode,
+                                       const String& payload,
+                                       SyncOutcome* outcome = nullptr) {
     if (httpResponseCode != 200) {
         ESP_LOGD(SYNC_STATE_TAG, "Failed to reach server. Response code: %d",
                  httpResponseCode);
@@ -534,8 +658,18 @@ static SyncResult pullSession(SyncOutcome* outcome = nullptr) {
     bool shouldClear = data[Str::Json::CLEAR].as<bool>();
 
     if (shouldClear) {
+        // The dashboard has no active session for the box. That ends the
+        // session the box holds, but not every emergency lockout
+        // (utils/emergencyRecord.h): one that stays keeps its page, so no
+        // unlock is sent for it. The paddle is open already.
+        bool recordRead = false;
+        const bool lockoutStays = emergencyLockoutOutlastsClear(recordRead);
+        if (!recordRead) return SyncResult::FAILED;
         const SyncResult result = clearState();
-        if (outcome) outcome->effect = SyncEffect::MOTOR_UNLOCK;
+        if (outcome) {
+            outcome->effect =
+                lockoutStays ? SyncEffect::NONE : SyncEffect::MOTOR_UNLOCK;
+        }
         return result;
     }
 
@@ -565,11 +699,49 @@ static SyncResult pullSession(SyncOutcome* outcome = nullptr) {
             lockSession[Str::Json::DISPLAY_ELAPSED_TIME].as<bool>(),
     };
     applyFreezeSync(lockSession, session);
+    applyChasterSync(lockSession, session);
+    applyVoteUrlSync(lockSession, session);
     session.breakKeyholderOnly =
         lockSession[Str::Json::BREAK_KEYHOLDER_ONLY] | false;
+    session.breakStart = lockSession[Str::Json::BREAK_START].as<uint64_t>();
 
     // saveState() resolves the result from lockState (LOCKED / BREAK / FAILED).
     return saveState(session, outcome);
+}
+
+static SyncResult pullSession(SyncOutcome* outcome = nullptr) {
+    if (WiFiClass::status() != WL_CONNECTED) {
+        ESP_LOGD(SYNC_STATE_TAG, "Not connected to WiFi");
+        return SyncResult::FAILED;
+    }
+
+    String payload;
+    int httpResponseCode = -1;
+    const String token = signedInWithV2() ? deviceTokenForRequest() : String();
+    if (token.length() > 0) {
+        httpResponseCode = getWithDeviceToken(
+            String(RAD_SERVER) + Str::Api::LOCKBOX_V2_STATE, token, &payload);
+    } else {
+        httpResponseCode = getWithDeviceSecret(
+            String(RAD_SERVER) + Str::Api::LOCKBOX_STATE + getMacAddresss(),
+            deviceSecretForRequest(), &payload);
+    }
+
+    return applySessionResponse(httpResponseCode, payload, outcome);
+}
+
+// The same request, handed to the HTTP worker for a caller that polls for the
+// answer (takeHttpResult) and gives it to applySessionResponse. Null when the
+// worker could not take it.
+inline HttpPending* startSessionPull(int timeoutMs) {
+    const String token = signedInWithV2() ? deviceTokenForRequest() : String();
+    if (token.length() > 0) {
+        return getDetachedWithDeviceToken(
+            String(RAD_SERVER) + Str::Api::LOCKBOX_V2_STATE, token, timeoutMs);
+    }
+    return getDetachedWithDeviceSecret(
+        String(RAD_SERVER) + Str::Api::LOCKBOX_STATE + getMacAddresss(),
+        deviceSecretForRequest(), timeoutMs);
 }
 
 // return true if we pulled the state.

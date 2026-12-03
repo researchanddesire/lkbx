@@ -16,7 +16,13 @@ namespace Tasks {
 
     constexpr TaskParams wifi = {
         .name = "wifiTask",
-        .stackSize = 10 * configMINIMAL_STACK_SIZE,
+        // The Wi-Fi setup portal (services/wm.cpp). Its stack is one block of
+        // internal RAM, and when a setup page opens on R8 the largest free
+        // block is 7,680 to 8,192 bytes (Test Rig, 2026-11-25). The former
+        // 8,280 bytes at times needed three tries there, and if every try
+        // fails the MQTT client's task is stopped to make room. Each portal
+        // logs what it left free ("Wi-Fi setup closed: at least N bytes").
+        .stackSize = 9 * configMINIMAL_STACK_SIZE,
         .priority = 1,
         .core = 1,
     };
@@ -37,7 +43,8 @@ namespace Tasks {
 
     constexpr TaskParams activityLog = {
         .name = "activityLogTask",
-        .stackSize = 6 * configMINIMAL_STACK_SIZE,
+        // Sealing a log for a box with a command key peaked at 3.75 KB.
+        .stackSize = 8 * configMINIMAL_STACK_SIZE,
         .priority = 1,
         .core = 0,
     };
@@ -61,7 +68,9 @@ namespace Tasks {
 
     constexpr TaskParams httpWorker = {
         .name = "httpWorker",
-        .stackSize = 16 * configMINIMAL_STACK_SIZE,
+        // Measured peak on staging hardware is about 3 KB. Internal RAM is
+        // short at boot, so keep this close to need.
+        .stackSize = 10 * configMINIMAL_STACK_SIZE,
         .priority = 1,
         .core = 0,
     };
@@ -168,6 +177,12 @@ namespace Tasks {
         // Done runs locking preflight and its nested Done synchronously,
         // including the MQTT confirmation and provenance/NVS logging.
         // The former stack overflowed when restoring a saved lock.
+        //
+        // The Chaster question runs here too (LKBX::serviceChasterAsk),
+        // between Done dispatches and never inside one: a task of its own
+        // needed a free 8.3 KB block of internal RAM, which R8 hardware
+        // often does not have. Measured on its own task the question used
+        // at most 4.1 KB, a granted break included.
         .stackSize = 12 * configMINIMAL_STACK_SIZE,
         .priority = 1,
         .core = 1,
@@ -215,7 +230,7 @@ namespace Tasks {
 
     constexpr TaskParams syncLockState = {
         .name = "syncLockState",
-        .stackSize = 6 * configMINIMAL_STACK_SIZE,
+        .stackSize = 10 * configMINIMAL_STACK_SIZE,  // The v2 state payload parse overflowed 6x.
         .priority = 1,
         .core = 1,
     };
@@ -236,7 +251,7 @@ namespace Tasks {
 
     constexpr TaskParams mqttConnect = {
         .name = "mqttConnect",
-        .stackSize = 8 * configMINIMAL_STACK_SIZE,
+        .stackSize = 10 * configMINIMAL_STACK_SIZE,  // Pre-auth key request and v1/v2 sign-in.
         .priority = 1,
         .core = 0,
     };
@@ -249,6 +264,12 @@ namespace Tasks {
     };
 
 }  // namespace Tasks
+
+// A request of up to the reported largest free block always fits it, and R8's
+// lowest when a Wi-Fi setup page opened was 7,680 bytes. A larger portal stack
+// does not always fit beside the MQTT client's task.
+static_assert(Tasks::wifi.stackSize <= 7680,
+              "the Wi-Fi setup task's stack must fit R8's 7,680-byte blocks");
 
 // ── Task handles (defined in TaskParams.cpp) ────────────────────────────────
 namespace TaskHandles {

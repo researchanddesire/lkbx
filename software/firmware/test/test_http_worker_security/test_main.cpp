@@ -119,6 +119,7 @@ struct Scenario {
     int64_t declaredLength = -2;
     bool chainValid = true, hostnameValid = true, truncated = false, cachedAtHeaders = false;
     int readDelayMs = 0, chunkSize = 512;
+    int headerTimeouts = 0; // slices that time out before the headers arrive
     std::shared_ptr<Gate> openGate;
     std::vector<std::pair<std::string, std::string>> headers;
 };
@@ -185,6 +186,11 @@ int esp_http_client_write(esp_http_client_handle_t client, const char *data, int
     return written;
 }
 int64_t esp_http_client_fetch_headers(esp_http_client_handle_t client) {
+    if (client->scenario.headerTimeouts > 0) {
+        --client->scenario.headerTimeouts;
+        std::this_thread::sleep_for(std::chrono::milliseconds(client->timeout));
+        return -1; // IDF 4.4 reports a timed-out read as ESP_FAIL
+    }
     for (const auto &header : client->scenario.headers) {
         esp_http_client_event_t event{HTTP_EVENT_ON_HEADER, client->userData,
                                      header.first.c_str(), header.second.c_str()};
@@ -300,6 +306,108 @@ void testTlsAndUrls() {
     assert(snapshots().size() == 4); // no redirect hop, even with retries requested
 }
 
+void testDeviceSecretOnlyReachesConfiguredServer() {
+    reset();
+    schedule(Scenario{});
+    assert(getWithDeviceSecret(url("/api/lockbox/state/device"), String("device-secret-value")) == 200);
+    auto seen = snapshots();
+    assert(seen.size() == 1);
+    assert(seen[0].headers.at("x-lkbx-device-secret") == "device-secret-value");
+    assert(seen[0].method == HTTP_METHOD_GET);
+
+    // No secret: the same call sends no header, for a device that must not prove itself yet.
+    reset();
+    schedule(Scenario{});
+    assert(getWithDeviceSecret(url("/api/lockbox/state/device"), String()) == 200);
+    seen = snapshots();
+    assert(seen.size() == 1 && seen[0].headers.count("x-lkbx-device-secret") == 0);
+
+    // Ordinary requests never carry it.
+    reset();
+    schedule(Scenario{});
+    assert(get(url("/api/test")) == 200);
+    seen = snapshots();
+    assert(seen.size() == 1 && seen[0].headers.count("x-lkbx-device-secret") == 0);
+
+#ifndef VERSIONDEV
+    // Another HTTPS origin is refused before any request exists.
+    reset();
+    String response("stale");
+    assert(getWithDeviceSecret(String("https://other.example.test/api"),
+                               String("device-secret-value"), &response) == -1);
+    assert(response.length() == 0 && snapshots().empty());
+    assert(getWithDeviceSecret(String("https://dashboard.example.test.attacker.test/api"),
+                               String("device-secret-value")) == -1);
+    assert(snapshots().empty());
+#endif
+}
+
+// Polls a detached request to its end, as the delay task does on each pass.
+int awaitDetached(HttpPending *&pending, String &response) {
+    int code = 0;
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!takeHttpResult(pending, code, &response)) {
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(1ms);
+    }
+    assert(pending == nullptr);
+    return code;
+}
+
+// The state read runs on the delay task: a GET with the device's identity
+// that is polled and never waited for.
+void testDetachedIdentityGet() {
+    reset();
+    Scenario state; state.body = "{\"ok\":true}"; schedule(state);
+    HttpPending *pending = getDetachedWithDeviceToken(
+        url("/api/lockbox/v2/state"), String("device-token-value"), 2000);
+    assert(pending != nullptr);
+    String response("stale");
+    assert(awaitDetached(pending, response) == 200);
+    assert(std::string(response.c_str()) == state.body);
+    auto seen = snapshots();
+    assert(seen.size() == 1 && seen[0].method == HTTP_METHOD_GET);
+    assert(seen[0].headers.at("x-lkbx-device-token") == "device-token-value");
+    assert(seen[0].headers.count("x-lkbx-device-secret") == 0);
+    assert(seen[0].writtenBody.empty());
+
+    // A v1 box sends its secret the same way.
+    reset();
+    schedule(Scenario{});
+    pending = getDetachedWithDeviceSecret(url("/api/lockbox/state/device"),
+                                          String("device-secret-value"), 2000);
+    assert(pending != nullptr);
+    assert(awaitDetached(pending, response) == 200);
+    seen = snapshots();
+    assert(seen.size() == 1 && seen[0].method == HTTP_METHOD_GET);
+    assert(seen[0].headers.at("x-lkbx-device-secret") == "device-secret-value");
+    assert(seen[0].headers.count("x-lkbx-device-token") == 0);
+
+    // A refusal comes back with its status, as from the waiting calls.
+    reset();
+    Scenario failed; failed.status = 503; failed.body = "down"; schedule(failed);
+    pending = getDetachedWithDeviceToken(url("/api/lockbox/v2/state"),
+                                         String("device-token-value"), 2000);
+    assert(pending != nullptr);
+    assert(awaitDetached(pending, response) == 503);
+
+    // Without a token nothing is sent.
+    reset();
+    assert(getDetachedWithDeviceToken(url("/api/lockbox/v2/state"), String(), 2000) == nullptr);
+    assert(snapshots().empty());
+
+#ifndef VERSIONDEV
+    // Another HTTPS origin never receives either value.
+    assert(getDetachedWithDeviceToken(String("https://other.example.test/api"),
+                                      String("device-token-value"), 2000) == nullptr);
+    assert(getDetachedWithDeviceSecret(String("https://other.example.test/api"),
+                                       String("device-secret-value"), 2000) == nullptr);
+    assert(snapshots().empty());
+#endif
+    assert(stopHttpWorker());
+    assert(liveSemaphores == 0);
+}
+
 void testBoundsAndRetry() {
     reset();
     String response("stale");
@@ -332,6 +440,28 @@ void testBoundsAndRetry() {
     reset();
     schedule(fail); Scenario tlsFailure; tlsFailure.chainValid = false; schedule(tlsFailure);
     assert(get(url(), &response, 1500, 1) == -1 && response.length() == 0);
+}
+
+void testSlowServerResponse() {
+    reset();
+    String response("stale");
+    // Headers arrive after two full slices, still within the request deadline.
+    Scenario slow; slow.headerTimeouts = 2; schedule(slow);
+    auto started = std::chrono::steady_clock::now();
+    assert(post(url(), String("{}"), &response, 5000) == 200);
+    assert(std::chrono::steady_clock::now() - started >= 2s);
+    assert(std::string(response.c_str()) == "ok");
+    // A server that never answers ends at the request deadline, not later.
+    Scenario silent; silent.headerTimeouts = 100; schedule(silent);
+    started = std::chrono::steady_clock::now();
+    assert(post(url(), String("{}"), &response, 1500) == -1 && response.length() == 0);
+    assert(std::chrono::steady_clock::now() - started < 2500ms);
+    // An immediate failure is final and is not retried until the deadline.
+    Scenario failed; failed.declaredLength = -1; schedule(failed);
+    started = std::chrono::steady_clock::now();
+    assert(post(url(), String("{}"), &response, 5000) == -1);
+    assert(std::chrono::steady_clock::now() - started < 500ms);
+    assert(snapshots().size() == 3);
 }
 
 void testCallerTimeoutAndLateCompletion() {
@@ -518,7 +648,10 @@ void testCallerTimeoutCannotLeaveOrRestoreOnline() {
 
 int main() {
     testTlsAndUrls();
+    testDeviceSecretOnlyReachesConfiguredServer();
+    testDetachedIdentityGet();
     testBoundsAndRetry();
+    testSlowServerResponse();
     testCallerTimeoutAndLateCompletion();
     testStopAndQueueSaturation();
     testAuthenticatedTime();

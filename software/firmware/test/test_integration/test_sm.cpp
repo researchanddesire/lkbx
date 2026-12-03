@@ -61,7 +61,19 @@ void test_sm_boot_to_home() {
             logHeap("mqttError");
             TEST_FAIL_MESSAGE(
                 "SM stuck at init.preflight.mqttError — MQTT connection "
-                "or auth failed. Check broker address and heap for TLS.");
+                "failed. Check broker address and heap for TLS.");
+            return;
+        }
+        if (state == "init.preflight.signInFailed") {
+            TEST_FAIL_MESSAGE(
+                "SM stuck at init.preflight.signInFailed — dashboard "
+                "authentication failed. Check the server and network.");
+            return;
+        }
+        if (state == "init.preflight.authRateLimited") {
+            TEST_FAIL_MESSAGE(
+                "SM stuck at init.preflight.authRateLimited — dashboard "
+                "authentication returned 429. Wait out the rate limit.");
             return;
         }
         if (state.startsWith("calibrate")) {
@@ -549,22 +561,22 @@ void test_emergency_block_uses_emergency_end_not_session_lock_end() {
     TEST_ASSERT_TRUE_MESSAGE(isEmergencyBlockedPref(),
                              "Emergency block should remain set");
 
-    // A remote unlock (server clear, dashboard or Chaster unlock) arriving
-    // during the block must leave it in place.
+    // An unlock that arrives while the lockout runs (an MQTT sync, BLE)
+    // must leave it in place.
     lkbx->sm->process_event(Unlock{});
     vTaskDelay(2000 / portTICK_PERIOD_MS);
     TEST_ASSERT_EQUAL_STRING_MESSAGE(
         "emergency.blocked", currentState().c_str(),
-        "Remote unlock must not clear a running block");
+        "An unlock must not end a running lockout");
     TEST_ASSERT_TRUE_MESSAGE(isEmergencyBlockedPref(),
-                             "Emergency block should survive a remote unlock");
+                             "The lockout should survive an unlock");
 
     // Once the stored end has passed, the same unlock releases the box.
     setupEmergencyBlockPrefs(nowMs() - 1000);
     lkbx->sm->process_event(Unlock{});
     bool returnedHome = waitFor(smAtHome, 15000, 250);
     TEST_ASSERT_TRUE_MESSAGE(returnedHome,
-                             "Unlock after the block end should clear it");
+                             "An unlock after the lockout's end should clear it");
 }
 
 // ── Full lifecycle (5 min lock, 2 breaks, timer expiry) ──────────────────
