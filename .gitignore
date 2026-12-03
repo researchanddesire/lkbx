@@ -36,10 +36,6 @@ hardware-bundle/
 captures/
 
 # CAD exports regenerated from the FreeCAD documents (STEP/STL are LFS patterns)
-hardware/cad/cuff-dock.step
-hardware/cad/cuff-plate.step
-hardware/cad/cuff-dock-print.stl
-hardware/cad/cuff-plate-print.stl
 hardware/cad/phone-vault.step
 hardware/cad/phone-vault-print.stl
 hardware/cad/phone-vault-escape-test-print.stl
