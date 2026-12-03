@@ -19,6 +19,7 @@ Open-source ESP32-S3 smart lock firmware (MPL 2.0) and hardware designs (CERN-OH
 | Assembly docs | [assembly-docs/](assembly-docs/) |
 | PCB hardware | [hardware/pcb/](hardware/pcb/) |
 | Firmware releases | R+D firmware control plane (Supabase Storage); no GitHub Pages |
+| Changelog | [CHANGELOG.md](CHANGELOG.md): what changed in each firmware version |
 
 ## Build
 
