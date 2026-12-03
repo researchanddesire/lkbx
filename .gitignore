@@ -43,4 +43,6 @@ hardware/cad/cuff-plate-print.stl
 hardware/cad/phone-vault.step
 hardware/cad/phone-vault-print.stl
 hardware/cad/phone-vault-escape-test-print.stl
+hardware/cad/plug-lockout.step
+hardware/cad/plug-lockout-print.stl
 *.FCBak
