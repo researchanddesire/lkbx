@@ -658,7 +658,12 @@ class Worker:
             outcome, detail = self.observe_case(fixture, observer, guard, evidence / "serial.log")
             if outcome == "success":
                 detail = "Verified application readback, running identity and 180-second hardware observation"
-            return outcome, {**base, "detail": detail[:400], "checks": observations(observer, outcome, detail)}
+            summary = {**base, "detail": detail[:400], "checks": observations(observer, outcome, detail)}
+            # Internal RAM lows, where the released image reports them. Recorded, never judged.
+            memory = observer.memory() if hasattr(observer, "memory") else None
+            if memory:
+                summary["memory"] = memory
+            return outcome, summary
 
     @staticmethod
     def observe_case(fixture, observer, guard, log_path):
@@ -759,7 +764,13 @@ class Worker:
             detail = f"HAT auto was not restored ({restore_error}). " + detail
             # The release may be fine, but the fixture needs service before another run.
             outcome = "blocked" if outcome == "success" else outcome
-        cases = [{"name": case.name, "hatMode": case.mode, "outcome": o} for case, _, o, _ in results]
+        cases = []
+        for case, observer, case_outcome, _ in results:
+            entry = {"name": case.name, "hatMode": case.mode, "outcome": case_outcome}
+            memory = observer.memory() if hasattr(observer, "memory") else None
+            if memory:
+                entry["memory"] = memory
+            cases.append(entry)
         return outcome, detail, checks, cases
 
     def restore_hat(self, fixture, expected, guard, renew, evidence, log_path):

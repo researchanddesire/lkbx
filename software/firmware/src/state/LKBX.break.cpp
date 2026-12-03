@@ -4,6 +4,7 @@
 #include <esp_heap_caps.h>
 
 #include "Fonts/FreeSans9pt7b.h"
+#include "services/radPerf.h"
 #include "services/serverOnline.h"
 #include "ui/Animation.h"
 #include "utils/breakTiming.h"
@@ -226,11 +227,18 @@ static void runBreakTimer(LKBX *plkbx) {
             }
         }
 
-        if (canvasAvailable && isInCorrectState(plkbx) && xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            ui::fastBlit(plkbx->display, Display::Padding::P2, endRequested ? 160 : 92,
-                         breakCanvas->getBuffer(), kBreakCanvasWidth,
-                         endRequested ? 48 : kBreakCanvasHeight);
-            xSemaphoreGive(displayMutex);
+        if (canvasAvailable && isInCorrectState(plkbx)) {
+            // One break-page frame for the Test Rig's frame count
+            // (services/radPerf.h): the wait for the display and the push.
+            RadPerfDraw draw;
+            if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+                ui::fastBlit(plkbx->display, Display::Padding::P2, endRequested ? 160 : 92,
+                             breakCanvas->getBuffer(), kBreakCanvasWidth,
+                             endRequested ? 48 : kBreakCanvasHeight);
+                xSemaphoreGive(displayMutex);
+            } else {
+                draw.cancel();
+            }
         }
 
         if (!breakEnded) {
