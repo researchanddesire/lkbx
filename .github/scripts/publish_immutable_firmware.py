@@ -84,14 +84,18 @@ class ControlPlaneHttpError(RuntimeError):
 
 def parse_artifact(value: str) -> Artifact:
     try:
-        role, path, order, installable = value.split(":", 3)
+        role, remainder = value.split(":", 1)
+        # Split metadata from the right so Windows drive letters (and colons
+        # in otherwise valid filenames) remain part of the artifact path.
+        path, order, installable = remainder.rsplit(":", 2)
+        install_order = int(order)
     except ValueError as error:
         raise argparse.ArgumentTypeError(
             "artifact must be ROLE:PATH:ORDER:INSTALLABLE"
         ) from error
     if role not in VALID_ROLES:
         raise argparse.ArgumentTypeError(f"unsupported artifact role: {role}")
-    artifact = Artifact(role, Path(path), int(order), installable.lower() == "true")
+    artifact = Artifact(role, Path(path), install_order, installable.lower() == "true")
     if not artifact.path.is_file() or artifact.size_bytes == 0:
         raise argparse.ArgumentTypeError(f"artifact is missing or empty: {artifact.path}")
     return artifact
@@ -366,6 +370,9 @@ def validation_payload(release_id: str, layer: str, status: str, args: argparse.
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     run_id = os.environ.get("GITHUB_RUN_ID", "")
     workflow_url = f"https://github.com/{repository}/actions/runs/{run_id}"
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    if attempt.isdecimal():
+        workflow_url += f"/attempts/{attempt}"
     payload: dict[str, Any] = {
         "releaseId": release_id,
         "layer": layer,
@@ -375,7 +382,14 @@ def validation_payload(release_id: str, layer: str, status: str, args: argparse.
         "runner": os.environ.get("RUNNER_NAME", "github-actions"),
     }
     if repository and run_id:
-        payload["workflowRunUrl"] = workflow_url
+        links = json.loads(os.environ.get("FIRMWARE_VALIDATION_LOG_LINKS") or "{}")
+        payload["workflowRunUrl"] = links.get(layer, workflow_url)
+        if layer == "build":
+            merged_pr = os.environ.get("FIRMWARE_MERGED_PR", "")
+            payload["summary"] = {
+                "event": os.environ.get("GITHUB_EVENT_NAME"),
+                "mergedPr": int(merged_pr) if merged_pr.isdecimal() else None,
+            }
     return payload
 
 

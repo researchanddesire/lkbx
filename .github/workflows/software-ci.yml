@@ -30,17 +30,24 @@ jobs:
       - name: Install build tools
         run: python -m pip install platformio==6.1.19
       - name: Test native firmware
+        working-directory: software/firmware
         run: |
           pio test -e test
           pio test -e test_native
       - name: Test build tools and local services
-        run: python -m unittest discover -s scripts -p 'test_*.py'
+        run: |
+          python -m unittest discover -s software/scripts -p 'test_*.py'
+          python -m unittest discover -s software/dev -p 'test_*.py'
       - name: Test firmware release publisher
         run: python -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: Test asynchronous HTTP and TLS with sanitizers
-        run: python scripts/test_http_worker_security.py
+        run: python software/scripts/test_http_worker_security.py
       - name: Test OTA stream integrity with sanitizers
-        run: python scripts/test_firmware_runtime.py
+        run: python software/scripts/test_firmware_runtime.py
+      - name: Test pairing expiry and environment routing with sanitizers
+        run: python software/scripts/test_pairing_refresh.py
+      - name: Test bounded provenance and real signed-proof reassembly
+        run: python software/firmware/test/security_firmware_provenance/test_response.py
       - name: Install verified secret scanner
         run: |
           curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
@@ -48,7 +55,41 @@ jobs:
           tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
           sudo install /tmp/gitleaks /usr/local/bin/gitleaks
       - name: Scan software and retained history
-        run: python scripts/check_software.py --history
+        run: python software/scripts/check_software.py --history
+
+  rig-health:
+    # The Test Rig's own watchdogs are Windows PowerShell 5.1 scripts, so they are tested on Windows.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: Test the Test Rig health watchdogs
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File software/scripts/rig-health/Test-RigHealth.ps1
+
+  repository-secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: false
+      - name: Install verified secret scanner
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz' | sha256sum --check
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install /tmp/gitleaks /usr/local/bin/gitleaks
+      # Documentation, hardware and workflows included; .gitleaks.toml applies.
+      - name: Scan the whole repository and its history
+        run: |
+          gitleaks dir . --redact=100 --no-banner
+          gitleaks git . --log-opts=--all --redact=100 --no-banner
 
   local-service-integration:
     runs-on: ubuntu-latest
@@ -62,14 +103,16 @@ jobs:
         with:
           python-version: '3.13'
       - name: Test isolated HTTPS fixture
-        run: python dev/test_http_fixture.py -v
+        run: python software/dev/fixture/test_http_fixture.py -v
+      - name: Test local RAD App TLS front
+        run: python software/dev/fixture/test_rad_app_front.py -v
       - name: Start synthetic local services
-        run: python scripts/dev_services.py up --lan-ip 127.0.0.1 --device-id AA:BB:CC:DD:EE:FF --device-id AA:BB:CC:DD:EE:FE
+        run: python software/dev/dev_services.py up --backend fixture --lan-ip 127.0.0.1 --device-id AA:BB:CC:DD:EE:FF --device-id AA:BB:CC:DD:EE:FE
       - name: Verify HTTPS authentication and MQTT topic isolation
-        run: python dev/test_compose_integration.py -v
+        run: python software/dev/fixture/test_compose_integration.py -v
       - name: Stop local services
         if: always()
-        run: python scripts/dev_services.py down
+        run: python software/dev/dev_services.py down
 
   build:
     runs-on: ubuntu-latest
@@ -77,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [development-r2, development-r8, production-r2, production-r8]
+        profile: [development-r2, development-r8, staging-r2, staging-r8, production-r2, production-r8]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -89,12 +132,13 @@ jobs:
       - name: Install build tools
         run: python -m pip install platformio==6.1.19
       - name: Compile firmware
+        working-directory: software/firmware
         env:
           PROFILE: ${{ matrix.profile }}
           CI: 'true'
         run: pio run -e "$PROFILE"
       - name: Verify pinned SDK DHCP backport
-        run: python scripts/test_sdk_security.py --regression
+        run: python software/scripts/test_sdk_security.py --regression
       # Development binaries contain per-run fixture credentials. Build outputs
       # stay on this disposable runner. Private release tooling builds exact,
       # reviewed Production commits and handles signing/publication separately.

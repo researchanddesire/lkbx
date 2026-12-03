@@ -1,0 +1,70 @@
+{
+  "rig": {
+    "lockDirs": ["C:\\rad-hil\\locks", "C:\\lkbx-hil"],
+    "busyProcesses": ["Runner.Worker"],
+    "busyFiles": ["C:\\rad-hil\\release-worker\\current.json"],
+    "observedTasks": ["RAD Rig Watchdog", "RAD Firmware Validation Queue"],
+    "keepServices": ["sshd"],
+    "maintenanceMaxHours": 12
+  },
+  "network": {
+    "profiles": [],
+    "adapterMatch": "",
+    "tailscaleExe": "C:\\Program Files\\Tailscale\\tailscale.exe",
+    "tailscaleUnhealthyPattern": "coordination server|relay server|network is down",
+    "internetProbes": [
+      {"address": "1.1.1.1", "port": 443},
+      {"address": "8.8.8.8", "port": 443},
+      {"address": "9.9.9.9", "port": 443},
+      {"address": "www.msftconnecttest.com", "port": 80},
+      {"address": "github.com", "port": 443}
+    ],
+    "dnsProbes": ["github.com", "www.msftconnecttest.com", "login.tailscale.com"],
+    "allowReboot": false,
+    "rebootMinUptimeMinutes": 30,
+    "rebootMinGapHours": 6,
+    "maxRebootsPerDay": 2
+  },
+  "memory": {
+    "warnCommitPct": 80,
+    "criticalCommitPct": 90,
+    "urgentCommitPct": 96,
+    "warnAvailableMB": 1500,
+    "criticalAvailableMB": 600,
+    "runawayPrivateMB": 8000,
+    "sampleEverySeconds": 1800,
+    "expendableProcesses": ["com.docker.backend", "com.docker.build", "Docker Desktop"],
+    "protectedProcesses": [
+      "System", "Idle", "Registry", "Memory Compression", "smss", "csrss", "wininit", "winlogon", "services", "lsass",
+      "svchost", "fontdrvhost", "dwm", "explorer", "MsMpEng", "tailscaled", "tailscale-ipn", "sshd", "conhost"
+    ],
+    "protectedTrees": ["sshd", "Runner.Listener", "Runner.Worker", "RunnerService"],
+    "protectedCommandLines": ["rad-hil", "lkbx-hil", "rs485_guard", "rig_watchdog", "release_queue", "rig-health", "ResearchAndDesire", "start-test-bench"]
+  },
+  "disk": {
+    "drive": "C:",
+    "pressureFreeGB": 40,
+    "emergencyFreeGB": 15,
+    "minAgeHours": {"daily": 48, "pressure": 24, "emergency": 6},
+    "neverDelete": [
+      "\\\\rad-hil\\\\(harness|venv|platformio|tools|locks|identity|enrollment|private-backups|watchdog|rs485-guard|rig-health|release-admission|cores|camera-map)(\\\\|$)",
+      "\\\\rad-hil\\\\[^\\\\]+\\.(json|py|ps1|md|yml)$",
+      "\\\\rad-hil\\\\release-worker\\\\[^\\\\]+$",
+      "\\\\(runner|actions-runner)\\\\(bin|externals|\\.[^\\\\]+)(\\\\|$)",
+      "\\\\\\.git(\\\\|$)"
+    ],
+    "rules": [
+      {"name": "scratch-builds", "root": "C:\\rb", "kind": "children", "days": {"daily": 7, "pressure": 2, "emergency": 0.25}, "skipWhenBusy": true, "keepGitWork": true},
+      {"name": "old-build-trees", "root": "C:\\rad-build", "kind": "children", "days": {"daily": 30, "pressure": 7, "emergency": 1}, "skipWhenBusy": true, "keepGitWork": true},
+      {"name": "bench-evidence", "root": "C:\\rad-hil\\manual-pr-evidence", "kind": "children", "days": {"daily": 30, "pressure": 10, "emergency": 2}, "skipWhenBusy": true, "keepGitWork": true},
+      {"name": "rig-evidence", "root": "C:\\rad-hil\\evidence", "kind": "children", "days": {"daily": 30, "pressure": 10, "emergency": 2}, "skipWhenBusy": true, "keepGitWork": true},
+      {"name": "screen-evidence", "root": "C:\\rad-hil\\screen-evidence", "kind": "children", "days": {"daily": 30, "pressure": 10, "emergency": 2}, "skipWhenBusy": true},
+      {"name": "runner-diagnostics", "root": "C:\\lkbx-hil\\runner\\_diag", "kind": "files", "include": ["*.log"], "days": {"daily": 14, "pressure": 3, "emergency": 0.04}, "minAgeHours": {"emergency": 1}, "keepNewest": 20},
+      {"name": "windows-temp", "root": "C:\\Windows\\Temp", "kind": "children", "days": {"daily": 7, "pressure": 2, "emergency": 0.5}, "olderThanBoot": true},
+      {"name": "user-temp", "root": "C:\\Users\\*\\AppData\\Local\\Temp", "kind": "children", "days": {"daily": 7, "pressure": 2, "emergency": 0.5}, "olderThanBoot": true},
+      {"name": "kernel-dump", "root": "C:\\Windows", "kind": "files", "recurse": false, "include": ["MEMORY.DMP"], "days": {"daily": 30, "pressure": 3, "emergency": 0.25}}
+    ],
+    "reportOnlyModes": [],
+    "gitExe": "C:\\Program Files\\Git\\cmd\\git.exe"
+  }
+}
