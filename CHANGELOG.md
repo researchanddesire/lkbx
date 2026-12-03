@@ -18,6 +18,7 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 
 ### Changed
 
+- A break started from the dashboard opens the box from any locked page, including Ready to unlock and Add time. On a session that Chaster controls, the break stays open until Chaster, the keyholder or you end it.
 - A session that Chaster is holding reads "WAITING for Chaster" with the reason, instead of "FROZEN by Chaster".
 - With a hidden timer, nothing on the screen gives away the time left: the screen no longer wakes for the last seconds, and the menu looks the same at any time.
 - A new Lockbox receives its device key during first setup instead of on a later restart, and waits an hour rather than a day when the dashboard asks it to slow down.
@@ -25,14 +26,12 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 
 ### Fixed
 
-- A break started from the dashboard after the timer had run out could close again half a second later.
 - A restart could end a local timer early, or lock the box again after an emergency unlock. Local locks and emergency unlocks now stay as they were across restarts.
 - The box lost a little memory every time it left a locked page, until it could no longer reach the dashboard. This is fixed.
 - On some boxes the Wi-Fi setup page could cut the box off from the dashboard until it was restarted, or show the setup QR code without starting the setup network.
 - A local timer could be locked without a saved end time when the timer page failed to load. The box now refuses the lock and says why.
-- "Can't Reach Chaster" could appear while Wi-Fi was working.
 - A command the dashboard sent during a short connection drop is now picked up when the box reconnects.
-- An unlock report that could not be sent right away is kept and sent again, instead of being lost.
+- An unlock report that could not be sent right away is now kept and retried for up to a minute while the box is connected, instead of being dropped.
 
 ### Security
 
