@@ -523,8 +523,12 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
 
         if (!freezeHolds && lockEndDatetimeMs <= currentDatetimeMs) {
             if (isEmergencyBlocked) {
-                plkbx->sm->process_event(Unlock{});
-                break;
+                // The page's guard reads the clock again; a step backwards
+                // between the two reads refuses the unlock. Offer it again
+                // every second rather than leaving the box on the page.
+                if (plkbx->sm->process_event(Unlock{})) break;
+                vTaskDelay(1000 / portTICK_PERIOD_MS);
+                continue;
             }
             // Also reconcile a local timer restored to Ready after reboot.
             // Managed Ready pages reject this event and keep waiting for input.

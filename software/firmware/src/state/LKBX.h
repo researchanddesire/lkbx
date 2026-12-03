@@ -1093,22 +1093,15 @@ class LKBX {
                 "emergency.unlock"_s + breakE = "locked.break"_s,
                 "emergency.unlock"_s + forceUpdate = "update"_s,
 
-                "emergency.blocked"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "emergency.blocked"_s + on_entry<_> / (drawEBlockedQR, startUnlockTimer),
-                "emergency.blocked"_s + unlock / (clearEBlock, clearLocalPlay, unlockAction) = "home"_s,
-                "emergency.blocked"_s + lock / (clearEBlock, clearLocalPlay, lockAction) = "locking"_s,
-                "emergency.blocked"_s + locktimer / (clearEBlock, clearLocalPlay, lockTimerAction) = "locking"_s,
                 "emergency.blocked"_s + buttonPress = "emergency.wifi"_s,
                 "emergency.blocked"_s + forceUpdate = "update"_s,
 
-                "emergency.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "emergency.wifi"_s + on_entry<_> / (openWifiSetup),
                 "emergency.wifi"_s + buttonPress = "emergency.blocked"_s,
                 "emergency.wifi"_s + backPress = "emergency.blocked"_s,
                 "emergency.wifi"_s + wifiConnected = "emergency.blocked"_s,
-                "emergency.wifi"_s + unlock / (clearEBlock, clearLocalPlay, unlockAction) = "home"_s,
-                "emergency.wifi"_s + lock / (clearEBlock, clearLocalPlay, lockAction) = "locking"_s,
-                "emergency.wifi"_s + locktimer / (clearEBlock, clearLocalPlay, lockTimerAction) = "locking"_s,
+#include "EmergencyTransitions.inc"
                 "emergency.wifi"_s + forceUpdate = "update"_s,
 
                 "wmConfig"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,

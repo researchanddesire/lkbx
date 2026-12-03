@@ -11,6 +11,7 @@
 #include "services/settings.h"
 #include "services/wm.h"
 #include "utils/chasterAsk.h"
+#include "utils/emergencyLockout.h"
 #include "utils/freezeState.h"
 #include "utils/heldLock.h"
 
@@ -138,6 +139,33 @@ static auto isEmergencyBlocked = []() {
     ESP_LOGD(GUARD_TAG, "isEmergencyBlocked: %d", lockState);
 
     return lockState;
+};
+
+// The emergency lockout is set and its stored end has not passed on the
+// box's clock, the clock the countdown task releases it by. While it runs the
+// emergency pages ignore an unlock, lock or timed lock (EmergencyTransitions
+// .inc). A record that cannot be read answers false, so the event goes
+// through as it did before this guard.
+static auto isEmergencyLockoutRunning = []() {
+    bool lockout = false;
+    uint64_t endMs = 0;
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE) {
+        ESP_LOGW(GUARD_TAG, "isEmergencyLockoutRunning: record not readable");
+        return false;
+    }
+    preferences.begin(Keys::base);
+    lockout = preferences.getBool(Keys::Base::isEBlocked, false);
+    if (lockout) endMs = preferences.getULong64(Keys::Base::emergencyEnd, 0);
+    preferences.end();
+    xSemaphoreGive(preferencesMutex);
+
+    struct timeval tv{};
+    lockboxGetTimeOfDay(&tv, nullptr);
+    const uint64_t nowMs =
+        ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
+    const bool running = emergencyLockoutRunning(lockout, endMs, nowMs);
+    ESP_LOGD(GUARD_TAG, "isEmergencyLockoutRunning: %d", running);
+    return running;
 };
 
 static auto isLockedTimer = []() {
