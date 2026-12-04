@@ -10,36 +10,34 @@
 #include "services/settings.h"
 #include "utils/timerSleep.h"
 
-// The countdown task may stop when the state machine enters sleep. Read its
-// persisted deadline instead of the task's mutable sleepDuration cache.
+// The countdown and break tasks may stop when the state machine enters sleep.
+// Read their persisted deadlines instead of the tasks' mutable caches.
 inline uint64_t savedTimerSleepDelayMs() {
     if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(1000)) != pdTRUE)
         return 1;
 
+    StoredSleepDeadlines stored;
     preferences.begin(Keys::base);
-    const bool emergency = preferences.getBool(Keys::Base::isEBlocked, false);
-    const bool active = emergency ||
-        (preferences.getBool(Keys::Base::isLocked, false) &&
-         preferences.getBool(Keys::Base::isLockTimer, false));
-    uint64_t deadline = preferences.getULong64(Keys::Base::emergencyEnd, 0);
+    stored.emergency = preferences.getBool(Keys::Base::isEBlocked, false);
+    stored.emergencyEnd = preferences.getULong64(Keys::Base::emergencyEnd, 0);
+    stored.locked = preferences.getBool(Keys::Base::isLocked, false);
+    stored.lockTimer = preferences.getBool(Keys::Base::isLockTimer, false);
+    stored.lockHeld = preferences.getBool(Keys::Base::lockHeld, false);
     preferences.end();
-    // The emergency countdown is always shown.
-    bool timerDisplayed = true;
-    if (!emergency) {
-        preferences.begin(Keys::session);
-        deadline = preferences.getULong64(Keys::Session::lockEnd, 0);
-        timerDisplayed = preferences.getBool(Keys::Session::isTimeDisp, true);
-        preferences.end();
-    }
+    preferences.begin(Keys::session);
+    stored.lockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
+    stored.timerDisplayed = preferences.getBool(Keys::Session::isTimeDisp, true);
+    stored.activeBreak = preferences.getBool(Keys::Session::isActiveBreak, false);
+    stored.breakStart = preferences.getULong64(Keys::Session::breakStart, 0);
+    stored.breakMax = preferences.getULong64(Keys::Session::breakMax, 0);
+    preferences.end();
     xSemaphoreGive(preferencesMutex);
 
     struct timeval tv{};
     lockboxGetTimeOfDay(&tv, nullptr);
     const uint64_t now = static_cast<uint64_t>(tv.tv_sec) * 1000ULL +
                          static_cast<uint64_t>(tv.tv_usec) / 1000ULL;
-    return timerSleepDelayMs(
-        active, deadline, now,
-        timerWakeMarginMs(timerDisplayed, PSEUDO_SLEEP_TIMEOUT));
+    return storedSleepDelayMs(stored, now, PSEUDO_SLEEP_TIMEOUT);
 }
 
 #endif
