@@ -841,22 +841,10 @@ class LKBX {
                 "init.preflight.pairingSuccess"_s + done = "init.preflight.syncLockState"_s,
 
                 "init.preflight.syncLockState"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_SYNC), syncLockStateOnBoot),
-                "init.preflight.syncLockState"_s + lock [isOnActiveBreak] / stopLoadingAnimation = "locked.break"_s,
-                "init.preflight.syncLockState"_s + lock / (stopLoadingAnimation, lockAction) = "locking"_s,
-                "init.preflight.syncLockState"_s + locktimer [isOnActiveBreak] / stopLoadingAnimation = "locked.break"_s,
-                "init.preflight.syncLockState"_s + locktimer / (stopLoadingAnimation, lockTimerAction) = "locking"_s,
-                "init.preflight.syncLockState"_s + lockOffered / (stopLoadingAnimation, movePaddleToUnlock) = "acceptLock"_s,
-                "init.preflight.syncLockState"_s + breakE / stopLoadingAnimation = "locked.break"_s,
-                "init.preflight.syncLockState"_s + done / stopLoadingAnimation = "home"_s,
-
-
                 "home"_s + on_entry<_> / [](LKBX &) { bootHttpDone = true; },
-                "home"_s [isLockOffered] / movePaddleToUnlock = "acceptLock"_s,
-                "home"_s [isEmergencyBlocked] / (clearLocalPlay, unlockAction) = "emergency.blocked"_s,
-                "home"_s [isOnActiveBreak] = "locked.break"_s,
-                "home"_s [isLockedTimer] / lockTimerAction = "locking"_s,
-                "home"_s [isLocked] / lockAction = "locking"_s,
-                "home"_s [always] = "home.idle"_s,
+                // How a box that starts up (a restart, or a wake from deep
+                // sleep) gets back to its session, a break it is on included.
+#include "BootSessionTransitions.inc"
 
                 "home.idle"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "home.idle"_s + on_entry<_> / (drawMenu, clearLocalPlay),
@@ -1048,8 +1036,7 @@ class LKBX {
                 // Shared entry reports dashboard and local breaks after their
                 // start timestamp has been persisted by startBreakTimer.
 #include "BreakEntryTransitions.inc"
-                "locked.break"_s + done[!isBreakEndRequested] / (clearActiveBreak, movePaddleToLock) = "locking"_s,
-                "locked.break"_s + buttonPress[acceptBreakEnd] / movePaddleToLock = "locking"_s,
+#include "BreakEndTransitions.inc"
                 "locked.break"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
 
                 "lockMenu.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
