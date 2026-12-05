@@ -47,6 +47,9 @@ void noteMotorCommand();
 // What the box settled in.
 void observeLocked(bool timed);
 void observeOpen();
+// observeOpen, but only while the paddle sensors read open (a page that
+// stands for an open box, not a check that confirmed it).
+void observeOpenPaddle();
 void observeBreak();
 void recordEmergency();
 

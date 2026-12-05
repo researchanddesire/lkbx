@@ -206,10 +206,10 @@ class LKBX {
             // The Bluetooth event log (services/eventLog). The box's locking
             // pages note who asked for the movement; the check that follows
             // (startPreflight) records the lock or unlock it confirms. The
-            // unlocked home page and the offer page are an open box, and a
-            // break is logged from its common entry.
+            // unlocked home page and the offer page are an open box once the
+            // paddle reads open, and a break is logged from its common entry.
             auto noteMotorCommand = [](LKBX &) { eventLog::noteMotorCommand(); };
-            auto logOpen = [](LKBX &) { eventLog::observeOpen(); };
+            auto logOpen = [](LKBX &) { eventLog::observeOpenPaddle(); };
             auto logBreakStarted = [](LKBX &) { eventLog::observeBreak(); };
 
             auto drawMenu = [](LKBX &o) {

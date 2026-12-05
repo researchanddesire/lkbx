@@ -20,25 +20,26 @@ while it was away.
 |---------------|----------------------------------------------------------------------|
 | `lock`        | The check after a movement confirmed the box closed, for a session without an end |
 | `timer_lock`  | The same, for a session with an end                                  |
-| `unlock`      | The box is open again and the session is over: the check after an unlock saw the paddle open, the box reached its unlocked home page, or a new offer opened it |
-| `emergency`   | The wearer used the emergency unlock (the 24-hour lockout starts)    |
-| `break_start` | The box opened for a break; the session goes on                      |
+| `unlock`      | The box is open again and the session is over: the check after an unlock saw the paddle open, or the box reached its unlocked home page or a new offer's page with the paddle reading open |
+| `emergency`   | The wearer used the emergency unlock (the 24-hour lockout starts). Written at the action, not at a check |
+| `break_start` | The box opened for a break; the session goes on. Written at the break's entry, as the dashboard's `break` report is |
 | `break_end`   | The check confirmed the box closed again after a break               |
 
 Events are written at the state machine's transitions that settle the box, not
 when a command arrives: `LKBX::startPreflight` (the check that follows every
 motor movement), the entry of `home.idle` and `acceptLock`, the common
 `locked.break` entry (`state/BreakEntryTransitions.inc`) and the emergency
-unlock action. A command that is refused, or a lock that never passes its
-check, writes nothing.
+unlock action. A command that is refused, a lock that never passes its check,
+or a home or offer page whose paddle still reads closed, writes nothing.
 
 An event is written only when the box moves from one phase (locked, open, on a
 break) to another. The checks that repeat a state (every restart and wake of a
 locked box, the dashboard's answer sending it through its locking pages again,
-each return to the home page) write nothing and do not touch flash. The
-emergency unlock is always an event. A new log (a box updated to this firmware,
-or an erased NVS) takes the first phase it sees without writing an event: it
-does not know what came before.
+each return to the home page) write nothing to flash; once the log is loaded
+after a boot they do not even open its namespace. The emergency unlock is
+always an event. A new log (a box updated to this firmware, or an erased NVS)
+takes the first phase it sees without writing an event: it does not know what
+came before.
 
 | `source`  | Who asked                                                            |
 |-----------|----------------------------------------------------------------------|
@@ -95,7 +96,8 @@ keeps the `log` id and the last `seq` it has, reads with `after` set to that
 events in between were overwritten while the client was away. Sequence numbers
 are never reused within one log. A slot that cannot be read is left out of the
 page. Errors: `invalid_value` for a malformed `after` or `limit`, `busy` when
-the preferences stay busy for 250 ms.
+the preferences stay busy for 250 ms. Read `lockbox.events` on its own, not
+through `sensor.readMany`: two results together can pass the 509 bytes.
 
 ## Storage
 
@@ -113,5 +115,10 @@ real lock, unlock, break and emergency events; nothing is written for a phase
 the log already holds. A restart between the two writes loses nothing: loading
 takes back a slot whose head was never written. A slot that cannot be written
 leaves the log unchanged, and the next observation of the same phase records it
-then. A new log clears any slot an older log left behind, so its events can
-never appear in the new one.
+then. An emergency that could not be stored (the preferences busy for a second,
+a failed write) is kept in RAM and written, with its own time and source,
+before anything else the next time the box settles. After a restart the
+firmware reads the log only when it first needs it; a Bluetooth read opens the
+namespace read-only once it is loaded. A log that cannot be read is not tried
+again for a minute. A new log clears any slot an older log left behind, so its
+events can never appear in the new one.
