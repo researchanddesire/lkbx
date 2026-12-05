@@ -248,6 +248,11 @@ On first boot, the motor calibration routine auto-detects:
 - `GET/POST {RAD_SERVER}/api/lockbox/state/{MAC_ADDRESS}`
 - TLS in production (DigiCert root CA), insecure in dev
 
+**Event log over Bluetooth (`software/firmware/lib/LockboxEventLog/README.md`):**
+- The box keeps a 32-event ring of `lock`, `timer_lock`, `unlock`, `emergency`, `break_start` and `break_end` in NVS namespace `events` (one u64 per event plus a head), each with a sequence number, UTC seconds, whether the clock was trusted (`isTimeSynced`) and a source (`button`, `ble`, `cloud`, `timer`, `unknown`). Bluetooth clients read it with the read-only rad-ble resource `lockbox.events` (`sensor.read`, optional `after` and `limit`); there is no Bluetooth write, clear or command for it.
+- Events are written where the box settles, never where a command arrives: `LKBX::startPreflight` (confirmed lock or open paddle), the entry of `home.idle` and `acceptLock`, the common `locked.break` entry and the emergency unlock action. Only a change of phase is written, so restarts, wakes and repeated dashboard answers write nothing to flash. Keep new lock or unlock paths going through these points.
+- The `locking` entry notes who asked for the movement (`eventLog::noteMotorCommand`), and the check takes it. A task that sends lock, unlock or break events to the state machine marks its source with `eventLog::SourceScope` (button task, rad-ble handler, MQTT handler, the state read and reconnect reconcile, the boot read, the Chaster answer, the countdown and break timers). The sources live in a small task-handle table, not `thread_local`, which would reserve a TLS block at the top of every task's stack; a task that ends closes its scope before `vTaskDelete`.
+
 **Chaster sessions ask before they open (`utils/chasterAsk.h`, `state/ChasterAskTransitions.inc`):**
 - The dashboard marks a session Chaster controls with `chasterControlled` in the HTTP state and the MQTT sync; the older `requiresPermission` means the same, and either one being true makes the box ask. The box stores it with the session (`session/chaster`); a payload with neither field keeps the stored value, and a new session starts without it.
 - Such a session never opens on the box's own decision. Before a break from the wearer's menu, and before unlocking at the end of its timer, the box asks: `POST /api/lockbox/v2/ask` `{deviceToken, sessionId, action}` after a v2 sign-in, `POST /api/lockbox/ask` `{macAddress, deviceSecret, sessionId, action}` otherwise, with `action` `break` or `unlock`. The answer is `200 {ok, sessionId, action, allowed, code, reason}` and must repeat the session and action it answers.
@@ -281,7 +286,7 @@ Every boot of an online, paired box asks the dashboard for its session (`syncLoc
 
 ### NVS Preferences
 
-Persistent storage with mutex protection. Namespaces: `lockbox`, `session`, `mqtt`, `identity`. Keys defined in `PerferenceKeys.h`. Reading a string key that does not exist logs an error in the Arduino core; look for it with `isKey` first (`emergencyStringLocked`). `identity` also records the dashboard's final answer to the one-time key request (`v2Refused`, `v2RetryAt`) and the last E-LOCK-999 code (`v2Failure`); erasing NVS lets a unit without a key ask once more.
+Persistent storage with mutex protection. Namespaces: `lockbox`, `session`, `mqtt`, `identity`, `events` (the Bluetooth event log). Keys defined in `PerferenceKeys.h`. Reading a string key that does not exist logs an error in the Arduino core; look for it with `isKey` first (`emergencyStringLocked`). `identity` also records the dashboard's final answer to the one-time key request (`v2Refused`, `v2RetryAt`) and the last E-LOCK-999 code (`v2Failure`); erasing NVS lets a unit without a key ask once more.
 
 ### Error Codes
 

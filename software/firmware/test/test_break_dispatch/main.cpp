@@ -14,6 +14,10 @@ struct Context {
     int clearedReports = 0;
     int reports = 0;
     bool reportHadTiming = false;
+    // Breaks handed to the Bluetooth event log, and whether the break's start
+    // was stored by then.
+    int logged = 0;
+    bool loggedAfterStart = false;
 };
 struct Fixture {
     auto operator()() const {
@@ -24,6 +28,10 @@ struct Fixture {
                 c.active = true;
                 c.startedAt = 1700000000000ULL;
             }
+        };
+        auto logBreakStarted = [](Context& c) {
+            ++c.logged;
+            c.loggedAfterStart = c.active && c.startedAt != 0;
         };
         auto clearLockedReport = [](Context& c) { ++c.clearedReports; };
         auto sendMessage = [](const char*) {
@@ -55,6 +63,8 @@ template<class State> void assertBreakFrom(State state) {
     TEST_ASSERT_EQUAL_INT(1, c.clearedReports);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
     TEST_ASSERT_TRUE(c.reportHadTiming);
+    TEST_ASSERT_EQUAL_INT(1, c.logged);
+    TEST_ASSERT_TRUE(c.loggedAfterStart);
 }
 
 void test_dashboard_break_reports_from_permanent_lock() {
@@ -78,6 +88,7 @@ void test_duplicate_break_does_not_restart_or_report() {
     TEST_ASSERT_EQUAL_INT(1, c.unlocks);
     TEST_ASSERT_EQUAL_INT(1, c.timers);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
+    TEST_ASSERT_EQUAL_INT(1, c.logged);
 }
 void test_resumed_break_keeps_original_start_in_report() {
     Context c;
@@ -97,6 +108,7 @@ void test_unrelated_state_rejects_break_without_reporting() {
     TEST_ASSERT_EQUAL_INT(0, c.unlocks);
     TEST_ASSERT_EQUAL_INT(0, c.timers);
     TEST_ASSERT_EQUAL_INT(0, c.reports);
+    TEST_ASSERT_EQUAL_INT(0, c.logged);
 }
 
 int main() {

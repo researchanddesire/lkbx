@@ -27,6 +27,7 @@ struct Context {
     int unlocks = 0;        // the motor opened to end the session
     int paddleOpens = 0;    // the motor opened for a break or an offer
     int breakTimers = 0;
+    int breaksLogged = 0;  // breaks handed to the Bluetooth event log
     int reports = 0;
     int asks = 0;
     int askingPages = 0;
@@ -52,6 +53,7 @@ struct Fixture {
         auto startChasterAsk = [](Context& c) { ++c.asks; };
         auto drawAskAnswer = [](Context& c) { ++c.answerPages; };
         auto startBreakTimer = [](Context& c) { ++c.breakTimers; };
+        auto logBreakStarted = [](Context& c) { ++c.breaksLogged; };
         auto clearLockedReport = [](Context&) {};
         auto sendMessage = [](const char*) {
             return [](Context& c) { ++c.reports; };
@@ -276,10 +278,12 @@ void test_granted_break_opens_and_reports_once() {
     TEST_ASSERT_TRUE(machine.is("locked.break"_s));
     TEST_ASSERT_EQUAL_INT(1, c.paddleOpens);
     TEST_ASSERT_EQUAL_INT(1, c.breakTimers);
+    TEST_ASSERT_EQUAL_INT(1, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
     // The dashboard's own push of the same break changes nothing.
     TEST_ASSERT_FALSE(machine.process_event(Break{}));
     TEST_ASSERT_EQUAL_INT(1, c.paddleOpens);
+    TEST_ASSERT_EQUAL_INT(1, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
 }
 
@@ -295,6 +299,7 @@ void test_refused_or_unanswered_break_never_opens() {
     TEST_ASSERT_TRUE(machine.is("lockMenu"_s));
     TEST_ASSERT_EQUAL_INT(0, c.paddleOpens);
     TEST_ASSERT_EQUAL_INT(0, c.breakTimers);
+    TEST_ASSERT_EQUAL_INT(0, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(0, c.reports);
 }
 
@@ -308,6 +313,7 @@ template <class State> void assertDashboardBreakOpensFrom(State state) {
     TEST_ASSERT_TRUE(machine.is("locked.break"_s));
     TEST_ASSERT_EQUAL_INT(1, c.paddleOpens);
     TEST_ASSERT_EQUAL_INT(1, c.breakTimers);
+    TEST_ASSERT_EQUAL_INT(1, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
     TEST_ASSERT_EQUAL_INT(0, c.unlocks);
 }

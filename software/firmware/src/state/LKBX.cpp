@@ -286,9 +286,13 @@ void LKBX::startPreflight() const {
              "isLockHeld: %d",
              locked, paddleLocked, backplateClosed, lockHeld);
 
+    // The event log records what this check confirms (services/eventLog): a
+    // lock or an unlock when it is a change, nothing when the box is only
+    // checked again in the state it was already in.
     switch (decidePreflight(locked, paddleLocked, backplateClosed, lockHeld)) {
         case Preflight::LOCK_CONFIRMED:
             markLockHeld();
+            eventLog::observeLocked(isLockedTimer());
             sm->process_event(Done{});
             break;
         case Preflight::KEEP_CLOSED:
@@ -302,6 +306,7 @@ void LKBX::startPreflight() const {
                      "%d); keeping the paddle closed",
                      paddleLocked, backplateClosed);
             motor.lock(false);
+            eventLog::observeLocked(isLockedTimer());
             sm->process_event(Done{});
             break;
         case Preflight::CANNOT_LOCK:
@@ -311,6 +316,7 @@ void LKBX::startPreflight() const {
             sm->process_event(Error{.error = ErrorT::NO_BACKPLATE});
             break;
         case Preflight::PADDLE_OPEN:
+            eventLog::observeOpen();
             sm->process_event(Done{});
             break;
         case Preflight::CANNOT_UNLOCK:
@@ -705,7 +711,12 @@ void LKBX::startUnlockTimerTask(void *pvParameters) {
     // Everything the countdown allocates lives in runUnlockTimer and is
     // released when it returns. Keep this function free of objects that own
     // memory: vTaskDelete does not return, so they would never be destroyed.
-    runUnlockTimer(static_cast<LKBX *>(pvParameters));
+    {
+        // What the countdown sends is the timer's (services/eventLog). The
+        // scope ends before the task does.
+        eventLog::SourceScope timerSource(eventLog::EventSource::timer);
+        runUnlockTimer(static_cast<LKBX *>(pvParameters));
+    }
 
     // set the handle to null
     TaskHandles::unlockTimer = nullptr;
@@ -819,6 +830,8 @@ void LKBX::serviceCountdownWatch() {
     lockboxGetTimeOfDay(&tv, nullptr);
     view.nowMs = ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
 
+    // The countdown's own work, done here in its place (services/eventLog).
+    eventLog::SourceScope timerSource(eventLog::EventSource::timer);
     switch (countdownDue(view)) {
         case CountdownDue::TIMER_EXPIRED:
             sm->process_event(TimerExpired{});
