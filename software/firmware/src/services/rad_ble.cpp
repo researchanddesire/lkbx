@@ -11,6 +11,7 @@
 #include "constants/Pins.h"
 #include "services/buttons.h"
 #include "services/encoder.h"
+#include "services/eventLog.h"
 #include "services/ina.h"
 #include "services/lastInteraction.h"
 #include "services/machine.h"
@@ -111,6 +112,11 @@ const radble::Resource RESOURCES[] = {
     {"paired", "device.paired", "setting", "bool", "", RP, ""},
     {"last_updated", "device.lastUpdated", "setting", "int", "ms", RP, ""},
     {"idle", "device.idleState", "setting", "int", "enum", R, ""},
+    // Read-only: sensor.read with optional args {"after": seq, "limit": 1..8}
+    // (lib/LockboxEventLog/README.md). Each row is the listed fields.
+    {"events", "lockbox.events", "log", "object", "", RP,
+     "{\"capacity\":32,\"args\":[\"after\",\"limit\"],"
+     "\"row\":[\"seq\",\"time\",\"type\",\"source\",\"clockSynced\"]}"},
     {"clock", "connectivity.clock", "connectivity", "object", "", RS, ""},
     {"mqtt", "connectivity.mqtt", "connectivity", "bool", "", RS, ""},
     {"server", "connectivity.server", "connectivity", "bool", "", RS, ""},
@@ -227,6 +233,31 @@ void refreshPowerTelemetry() {
         static_cast<int>((powerTelemetry.voltage - 3.0f) * 83.333f), 0, 100);
     powerTelemetry.updatedAt = now;
     powerTelemetry.valid = true;
+}
+
+// One page of the event log (services/eventLog). Read-only, like every
+// sensor.read: it takes no lease and changes nothing.
+radble::Result readEvents(JsonObjectConst args) {
+    std::uint32_t after = 0;
+    if (!args["after"].isNull()) {
+        if (!args["after"].is<std::uint32_t>())
+            return radble::Result::failure(
+                "invalid_value", "after must be an event sequence number");
+        after = args["after"].as<std::uint32_t>();
+    }
+    std::size_t limit = lockbox::events::kPageMaxEvents;
+    if (!args["limit"].isNull()) {
+        if (!args["limit"].is<int>() || args["limit"].as<int>() < 1 ||
+            args["limit"].as<int>() >
+                static_cast<int>(lockbox::events::kPageMaxEvents))
+            return radble::Result::failure("invalid_value",
+                                           "limit must be 1..8");
+        limit = static_cast<std::size_t>(args["limit"].as<int>());
+    }
+    char page[lockbox::events::kPageBytes];
+    if (!eventLog::readPage(after, limit, page, sizeof(page)))
+        return radble::Result::failure("busy", "The event log is busy");
+    return radble::Result::success(page);
 }
 
 radble::Result storedValue(const String& path) {
@@ -372,6 +403,9 @@ radble::Result storedValue(const String& path) {
 radble::Result handleCommand(JsonObjectConst request, void*) {
     if (lkbx == nullptr || lkbx->sm == nullptr)
         return radble::Result::failure("not_ready", "LKBX is still starting");
+    // What a request makes the box do is recorded as Bluetooth's
+    // (services/eventLog).
+    eventLog::SourceScope bluetoothSource(eventLog::EventSource::bluetooth);
     const String operation = request["op"] | "";
     const String path = request["path"] | "";
     const JsonObjectConst args = request["args"].as<JsonObjectConst>();
@@ -400,6 +434,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
                 ? radble::Result::success(response.json.c_str())
                 : radble::Result::failure(response.code, response.message);
         }
+        if (path == "lockbox.events") return readEvents(args);
         if (path.startsWith("lockbox.motor") ||
             path.startsWith("lockbox.button") ||
             path.startsWith("lockbox.emergency") ||

@@ -16,7 +16,8 @@ from release_admission import require_admission
 from release_health import NO_HAT, OssmMonitor, PRODUCTION_MQTT, ReadinessNotReached, StartupTimeout, WITH_HAT
 import release_queue
 from release_queue import (Blocked, HatSwitchError, LeaseLost, ReleaseFamilies, RestoreObserver, Worker,
-                           allows_larger_flash, enrolled_devices, matching_board, switch_hat, verify_board)
+                           allows_larger_flash, default_runner, enrolled_devices, matching_board, switch_hat,
+                           verify_board)
 
 
 DIGEST = "a"*64
@@ -188,6 +189,15 @@ class QueueTests(unittest.TestCase):
                     self.assertEqual(recorded,[])
 
 
+class RunnerNameTests(unittest.TestCase):
+    def test_configured_name_wins(self):
+        self.assertEqual(default_runner({"FIRMWARE_VALIDATION_RIG_NAME": " bench-a ", "COMPUTERNAME": "HOST"}), "bench-a")
+
+    def test_computer_name_is_lowercased_with_the_runner_suffix(self):
+        self.assertEqual(default_runner({"COMPUTERNAME": "BENCH-HOST"}), "bench-host-lkbx-rig-01")
+
+    def test_unknown_host_has_no_name(self):
+        self.assertEqual(default_runner({}), "")
 OSSM_ID = "4CC3821011DC"
 OSSM = dict(product="ossm", enrolled=True, chip="esp32", flash_bytes=16<<20, psram=None, device_id=OSSM_ID,
             usb_vid=4292, usb_pid=60000, usb_location="1-4.3.4.2", allow_larger_flash=True)

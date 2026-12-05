@@ -95,7 +95,8 @@ seconds, followed by 180 continuous seconds measured by both host time and devic
 uptime. A heartbeat gap over 20 seconds, stalled progress, network loss, reset,
 panic, watchdog, brownout or serial error fails permanently. There is no crash
 retry or restarted observation window. Keep Lockboxes unlocked and all devices
-idle before starting. No test issues motion/lock commands.
+idle before starting. No test issues lock commands, and only the OSSM play
+phase issues motion commands (see the OSSM repository's copy of this README).
 
 ## Provisioning and evidence
 
@@ -182,7 +183,9 @@ queue endpoint needs a dedicated `FIRMWARE_VALIDATION_RIG_TOKEN` scoped to
 this rig and its deployment. Configure the same value at the console prompt
 below. The task stores it using the bench operator's Windows DPAPI account.
 The runner service can read only the short-lived admission receipt. Release
-claims, tokens and journals are private to the bench operator.
+claims, tokens and journals are private to the bench operator. The worker
+names the rig as the dashboard does: `FIRMWARE_VALIDATION_RIG_NAME` when set,
+otherwise the lowercased Windows computer name followed by `-lkbx-rig-01`.
 
 ```powershell
 # In the bench operator's elevated PowerShell, from the reviewed checkout

@@ -19,6 +19,7 @@
 #include "state/LKBX.h"
 #include "structs/Version.h"
 #include "utils/dashboard.hpp"
+#include "utils/decisionReport.h"
 #include "utils/emergencyReport.h"
 #include "utils/emergencyStore.h"
 #include "utils/heldSession.h"
@@ -62,6 +63,8 @@ static lockbox::security::MqttFrame<> mqttFrame;
 void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                         int32_t event_id, void* event_data) {
     esp_mqtt_event_handle_t event = (esp_mqtt_event_handle_t)event_data;
+    // What a message makes the box do is the dashboard's (services/eventLog).
+    eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
 
     String mqtt_data_string;
     JsonDocument doc;
@@ -95,9 +98,11 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
             esp_mqtt_client_subscribe(mqttClient, mqttTopic, 2);
             mqttConnected = true;
             // An unconfirmed LOCKED report gets a fresh retry budget, and so
-            // does an emergency report that is still owed.
+            // does an emergency report that is still owed. A decision the box
+            // still holds is reported at once on the new connection.
             lockedReport::tracker.onConnected();
             emergencyReport::owed.onConnected();
+            decisionReport::tracker.onConnected();
             {
                 const auto token = firmware::provenance::currentToken();
                 JsonDocument provenance;
@@ -272,6 +277,8 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                 applyVoteUrlSync(doc, session);
                 session.breakKeyholderOnly =
                     doc[Str::Json::BREAK_KEYHOLDER_ONLY] | false;
+                session.breakStart =
+                    doc[Str::Json::BREAK_START].as<uint64_t>();
 
                 SyncOutcome outcome;
                 saveState(session, &outcome);
@@ -290,11 +297,14 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                     lkbx->sm->process_event(LockOffered{});
                 } else if (outcome.effect == SyncEffect::BREAK) {
                     // Ignore a server-pushed break that lands right after the
-                    // device ended one (the stale-"break" echo).
-                    if (serverBreakOnCooldown()) {
+                    // device ended one (the stale-"break" echo), and one the
+                    // device has already taken and closed.
+                    if (serverBreakIsStale(outcome)) {
                         ESP_LOGW(MQTT_TAG,
-                                 "Ignoring server break -- within post-break "
-                                 "cooldown");
+                                 "Ignoring server break -- %s",
+                                 outcome.breakAlreadyTaken
+                                     ? "the box has already taken it"
+                                     : "within post-break cooldown");
                     } else {
                         lkbx->sm->process_event(Break{});
                     }

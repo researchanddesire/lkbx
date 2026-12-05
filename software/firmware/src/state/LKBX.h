@@ -18,6 +18,7 @@
 #include "../services/tasks.h"
 #include "../services/wm.h"
 #include "services/deviceIdentity.h"
+#include "services/eventLog.h"
 #include "../utils/RecusiveMutex.h"
 #include "../utils/StateLogger.h"
 #include "../utils/clockCorrection.h"
@@ -34,13 +35,16 @@
 #include "utils/breakTiming.h"
 #include "utils/chasterAsk.h"
 #include "utils/countdownWatch.h"
+#include "utils/decisionReport.h"
 #include "utils/emergencyReport.h"
 #include "utils/emergencyStore.h"
 #include "utils/getPairingCode.h"
+#include "utils/heldLock.h"
 #include "utils/lockMenuCountdown.h"
 #include "utils/lockedReport.h"
 #include "utils/logBacklog.h"
 #include "utils/missingTask.h"
+#include "utils/naturalUnlock.h"
 #include "utils/normalizeOption.h"
 #include "utils/psram.h"
 #include "utils/savedTimerSleep.h"
@@ -126,6 +130,7 @@ class LKBX {
     std::mutex menuTaskStart;
     MissingTask menuWatch;
     void checkOfferedLock();
+    void repeatDecisionReport(const char *state, const String &sessionId);
     uint32_t offerStartedMs = 0;
     String offerSessionId;
     uint32_t decisionPublishedMs = 0;
@@ -197,6 +202,15 @@ class LKBX {
             // driven), so an unconfirmed LOCKED report must be dropped here or
             // its retry would end the break.
             auto clearLockedReport = [](LKBX &) { lockedReport::tracker.clear(); };
+
+            // The Bluetooth event log (services/eventLog). The box's locking
+            // pages note who asked for the movement; the check that follows
+            // (startPreflight) records the lock or unlock it confirms. The
+            // unlocked home page and the offer page are an open box once the
+            // paddle reads open, and a break is logged from its common entry.
+            auto noteMotorCommand = [](LKBX &) { eventLog::noteMotorCommand(); };
+            auto logOpen = [](LKBX &) { eventLog::observeOpenPaddle(); };
+            auto logBreakStarted = [](LKBX &) { eventLog::observeBreak(); };
 
             auto drawMenu = [](LKBX &o) {
                 o.activeMenu = mainMenu;
@@ -499,7 +513,20 @@ class LKBX {
                 o.motor.lock();
                 switchToTimer();
             };
-            auto unlockAction = [](LKBX &o) { o.motor.unlock(); };
+            // An unlock the box accepted at the end of the session's timer
+            // (acceptExpiredTimer) tells the paddle to open and stores
+            // nothing: the session is finished only once the check has seen
+            // the paddle open (utils/naturalUnlock.h). Any other unlock ends
+            // the stored lock here, as it always has.
+            auto unlockAction = [](LKBX &o) {
+                if (naturalUnlock::tracker.begin(millis())) {
+                    const bool wasHeld = isLockHeld();
+                    o.motor.unlock(false);
+                    naturalUnlock::tracker.opening(o.motor.lockId, wasHeld);
+                    return;
+                }
+                o.motor.unlock();
+            };
             auto movePaddleToLock = [](LKBX &o) { o.motor.lock(false); };
             auto movePaddleToUnlock = [](LKBX &o) { o.motor.unlock(false); };
             auto emergencyUnlockAction = [](LKBX &o) {
@@ -550,6 +577,7 @@ class LKBX {
                     ESP_LOGD(EMERGENCY_TAG, "emergencyEndDatetimeMs: %llu",
                              emergencyEndDatetimeMs);
                 }
+                eventLog::recordEmergency();
             };
             // The EMERGENCY report is kept in flash and repeated until the
             // broker has acknowledged it (utils/emergencyReport.h). Runs
@@ -668,8 +696,13 @@ class LKBX {
             auto setAskUnlock = [](LKBX &o) { o.askAction = AskAction::UNLOCK; };
             auto setAskBreak = [](LKBX &o) { o.askAction = AskAction::BREAK; };
             auto drawAskingChaster = [](LKBX &o) {
-                o.drawNotice(Str::Screen::ASKING_CHASTER_TITLE,
-                             Str::Screen::ASKING_CHASTER_DESC,
+                // Chaster is asked for a Chaster session; for any other, the
+                // dashboard checks its own end time.
+                const bool chaster = isChasterSession();
+                o.drawNotice(chaster ? Str::Screen::ASKING_CHASTER_TITLE
+                                     : Str::Screen::CHECKING_LOCK_TITLE,
+                             chaster ? Str::Screen::ASKING_CHASTER_DESC
+                                     : Str::Screen::CHECKING_LOCK_DESC,
                              Action{.visible = false},
                              Action{.visible = false});
             };
@@ -837,7 +870,7 @@ class LKBX {
                 "home"_s [always] = "home.idle"_s,
 
                 "home.idle"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "home.idle"_s + on_entry<_> / (drawMenu, clearLocalPlay),
+                "home.idle"_s + on_entry<_> / (drawMenu, clearLocalPlay, logOpen),
                 "home.idle"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "home.idle"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
                 "home.idle"_s + buttonPress [(isOption(MenuItemE::LOCK))] = "permalock.confirm"_s,
@@ -897,7 +930,7 @@ class LKBX {
                 "timer"_s + forceUpdate = "update"_s,
 
                 "locking"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "locking"_s + on_entry<_> / (drawLockAnimation, startDelay),
+                "locking"_s + on_entry<_> / (drawLockAnimation, startDelay, noteMotorCommand),
                 // A replacement session can arrive before the previous motor
                 // transition finishes. Apply the newest target before preflight.
                 "locking"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
@@ -917,7 +950,7 @@ class LKBX {
                 "locking.preflight"_s + done[isLocked] / sendMessage(Str::Protocol::LOCKED) = "locked"_s,
                 "locking.preflight"_s + done / sendMessage(Str::Protocol::UNLOCKED) = "home"_s,
                 "locking.preflight"_s + error[isError(ErrorT::CANNOT_LOCK)] / (movePaddleToUnlock) = "locking.errorLock"_s,
-                "locking.preflight"_s + error[isError(ErrorT::CANNOT_UNLOCK)] / (movePaddleToLock) = "locking.errorUnlock"_s,
+                // CANNOT_UNLOCK is in UnlockErrorTransitions.inc, below.
                 "locking.preflight"_s + error[isError(ErrorT::NO_BACKPLATE)] / (movePaddleToUnlock) = "locking.errorBackplate"_s,
                 "locking.preflight"_s + forceUpdate = "update"_s,
 
@@ -928,11 +961,7 @@ class LKBX {
                 "locking.errorLock"_s + backPress / clearCalibration = "calibrate"_s,
                 "locking.errorLock"_s + forceUpdate = "update"_s,
 
-                "locking.errorUnlock"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "locking.errorUnlock"_s + on_entry<_> / (drawErrorUnlock),
-                "locking.errorUnlock"_s + buttonPress = "restart"_s,
-                "locking.errorUnlock"_s + backPress / clearCalibration = "calibrate"_s,
-                "locking.errorUnlock"_s + forceUpdate = "update"_s,
+#include "UnlockErrorTransitions.inc"
 
                 "locking.errorBackplate"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locking.errorBackplate"_s + on_entry<_> / (movePaddleToUnlock, drawErrorNoBackplateQR),
@@ -941,7 +970,7 @@ class LKBX {
                 "locking.errorBackplate"_s + forceUpdate = "update"_s,
 
                 "permalock.confirm"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "acceptLock"_s + on_entry<_> / drawAcceptLockQR,
+                "acceptLock"_s + on_entry<_> / (drawAcceptLockQR, logOpen),
                 "acceptLock"_s + buttonPress[acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
                 "acceptLock"_s + backPress / declineLockAction = "home"_s,
                 "acceptLock"_s + decline / declineLockAction = "home"_s,
@@ -1075,22 +1104,15 @@ class LKBX {
                 "emergency.unlock"_s + breakE = "locked.break"_s,
                 "emergency.unlock"_s + forceUpdate = "update"_s,
 
-                "emergency.blocked"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "emergency.blocked"_s + on_entry<_> / (drawEBlockedQR, startUnlockTimer),
-                "emergency.blocked"_s + unlock / (clearEBlock, clearLocalPlay, unlockAction) = "home"_s,
-                "emergency.blocked"_s + lock / (clearEBlock, clearLocalPlay, lockAction) = "locking"_s,
-                "emergency.blocked"_s + locktimer / (clearEBlock, clearLocalPlay, lockTimerAction) = "locking"_s,
                 "emergency.blocked"_s + buttonPress = "emergency.wifi"_s,
                 "emergency.blocked"_s + forceUpdate = "update"_s,
 
-                "emergency.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "emergency.wifi"_s + on_entry<_> / (openWifiSetup),
                 "emergency.wifi"_s + buttonPress = "emergency.blocked"_s,
                 "emergency.wifi"_s + backPress = "emergency.blocked"_s,
                 "emergency.wifi"_s + wifiConnected = "emergency.blocked"_s,
-                "emergency.wifi"_s + unlock / (clearEBlock, clearLocalPlay, unlockAction) = "home"_s,
-                "emergency.wifi"_s + lock / (clearEBlock, clearLocalPlay, lockAction) = "locking"_s,
-                "emergency.wifi"_s + locktimer / (clearEBlock, clearLocalPlay, lockTimerAction) = "locking"_s,
+#include "EmergencyTransitions.inc"
                 "emergency.wifi"_s + forceUpdate = "update"_s,
 
                 "wmConfig"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
