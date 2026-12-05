@@ -196,6 +196,9 @@ void LKBX::serviceChasterAsk() {
 // Runs what the answer to the question in flight leads to. On the delay task.
 void LKBX::answerChasterAsk(const AskAnswer &answer) {
     const AskAction action = ask.action;
+    // A break or an unlock the answer opens is the dashboard's
+    // (services/eventLog); one on the box's own end time is the timer's.
+    eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
 
     // A newer question replaced this one, or the box has moved to another
     // session while it waited: this answer is for neither.
@@ -263,6 +266,7 @@ void LKBX::answerChasterAsk(const AskAnswer &answer) {
                 ESP_LOGW(CHASTER_ASK_TAG,
                          "The dashboard does not know this session -- "
                          "unlocking on the box's own end time");
+                eventLog::SourceScope ownTime(eventLog::EventSource::timer);
                 unlockIfStillReady();
                 break;
             }
@@ -280,6 +284,7 @@ void LKBX::answerChasterAsk(const AskAnswer &answer) {
                 ESP_LOGW(CHASTER_ASK_TAG,
                          "The unlock question got no answer; unlocking on the "
                          "box's own end time");
+                eventLog::SourceScope ownTime(eventLog::EventSource::timer);
                 unlockIfStillReady();
                 break;
             }
