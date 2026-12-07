@@ -18,6 +18,7 @@
 #include "../services/tasks.h"
 #include "../services/wm.h"
 #include "services/deviceIdentity.h"
+#include "services/eventLog.h"
 #include "../utils/RecusiveMutex.h"
 #include "../utils/StateLogger.h"
 #include "../utils/clockCorrection.h"
@@ -201,6 +202,15 @@ class LKBX {
             // driven), so an unconfirmed LOCKED report must be dropped here or
             // its retry would end the break.
             auto clearLockedReport = [](LKBX &) { lockedReport::tracker.clear(); };
+
+            // The Bluetooth event log (services/eventLog). The box's locking
+            // pages note who asked for the movement; the check that follows
+            // (startPreflight) records the lock or unlock it confirms. The
+            // unlocked home page and the offer page are an open box once the
+            // paddle reads open, and a break is logged from its common entry.
+            auto noteMotorCommand = [](LKBX &) { eventLog::noteMotorCommand(); };
+            auto logOpen = [](LKBX &) { eventLog::observeOpenPaddle(); };
+            auto logBreakStarted = [](LKBX &) { eventLog::observeBreak(); };
 
             auto drawMenu = [](LKBX &o) {
                 o.activeMenu = mainMenu;
@@ -567,6 +577,7 @@ class LKBX {
                     ESP_LOGD(EMERGENCY_TAG, "emergencyEndDatetimeMs: %llu",
                              emergencyEndDatetimeMs);
                 }
+                eventLog::recordEmergency();
             };
             // The EMERGENCY report is kept in flash and repeated until the
             // broker has acknowledged it (utils/emergencyReport.h). Runs
@@ -847,7 +858,7 @@ class LKBX {
 #include "BootSessionTransitions.inc"
 
                 "home.idle"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "home.idle"_s + on_entry<_> / (drawMenu, clearLocalPlay),
+                "home.idle"_s + on_entry<_> / (drawMenu, clearLocalPlay, logOpen),
                 "home.idle"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "home.idle"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
                 "home.idle"_s + buttonPress [(isOption(MenuItemE::LOCK))] = "permalock.confirm"_s,
@@ -907,7 +918,7 @@ class LKBX {
                 "timer"_s + forceUpdate = "update"_s,
 
                 "locking"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "locking"_s + on_entry<_> / (drawLockAnimation, startDelay),
+                "locking"_s + on_entry<_> / (drawLockAnimation, startDelay, noteMotorCommand),
                 // A replacement session can arrive before the previous motor
                 // transition finishes. Apply the newest target before preflight.
                 "locking"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
@@ -947,7 +958,7 @@ class LKBX {
                 "locking.errorBackplate"_s + forceUpdate = "update"_s,
 
                 "permalock.confirm"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "acceptLock"_s + on_entry<_> / drawAcceptLockQR,
+                "acceptLock"_s + on_entry<_> / (drawAcceptLockQR, logOpen),
                 "acceptLock"_s + buttonPress[acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
                 "acceptLock"_s + backPress / declineLockAction = "home"_s,
                 "acceptLock"_s + decline / declineLockAction = "home"_s,

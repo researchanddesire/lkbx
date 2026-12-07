@@ -6,6 +6,7 @@
 #include "constants/LogTags.h"
 #include "constants/Pins.h"
 #include "constants/strings.h"
+#include "eventLog.h"
 #include "lastInteraction.h"
 #include "machine.h"
 #include "state/Events.h"
@@ -95,6 +96,8 @@ void initButtons() {
     ESP_LOGD(TASKDEBUG_TAG, "Creating button task");
     const BaseType_t created = xTaskCreatePinnedToCore(
         [](void *pvParameters) {
+            // Every event this task sends is a press on the box itself.
+            eventLog::setTaskSource(eventLog::EventSource::button);
             while (true) {
                 buttonEnter->tick();
                 buttonPowerDet->tick();

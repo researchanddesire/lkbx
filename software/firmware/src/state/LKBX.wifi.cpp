@@ -50,6 +50,8 @@ namespace {
     // unchanged session comes back as NONE/TIMER_META and emits nothing, so a
     // flapping link can never replay the locking sequence.
     void applyReconciledEffect(LKBX *plkbx, SyncEffect effect) {
+        // The dashboard's state (services/eventLog).
+        eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
         switch (effect) {
             case SyncEffect::OFFER:
                 plkbx->sm->process_event(LockOffered{});
@@ -367,6 +369,10 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
     SyncResult result = pullSession(&outcome);
     ESP_LOGI(SYNC_LOCK_STATE_TAG, "pullSession result: %d",
              static_cast<int>(result));
+    // What the dashboard's answer makes the box do is the dashboard's
+    // (services/eventLog); a failed or unchanged pull only carries on.
+    if (result != SyncResult::FAILED && result != SyncResult::NO_CHANGE)
+        eventLog::setTaskSource(eventLog::EventSource::cloud);
     switch (result) {
         case SyncResult::PENDING:
             plkbx->sm->process_event(LockOffered{});
@@ -416,6 +422,7 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
             break;
     }
 
+    eventLog::setTaskSource(eventLog::EventSource::unknown);
     bootHttpDone = true;
     vTaskDelete(nullptr);
 }

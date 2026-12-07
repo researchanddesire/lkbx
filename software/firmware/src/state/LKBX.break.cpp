@@ -248,7 +248,12 @@ static void runBreakTimer(LKBX *plkbx) {
 }
 
 void startBreakTimerTask(void *pvParameters) {
-    runBreakTimer(static_cast<LKBX *>(pvParameters));
+    {
+        // The end of a break this task sends is the break timer's
+        // (services/eventLog). The scope ends before the task does.
+        eventLog::SourceScope timerSource(eventLog::EventSource::timer);
+        runBreakTimer(static_cast<LKBX *>(pvParameters));
+    }
     TaskHandles::breakTimer = nullptr;
     vTaskDelete(nullptr);
 }
