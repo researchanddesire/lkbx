@@ -41,6 +41,7 @@ struct Context {
     int closes = 0;
     int breakTimers = 0;
     int breakReports = 0;
+    int breaksLogged = 0;
 };
 
 struct Noop {};
@@ -82,6 +83,8 @@ struct Fixture {
                 c.breakStart = c.now;
             }
         };
+        // services/eventLog: the break entry writes the event log.
+        auto logBreakStarted = [](Context& c) { ++c.breaksLogged; };
         auto clearLockedReport = [](Context&) {};
         auto sendMessage = [](const char*) {
             return [](Context& c) { ++c.breakReports; };
