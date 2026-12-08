@@ -179,8 +179,10 @@ static void runBreakTimer(LKBX *plkbx) {
 
         // Break window ended — notify server, show late UI briefly, then
         // re-lock.
+        const BreakExpiry expiry =
+            breakExpiryStep(timeRemaining, breakMissed, endRequested);
         if (timeRemaining <= 0) {
-            if (!breakMissed) {
+            if (expiry.reportMissed) {
                 plkbx->sendMessage(Str::Protocol::BREAK_MISSED);
                 breakMissed = true;
             }
@@ -206,7 +208,7 @@ static void runBreakTimer(LKBX *plkbx) {
                 wrapText(*breakCanvas, breakMsg);
             }
 
-            if (!breakEnded && !endRequested) {
+            if (!breakEnded && expiry.endBreak) {
                 ESP_LOGI(BREAK_TIMER_TAG,
                          "Break expired (late by %llu ms), ending break",
                          lateMs);

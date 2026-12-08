@@ -222,6 +222,9 @@ NOT_IDLE → (30s) → IDLE → (2min) → PSEUDO_SLEEP → (5min) → SLEEP (de
 
 Deep sleep uses ext0 wakeup on button press.
 
+- A box asleep on battery wakes itself for its deadlines (`storedSleepDelayMs`, `utils/timerSleep.h`): two minutes before a visible lock timer (at the deadline itself for a hidden one), and 10 minutes before the end of a break it is on (`kBreakWakeMarginMs`, at least once a day for a longer break). Inside those windows it does not deep-sleep (a delay of 1), nor for 10 minutes after a break's deadline, so the break page ends the break, or reports it missed and locks again, on time. A break still standing after that (an unanswered dashboard end request) sleeps until a press, as before. Before, a sleeping box knew only the lock and emergency deadlines and slept through the end of a break (rad-app#2964).
+- A press on a box in deep sleep only restarts it, and End Break is back only after the boot sync (Wi-Fi, sign-in, state read). On boxes whose Enter button calibrated onto GPIO46, which is not an RTC pin, Enter cannot wake the box from deep sleep at all: only Back and USB power do. Keep the break wake margin longer than a slow boot.
+
 ### Motor Calibration
 
 On first boot, the motor calibration routine auto-detects:
