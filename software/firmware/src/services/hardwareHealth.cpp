@@ -8,6 +8,7 @@
 #include <esp_timer.h>
 
 #include "FirmwareProvenance.h"
+#include "factoryId.h"
 #include "getId.h"
 
 #ifndef FIRMWARE_BUILD_SHA
@@ -43,10 +44,12 @@ void hardwareHealthBoot() {
                   "LKBX_HEALTH {\"event\":\"boot\",\"boot_id\":%lu,"
                   "\"uptime_ms\":%llu,\"build_sha\":\"%s\","
                   "\"track\":\"%s\",\"variant\":\"%s\",\"device_id\":\"%s\","
-                  "\"image_sha256\":\"%s\",\"reset_reason\":%d}\n",
+                  "\"image_sha256\":\"%s\",\"reset_reason\":%d,"
+                  "\"factory_id\":\"%s\"}\n",
                   static_cast<unsigned long>(bootId), uptimeMs(),
                   FIRMWARE_BUILD_SHA, FIRMWARE_TRACK, variant, getId().c_str(),
-                  imageHash.c_str(), static_cast<int>(esp_reset_reason()));
+                  imageHash.c_str(), static_cast<int>(esp_reset_reason()),
+                  factoryIdText());
     // Observe the driver event, including a delayed connection after preflight
     // initially continued offline. Register before initWM starts Wi-Fi.
     WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) {
