@@ -677,8 +677,8 @@ class LKBX {
                 ESP_LOGD(TASKDEBUG_TAG, "Creating sync clock on boot task");
                 if (!startTaskWithRetry(o.syncClockOnBootTask, Tasks::syncClock,
                                         &o, &TaskHandles::syncClock)) {
-                    // A clock restored offline still counts, as it does in
-                    // the task. Online the clock stays unverified; a held
+                    // Offline, a clock kept through sleep or a restart
+                    // still counts, as it does in the task. Online the clock stays unverified; a held
                     // LOCKED report retries the sync (startClockRetry).
                     if (isOffline() && isWallClockSet()) isTimeSynced = true;
                     delayTimeout = 100;

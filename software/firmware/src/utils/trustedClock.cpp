@@ -73,15 +73,6 @@ time_t lockboxTime(time_t* out) {
     return tv.tv_sec;
 }
 
-int lockboxSetTimeOfDay(const timeval* tv, const void*) {
-    if (!tv) return -1;
-    const auto mutex = operationMutex();
-    if (!mutex || xSemaphoreTake(mutex, 0) != pdTRUE) return -1;
-    const int result = settimeofday(tv, nullptr);
-    xSemaphoreGive(mutex);
-    return result;
-}
-
 void clearNetworkTimeHint() {
     portENTER_CRITICAL(&clockMux);
     hintMs = 0;
