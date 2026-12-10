@@ -2,6 +2,7 @@
 
 #include <WiFi.h>
 
+#include "BleControlPolicy.h"
 #include "FirmwareProvenance.h"
 #include "FirmwareProvenanceResponse.h"
 #include "utils/breakTiming.h"
@@ -32,20 +33,42 @@ namespace {
 
 bool blePaused = false;
 
+constexpr bool kControl = lockbox::security::kBleControlEnabled;
+constexpr uint16_t WRITE_FLAGS = radble::RESOURCE_WRITABLE |
+                                 radble::RESOURCE_LEASE_REQUIRED |
+                                 radble::RESOURCE_SAFETY_CRITICAL;
+
+// A writable resource is listed as read-only on builds that take no Bluetooth
+// control (BleControlPolicy.h), and a resource that can only be written (a
+// target or an event) is listed as unavailable, so the catalog matches what
+// handleCommand accepts.
+constexpr uint16_t writable(uint16_t flags) {
+    return kControl ? flags : static_cast<uint16_t>(flags & ~WRITE_FLAGS);
+}
+constexpr uint16_t action(uint16_t flags) { return kControl ? flags : 0; }
+
 constexpr uint16_t R = radble::RESOURCE_READABLE |
                        radble::RESOURCE_AVAILABLE;
-constexpr uint16_t RW = R | radble::RESOURCE_WRITABLE |
-                        radble::RESOURCE_LEASE_REQUIRED;
-constexpr uint16_t RWS = RW | radble::RESOURCE_SAFETY_CRITICAL;
 constexpr uint16_t RS = R | radble::RESOURCE_STREAMABLE;
-constexpr uint16_t RWT = RW | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RP = R | radble::RESOURCE_PERSISTENT;
-constexpr uint16_t RWP = RW | radble::RESOURCE_PERSISTENT;
+constexpr uint16_t RW = writable(R | radble::RESOURCE_WRITABLE |
+                                 radble::RESOURCE_LEASE_REQUIRED);
+constexpr uint16_t RWT = writable(RS | radble::RESOURCE_WRITABLE |
+                                  radble::RESOURCE_LEASE_REQUIRED);
+constexpr uint16_t RWP = writable(RP | radble::RESOURCE_WRITABLE |
+                                  radble::RESOURCE_LEASE_REQUIRED);
+// device.name is written by the rad-ble library itself, not by handleCommand.
+constexpr uint16_t LIBRARY_RWP = RP | radble::RESOURCE_WRITABLE |
+                                 radble::RESOURCE_LEASE_REQUIRED;
+// Targets and events.
+constexpr uint16_t ACT = action(R | radble::RESOURCE_WRITABLE |
+                                radble::RESOURCE_LEASE_REQUIRED);
+constexpr uint16_t ACTS = action(ACT | radble::RESOURCE_SAFETY_CRITICAL);
 
 const radble::Resource RESOURCES[] = {
     {"essential", "essential.live", "essential", "object", "", RS,
      "{\"characteristic\":\"2010\",\"changeDriven\":true,\"maxRateHz\":4}"},
-    {"device_name", "device.name", "setting", "string", "", RWP,
+    {"device_name", "device.name", "setting", "string", "", LIBRARY_RWP,
      "{\"maxBytes\":24,\"emptyResets\":true}"},
     {"firmware_provenance", "device.firmwareProvenance", "setting", "object",
      "", R, ""},
@@ -120,33 +143,33 @@ const radble::Resource RESOURCES[] = {
     {"clock", "connectivity.clock", "connectivity", "object", "", RS, ""},
     {"mqtt", "connectivity.mqtt", "connectivity", "bool", "", RS, ""},
     {"server", "connectivity.server", "connectivity", "bool", "", RS, ""},
-    {"lock", "target.lock", "target", "event", "", RWS, ""},
-    {"unlock", "target.unlock", "target", "event", "", RWS, ""},
-    {"lock_timer", "target.lockTimer", "target", "event", "ms", RWS,
+    {"lock", "target.lock", "target", "event", "", ACTS, ""},
+    {"unlock", "target.unlock", "target", "event", "", ACTS, ""},
+    {"lock_timer", "target.lockTimer", "target", "event", "ms", ACTS,
      "{\"args\":[\"lockEnd\"],\"min\":1000}"},
-    {"break", "target.break", "target", "event", "", RWS, ""},
-    {"break_end", "target.breakEnd", "target", "event", "", RWS, ""},
-    {"home", "target.home", "target", "event", "", RW, ""},
-    {"settings", "target.settings", "target", "event", "", RW, ""},
-    {"sleep", "target.sleep", "target", "event", "", RW, ""},
-    {"pairing", "target.pairing", "target", "event", "", RW, ""},
-    {"wifi_setup", "target.wifi", "target", "event", "", RW, ""},
-    {"offered_accept", "target.offeredAccept", "target", "event", "", RWS,
+    {"break", "target.break", "target", "event", "", ACTS, ""},
+    {"break_end", "target.breakEnd", "target", "event", "", ACTS, ""},
+    {"home", "target.home", "target", "event", "", ACT, ""},
+    {"settings", "target.settings", "target", "event", "", ACT, ""},
+    {"sleep", "target.sleep", "target", "event", "", ACT, ""},
+    {"pairing", "target.pairing", "target", "event", "", ACT, ""},
+    {"wifi_setup", "target.wifi", "target", "event", "", ACT, ""},
+    {"offered_accept", "target.offeredAccept", "target", "event", "", ACTS,
      ""},
-    {"offered_decline", "target.offeredDecline", "target", "event", "", RW,
+    {"offered_decline", "target.offeredDecline", "target", "event", "", ACT,
      ""},
     {"emergency_unlock", "target.emergencyUnlock", "target", "event", "",
-     RWS, ""},
-    {"recalibrate", "target.recalibrate", "target", "event", "", RWS, ""},
-    {"restart", "target.restart", "target", "event", "", RW, ""},
-    {"clear_session", "target.clearSession", "target", "event", "", RWS,
+     ACTS, ""},
+    {"recalibrate", "target.recalibrate", "target", "event", "", ACTS, ""},
+    {"restart", "target.restart", "target", "event", "", ACT, ""},
+    {"clear_session", "target.clearSession", "target", "event", "", ACTS,
      ""},
-    {"update", "target.update", "target", "event", "", RW, ""},
-    {"sync_session", "event.syncSession", "event", "event", "", RW, ""},
-    {"done", "event.done", "event", "event", "", RW, ""},
-    {"error", "event.error", "event", "event", "", RW,
+    {"update", "target.update", "target", "event", "", ACT, ""},
+    {"sync_session", "event.syncSession", "event", "event", "", ACT, ""},
+    {"done", "event.done", "event", "event", "", ACT, ""},
+    {"error", "event.error", "event", "event", "", ACT,
      "{\"args\":[\"error\"],\"min\":0,\"max\":16}"},
-    {"wifi_connected", "event.wifiConnected", "event", "event", "", RW,
+    {"wifi_connected", "event.wifiConnected", "event", "event", "", ACT,
      ""},
     {"hue", "display.hueShift", "setting", "int", "degrees", RWP,
      "{\"min\":0,\"max\":255}"},
@@ -401,12 +424,18 @@ radble::Result storedValue(const String& path) {
 }
 
 radble::Result handleCommand(JsonObjectConst request, void*) {
+    const String operation = request["op"] | "";
+    // Outside development builds nothing but a read reaches the box
+    // (BleControlPolicy.h).
+    if (!lockbox::security::bleOperationAllowed(
+            std::string_view(operation.c_str(), operation.length())))
+        return radble::Result::failure(
+            "unsupported", "This firmware takes no Bluetooth control");
     if (lkbx == nullptr || lkbx->sm == nullptr)
         return radble::Result::failure("not_ready", "LKBX is still starting");
     // What a request makes the box do is recorded as Bluetooth's
     // (services/eventLog).
     eventLog::SourceScope bluetoothSource(eventLog::EventSource::bluetooth);
-    const String operation = request["op"] | "";
     const String path = request["path"] | "";
     const JsonObjectConst args = request["args"].as<JsonObjectConst>();
 
