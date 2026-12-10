@@ -269,6 +269,10 @@ On first boot, the motor calibration routine auto-detects:
 - The broker returns every state report on the topic it was published to, which is the command topic. `openCloudCommand` drops a frame that is one of the last reports the box sealed (`utils/ownReports.h`) without a log line; every other frame is still opened and its refusal logged. Do not change the topics to avoid this: they are the dashboard's contract.
 - A failed or refused authentication (401 backs off to 60 seconds) only keeps the device off the broker. It must never lock, unlock or discard a session.
 
+**Bluetooth control (`lib/LockboxSecurity/src/BleControlPolicy.h`):**
+- Staging and production builds take no Bluetooth control. The RAD BLE command handler (`handleCommand` in `services/rad_ble.cpp`) answers `sensor.read` and `setting.read` and refuses every other operation with `unsupported` before it looks at it. Their catalog lists the target and event resources as unavailable and the settings as read-only. Development builds (`VERSIONDEV`) keep the whole surface for bench work. Open control on another build only together with client authentication. `test_ble_control` covers the policy and `software/scripts/test_ble_control_wiring.py` checks that the handlers apply it.
+- The legacy characteristic takes one write on every build, Wi-Fi setup (`9;ssid;password`), which the state machine accepts on the welcome page only (`LegacyBleInput.h`). Reads stay as they were.
+
 **HTTP (Server Sync):**
 - `GET/POST {RAD_SERVER}/api/lockbox/state/{MAC_ADDRESS}`
 - TLS in production (DigiCert root CA), insecure in dev
