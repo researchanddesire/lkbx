@@ -9,6 +9,7 @@
 #include <pages/TextPages.h>
 
 #include "qrcode.h"
+#include "services/radPerf.h"
 #include "structs/Action.h"
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
@@ -183,6 +184,9 @@ void LKBX::drawQRCode(const String& title, const String& description,
                             Display::Padding::P2 + Display::Padding::P4;
             GFXcanvas1 canvas(width, Display::HEIGHT - 24 - top);
             if (canvas.getBuffer()) {
+                // One frame of a page that counts down (the break cooldown),
+                // for the Test Rig's frame count (services/radPerf.h).
+                RadPerfDraw draw;
                 canvas.fillScreen(0);
                 canvas.setFont(&FreeSans9pt7b);
                 canvas.setTextColor(1);

@@ -12,6 +12,7 @@
 #include "services/display.h"
 #include "services/hardwareHealth.h"
 #include "services/ntp.h"
+#include "services/radPerf.h"
 #include "structs/Version.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
@@ -686,13 +687,19 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             strcmp(lastFrozenDisplay.reason, nextDisplay.reason) == 0;
 
         if (canvasReady && shouldDrawCountdown(plkbx) &&
-            !frozenFrameUnchanged &&
-            xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            plkbx->display.drawBitmap(0, y, timeRemainingCanvas.getBuffer(),
-                                      Display::WIDTH, TIME_CANVAS_HEIGHT,
-                                      Colors::white, Colors::black);
-            xSemaphoreGive(displayMutex);
-            lastFrozenDisplay = nextDisplay;
+            !frozenFrameUnchanged) {
+            // One countdown frame for the Test Rig's frame count
+            // (services/radPerf.h): the wait for the display and the push.
+            RadPerfDraw draw;
+            if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+                plkbx->display.drawBitmap(0, y, timeRemainingCanvas.getBuffer(),
+                                          Display::WIDTH, TIME_CANVAS_HEIGHT,
+                                          Colors::white, Colors::black);
+                xSemaphoreGive(displayMutex);
+                lastFrozenDisplay = nextDisplay;
+            } else {
+                draw.cancel();
+            }
         }
 
         ESP_LOGV(UNLOCK_TIMER_TAG, "Staying locked for %llu ms",

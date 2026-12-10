@@ -5,6 +5,7 @@
 #include <pgmspace.h>
 
 #include "services/display.h"
+#include "services/radPerf.h"
 #include "utils/psram.h"
 
 namespace ui {
@@ -156,17 +157,18 @@ void fastBlit(Adafruit_ST7789& display, int x, int y, const uint16_t* src,
     display.endWrite();
 }
 
-void blitFrame(Adafruit_ST7789& display, int x, int y, const uint16_t* src,
+bool blitFrame(Adafruit_ST7789& display, int x, int y, const uint16_t* src,
                int width, int height, PostBlitFn afterBlit,
                void* afterBlitContext) {
     if (xSemaphoreTake(displayMutex, 100) != pdTRUE) {
-        return;
+        return false;
     }
     fastBlit(display, x, y, src, width, height);
     if (afterBlit != nullptr) {
         afterBlit(display, afterBlitContext);
     }
     xSemaphoreGive(displayMutex);
+    return true;
 }
 
 void expandIndexedFrame(const uint8_t* indices, const uint16_t* palette,
@@ -181,9 +183,13 @@ void blitIndexedFrame(Adafruit_ST7789& display, int x, int y,
                       const uint8_t* indices, const uint16_t* palette,
                       int pixelCount, uint16_t* scratch, int width, int height,
                       PostBlitFn afterBlit, void* afterBlitContext) {
+    // One spinner frame for the Test Rig's frame count (services/radPerf.h).
+    RadPerfDraw draw;
     expandIndexedFrame(indices, palette, pixelCount, scratch);
-    blitFrame(display, x, y, scratch, width, height, afterBlit,
-              afterBlitContext);
+    if (!blitFrame(display, x, y, scratch, width, height, afterBlit,
+                   afterBlitContext)) {
+        draw.cancel();
+    }
 }
 
 void runAnimationPlayback(AnimationPlayback& playback) {
@@ -218,14 +224,21 @@ void runAnimationPlayback(AnimationPlayback& playback) {
 
             const bool drawOverlay = !playback.loop && isFirstCycle && i == 0 &&
                                      playback.overlayFirstFrame != nullptr;
-            const uint16_t* src = composeFrame(
-                frame, pixelCount, playback.hueShiftDegrees,
-                drawOverlay ? playback.overlayFirstFrame : nullptr,
-                playback.overlayContext, canvas);
+            {
+                // One animation frame, composed and sent, for the Test Rig's
+                // frame count (services/radPerf.h).
+                RadPerfDraw draw;
+                const uint16_t* src = composeFrame(
+                    frame, pixelCount, playback.hueShiftDegrees,
+                    drawOverlay ? playback.overlayFirstFrame : nullptr,
+                    playback.overlayContext, canvas);
 
-            blitFrame(*playback.display, playback.bitmapX, playback.bitmapY, src,
-                      seq.width, seq.height, playback.afterBlit,
-                      playback.afterBlitContext);
+                if (!blitFrame(*playback.display, playback.bitmapX,
+                               playback.bitmapY, src, seq.width, seq.height,
+                               playback.afterBlit, playback.afterBlitContext)) {
+                    draw.cancel();
+                }
+            }
 
             if (useLoopPeriod) {
                 vTaskDelayUntil(&loopWakeTime, loopFrameTicks);
@@ -255,12 +268,17 @@ void runAnimationPlayback(AnimationPlayback& playback) {
 
     // The hold frame is static — draw it once, then just poll for the exit
     // condition instead of re-blitting the same pixels every holdDelayMs.
-    const uint16_t* holdSrc =
-        composeFrame(holdFrame, pixelCount, playback.hueShiftDegrees, nullptr,
-                     nullptr, canvas);
-    blitFrame(*playback.display, playback.bitmapX, playback.bitmapY, holdSrc,
-              seq.width, seq.height, playback.afterBlit,
-              playback.afterBlitContext);
+    {
+        RadPerfDraw draw;
+        const uint16_t* holdSrc =
+            composeFrame(holdFrame, pixelCount, playback.hueShiftDegrees,
+                         nullptr, nullptr, canvas);
+        if (!blitFrame(*playback.display, playback.bitmapX, playback.bitmapY,
+                       holdSrc, seq.width, seq.height, playback.afterBlit,
+                       playback.afterBlitContext)) {
+            draw.cancel();
+        }
+    }
 
     while (playback.shouldHold(playback.context)) {
         vTaskDelay(playback.timing.holdDelayMs / portTICK_PERIOD_MS);

@@ -19,7 +19,8 @@ void releaseCanvas();
 void compose(int rawCurrentOption, int numOptions, const MenuItem* options);
 
 // Push the composed canvas to the display. Takes displayMutex internally.
-void blitTo(Adafruit_ST7789& display);
+// False when there is no canvas or the display was busy: nothing was sent.
+bool blitTo(Adafruit_ST7789& display);
 
 // Fallback renderer: draw the menu straight to the display, no off-screen
 // canvas. Port of the pre-canvas renderer; used when the canvas cannot be
