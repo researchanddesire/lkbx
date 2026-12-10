@@ -51,8 +51,6 @@ void failed_https_restores_clock_without_exposing_hint() {
     mockMonotonicMs = 200;
     TEST_ASSERT_EQUAL_INT64(1788800000100, applicationMs());
     TEST_ASSERT_FALSE(beginTlsClockBootstrap(2000000000000));
-    timeval rejected{2000000000, 0};
-    TEST_ASSERT_EQUAL(-1, lockboxSetTimeOfDay(&rejected));
     TEST_ASSERT_FALSE(finishTlsClockBootstrap(0));
     TEST_ASSERT_EQUAL_INT64(1788800000100, mockSystemMs);
     TEST_ASSERT_EQUAL_INT64(1788800000100, applicationMs());

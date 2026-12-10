@@ -2,8 +2,11 @@
 #include <cstdint>
 #include <sys/time.h>
 
+// The application clock. Only the TLS bootstrap below sets it, from the
+// dashboard's verified HTTPS time: there is deliberately no general setter.
+// Bluetooth clients, SNTP and stored values never move it
+// (software/scripts/test_clock_sources.py).
 int lockboxGetTimeOfDay(struct timeval* tv, void* timezone = nullptr);
-int lockboxSetTimeOfDay(const struct timeval* tv, const void* timezone = nullptr);
 time_t lockboxTime(time_t* out = nullptr);
 void clearNetworkTimeHint();
 uint64_t networkTimeHintMs();

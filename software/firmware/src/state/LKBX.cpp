@@ -43,8 +43,9 @@ void LKBX::startDeferredServices() {
 
 // Boot-time clock sync. Always runs during preflight so isTimeSynced is set
 // before the lock timer UI and MQTT timestamps rely on it. When online, sync
-// from verified HTTPS even if preferences restored a stale clock. Offline with a
-// cached clock is enough to show time remaining.
+// from verified HTTPS. Offline, a clock that is already set is enough to show
+// time remaining: it survived deep sleep or a restart, and only verified HTTPS
+// time ever sets it (utils/trustedClock.h).
 void LKBX::syncClockOnBootTask(void *pvParameters) {
     LKBX *plkbx = static_cast<LKBX *>(pvParameters);
 
