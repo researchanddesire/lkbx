@@ -392,6 +392,151 @@ inline bool decisionMatchesReport(const DeviceReport &report,
            !buildIdentifiersMatch(report.currentBuild, decision.buildSha);
 }
 
+// Orders two versions by major.minor.patch, as the dashboard does; anything
+// after the patch number ("-rc", "+build") is ignored. Returns false when
+// either value is not a version.
+inline bool compareVersions(const std::string &left, const std::string &right,
+                            int &order) {
+    const auto parse = [](const std::string &value,
+                          std::array<std::uint32_t, 3> &parts) {
+        if (!isSemver(value)) return false;
+        std::size_t position = 0;
+        for (std::size_t part = 0; part < parts.size(); ++part) {
+            std::uint64_t number = 0;
+            const std::size_t start = position;
+            while (position < value.size() &&
+                   std::isdigit(static_cast<unsigned char>(value[position]))) {
+                number = number * 10 +
+                         static_cast<std::uint64_t>(value[position] - '0');
+                if (number > UINT32_MAX) return false;
+                ++position;
+            }
+            if (position == start) return false;
+            parts[part] = static_cast<std::uint32_t>(number);
+            if (part < parts.size() - 1) {
+                if (position >= value.size() || value[position] != '.') {
+                    return false;
+                }
+                ++position;
+            }
+        }
+        return true;
+    };
+    std::array<std::uint32_t, 3> leftParts{};
+    std::array<std::uint32_t, 3> rightParts{};
+    if (!parse(left, leftParts) || !parse(right, rightParts)) return false;
+    order = 0;
+    for (std::size_t part = 0; part < leftParts.size(); ++part) {
+        if (leftParts[part] != rightParts[part]) {
+            order = leftParts[part] < rightParts[part] ? -1 : 1;
+            break;
+        }
+    }
+    return true;
+}
+
+// The parts of a release that its signed provenance vouches for. They are
+// read from the verified token, never from the dashboard's answer.
+struct SignedRelease {
+    std::string track;
+    std::string deviceType;
+    std::string hardwareVariant;
+    std::string kind;
+    std::string version;
+    std::string buildSha;
+    std::string applicationSha256;
+    std::uint32_t applicationSizeBytes = 0;
+};
+
+// Why an offered update is not installed. A Wi-Fi update is installed only
+// when its signature verifies and covers exactly what the answer offers.
+enum class UpdateRefusal {
+    NONE,
+    // The answer carries no provenance token.
+    MISSING_PROVENANCE,
+    // The token is not signed by a trusted release key, or it names another
+    // track, device type, version or build.
+    INVALID_PROVENANCE,
+    // The token is genuine but does not cover the offered application image.
+    RELEASE_MISMATCH,
+    // The answer asks for an image the signature does not cover.
+    UNSIGNED_ARTIFACT,
+    // The release was built for another board (R2 or R8).
+    WRONG_HARDWARE,
+    // The release is older than the running firmware.
+    OLDER_VERSION,
+};
+
+inline const char *describeUpdateRefusal(UpdateRefusal refusal) {
+    switch (refusal) {
+        case UpdateRefusal::NONE:
+            return "accepted";
+        case UpdateRefusal::MISSING_PROVENANCE:
+            return "the release has no signed provenance";
+        case UpdateRefusal::INVALID_PROVENANCE:
+            return "the release's provenance does not verify";
+        case UpdateRefusal::RELEASE_MISMATCH:
+            return "the signed provenance does not cover the offered image";
+        case UpdateRefusal::UNSIGNED_ARTIFACT:
+            return "the release asks for an image that is not signed";
+        case UpdateRefusal::WRONG_HARDWARE:
+            return "the release was built for other hardware";
+        case UpdateRefusal::OLDER_VERSION:
+            return "the release is older than the running firmware";
+    }
+    return "refused";
+}
+
+// The one required application image of an offer, or nullptr.
+inline const Artifact *requiredApplication(const Decision &decision) {
+    const Artifact *application = nullptr;
+    for (std::size_t index = 0; index < decision.artifactCount; ++index) {
+        const Artifact &artifact = decision.artifacts[index];
+        if (!artifact.required || artifact.role != "application") continue;
+        if (application != nullptr) return nullptr;
+        application = &artifact;
+    }
+    return application;
+}
+
+// Decides whether a verified signature covers an offered update. `release`
+// holds the claims of a token whose signature has already been verified
+// against a trusted release key. `hardwareVariant` is the board this firmware
+// was built for ("r2" or "r8").
+inline UpdateRefusal checkSignedOffer(const DeviceReport &running,
+                                      const Decision &decision,
+                                      const std::string &hardwareVariant,
+                                      const SignedRelease &release) {
+    const Artifact *application = requiredApplication(decision);
+    if (application == nullptr) return UpdateRefusal::RELEASE_MISMATCH;
+    for (std::size_t index = 0; index < decision.artifactCount; ++index) {
+        const Artifact &artifact = decision.artifacts[index];
+        if (artifact.required && &artifact != application) {
+            return UpdateRefusal::UNSIGNED_ARTIFACT;
+        }
+    }
+    if (release.track != decision.assignedTrack ||
+        release.deviceType != running.deviceType ||
+        release.version != decision.nextHopVersion ||
+        release.kind != decision.kind ||
+        (!decision.buildSha.empty() &&
+         !buildIdentifiersMatch(release.buildSha, decision.buildSha)) ||
+        !isSha256(release.applicationSha256) ||
+        release.applicationSha256 != application->sha256 ||
+        release.applicationSizeBytes != application->sizeBytes) {
+        return UpdateRefusal::RELEASE_MISMATCH;
+    }
+    if (hardwareVariant.empty() || release.hardwareVariant != hardwareVariant) {
+        return UpdateRefusal::WRONG_HARDWARE;
+    }
+    int order = 0;
+    if (!compareVersions(release.version, running.currentVersion, order) ||
+        order < 0) {
+        return UpdateRefusal::OLDER_VERSION;
+    }
+    return UpdateRefusal::NONE;
+}
+
 inline bool runningReleaseMatchesAttempt(
     const std::string &expectedTrack, const std::string &runningTrack,
     const std::string &expectedVersion, const std::string &runningVersion,

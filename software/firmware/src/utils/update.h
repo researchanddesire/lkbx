@@ -28,6 +28,9 @@ namespace {
 firmware::Decision pendingFirmwareDecision;
 bool pendingFirmwareDecisionValid = false;
 bool pendingFirmwareAttemptRecorded = false;
+// The application image hash the offer's verified signature vouches for. Set
+// only by a check whose offer passed provenance::stageUpdate.
+std::string pendingSignedApplicationSha256;
 
 std::string runningFirmwareHash() {
     const esp_partition_t *running = esp_ota_get_running_partition();
@@ -209,6 +212,17 @@ bool automaticUpdateIsSuppressed() {
     return suppressed;
 }
 
+// The board this firmware was built for, as release provenance names it.
+const char *firmwareHardwareVariant() {
+#if CONFIG_SPIRAM_MODE_QUAD
+    return "r2";
+#elif CONFIG_SPIRAM_MODE_OCT
+    return "r8";
+#else
+    return "";
+#endif
+}
+
 firmware::DeviceReport currentFirmwareReport() {
     firmware::DeviceReport report;
     report.deviceType = "lkbx";
@@ -237,6 +251,7 @@ firmware::DeviceReport currentFirmwareReport() {
 
 bool checkDatabaseForUpdate() {
     pendingFirmwareDecisionValid = false;
+    pendingSignedApplicationSha256.clear();
     if (WiFi.status() != WL_CONNECTED) return false;
 
     String error;
@@ -247,7 +262,9 @@ bool checkDatabaseForUpdate() {
         return false;
     }
     firmware::provenance::observeCurrent(report, pendingFirmwareDecision);
-    firmware::provenance::stageUpdate(report, pendingFirmwareDecision);
+    const firmware::UpdateRefusal refusal = firmware::provenance::stageUpdate(
+        report, pendingFirmwareDecision, firmwareHardwareVariant(),
+        pendingSignedApplicationSha256);
     ESP_LOGI(UPDATE_TAG,
              "Firmware tracks reported=%s assigned=%s update=%s reason=%s target=%s hop=%s release=%s build=%s",
              pendingFirmwareDecision.reportedTrack.c_str(),
@@ -258,6 +275,22 @@ bool checkDatabaseForUpdate() {
              pendingFirmwareDecision.nextHopVersion.c_str(),
              pendingFirmwareDecision.releaseId.c_str(),
              pendingFirmwareDecision.buildSha.c_str());
+    if (refusal != firmware::UpdateRefusal::NONE) {
+        // Only a signed release for this board, no older than what runs, is
+        // ever installed. The offer is dropped so nothing can install it.
+        // It is cleared in place: a whole Decision is about 1.3 KB, too much
+        // for a temporary on this task's stack.
+        ESP_LOGW(OTA_TAG, "Refusing firmware update release=%s version=%s: %s",
+                 pendingFirmwareDecision.releaseId.c_str(),
+                 pendingFirmwareDecision.nextHopVersion.c_str(),
+                 firmware::describeUpdateRefusal(refusal));
+        pendingFirmwareDecision.shouldUpdate = false;
+        pendingFirmwareDecision.updateAvailable = false;
+        pendingFirmwareDecision.artifactCount = 0;
+        std::string().swap(pendingFirmwareDecision.provenance);
+        pendingSignedApplicationSha256.clear();
+        return false;
+    }
     pendingFirmwareDecisionValid = true;
     return pendingFirmwareDecision.shouldUpdate;
 }
@@ -292,8 +325,9 @@ inline bool updateSoftware() {
     if (!prepareSoftwareUpdate()) return false;
 
     String error;
-    if (!firmware::installApplicationAndFilesystem(pendingFirmwareDecision,
-                                                   error)) {
+    if (!firmware::installSignedApplication(pendingFirmwareDecision,
+                                            pendingSignedApplicationSha256,
+                                            error)) {
         ESP_LOGE(OTA_TAG, "OTA failed: %s", error.c_str());
         return false;
     }
