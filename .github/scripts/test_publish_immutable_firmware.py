@@ -433,30 +433,95 @@ class PublisherTests(unittest.TestCase):
             ["application", "manifest", "provenance"],
         )
 
-    def test_legacy_envelope_is_limited_to_old_production_schema(self):
-        old_schema = publisher.ControlPlaneHttpError(
-            400,
-            '{"issues":[{"code":"invalid_value","values":'
-            '["application","manifest","release"],"path":'
-            '["artifacts",6,"role"]}]}',
-        )
-        self.assertTrue(
-            publisher.requires_legacy_production_envelope("main", old_schema)
-        )
-        self.assertFalse(
-            publisher.requires_legacy_production_envelope("staging", old_schema)
-        )
-        self.assertFalse(
-            publisher.requires_legacy_production_envelope(
-                "main",
-                publisher.ControlPlaneHttpError(
-                    400,
-                    '{"issues":[{"code":"invalid_value","values":'
-                    '["application","provenance"],"path":'
-                    '["artifacts",6,"role"]}]}',
+    def test_control_plane_hosts_are_fixed(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FIRMWARE_CONTROL_PLANE_BASE_URL": "https://attacker.test",
+                "FIRMWARE_UPLOAD_BASE_URL": "https://attacker.test",
+            },
+        ):
+            self.assertEqual(
+                publisher.control_plane_urls("main"),
+                (
+                    "https://dashboard.researchanddesire.com",
+                    "https://dashboard.researchanddesire.com",
                 ),
             )
-        )
+            self.assertEqual(
+                publisher.control_plane_urls("staging"),
+                (
+                    "https://dashboard.researchanddesire.com",
+                    "https://staging.researchanddesire.com",
+                ),
+            )
+
+    def test_publish_fails_when_the_control_plane_refuses_provenance(self):
+        """A release is never published without its signed provenance."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            version_file = root / "Version.h"
+            version_file.write_text('#define VERSION "1.2.3"\n', encoding="utf-8")
+            artifacts = []
+            for role, filename, order, installable in (
+                ("application", "firmware.bin", 1, True),
+                ("web-installer", "web-installer.bin", 4, False),
+            ):
+                path = root / filename
+                path.write_bytes(filename.encode())
+                artifacts.append(
+                    parse_artifact(f"{role}:{path}:{order}:{str(installable).lower()}")
+                )
+            requests = []
+
+            def create_provenance(_args, _version, _manifest, _application, path, order):
+                path.write_text('{"provenance":"test.token.value"}\n')
+                return publisher.Artifact("provenance", path, order, False), "test.token.value"
+
+            def request_json(url, _token, payload):
+                requests.append((url, payload))
+                raise publisher.ControlPlaneHttpError(
+                    400,
+                    '{"issues":[{"code":"invalid_value","values":'
+                    '["application","manifest","release"],"path":'
+                    '["artifacts",6,"role"]}]}',
+                )
+
+            args = argparse.Namespace(
+                device_type="lkbx",
+                hardware_variant="r8",
+                track="main",
+                build_sha="abcdef1",
+                version_file=version_file,
+                kind="firmware",
+                artifact=artifacts,
+            )
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "FIRMWARE_PUBLISH_TOKEN": "test-token",
+                        "RUNNER_TEMP": str(root / "runner"),
+                    },
+                ),
+                mock.patch.object(publisher, "request_json", side_effect=request_json),
+                mock.patch.object(publisher, "upload_file") as upload_file,
+                mock.patch.object(
+                    publisher, "create_provenance", side_effect=create_provenance
+                ),
+            ):
+                with self.assertRaises(publisher.ControlPlaneHttpError):
+                    publisher.publish(args)
+
+            self.assertEqual(len(requests), 1)
+            url, payload = requests[0]
+            self.assertEqual(
+                url,
+                "https://dashboard.researchanddesire.com/api/internal/firmware/v1/uploads",
+            )
+            self.assertEqual(payload["provenance"], "test.token.value")
+            self.assertIn("provenance", {item["role"] for item in payload["artifacts"]})
+            upload_file.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 CONTROL_PLANE = "https://dashboard.researchanddesire.com"
+STAGING_UPLOAD_BASE_URL = "https://staging.researchanddesire.com"
 PROJECT_REFS = {
     "main": "acjajruwevyyatztbkdf",
     "staging": "meuaxbjzqrszxdvmacug",
@@ -444,22 +445,15 @@ def complete_release_artifacts(
     return [*payload_artifacts, manifest, provenance]
 
 
-def requires_legacy_production_envelope(
-    track: str, error: ControlPlaneHttpError
-) -> bool:
-    """Recognize only the deployed production API's missing provenance role."""
-    if track != "main" or error.status != 400:
-        return False
-    try:
-        issues = json.loads(error.detail).get("issues", [])
-    except (AttributeError, json.JSONDecodeError):
-        return False
-    return any(
-        issue.get("code") == "invalid_value"
-        and issue.get("path", [])[-1:] == ["role"]
-        and "provenance" not in issue.get("values", [])
-        for issue in issues
-    )
+def control_plane_urls(track: str) -> tuple[str, str]:
+    """Return the release and upload hosts for a track.
+
+    Both are fixed: the publish token is never sent to a host taken from the
+    job environment. Staging artifacts are uploaded through the staging
+    dashboard, which owns the staging Storage project.
+    """
+    upload_base_url = STAGING_UPLOAD_BASE_URL if track == "staging" else CONTROL_PLANE
+    return CONTROL_PLANE, upload_base_url
 
 
 def publish(args: argparse.Namespace) -> str:
@@ -566,33 +560,12 @@ def publish(args: argparse.Namespace) -> str:
             for artifact in all_artifacts
         ],
     }
-    base_url = os.environ.get("FIRMWARE_CONTROL_PLANE_BASE_URL", CONTROL_PLANE).rstrip("/")
-    upload_base_url = os.environ.get(
-        "FIRMWARE_UPLOAD_BASE_URL",
-        "https://staging.researchanddesire.com" if args.track == "staging" else base_url,
-    ).rstrip("/")
-    legacy_production_envelope = False
-    try:
-        signed = request_json(
-            f"{upload_base_url}/api/internal/firmware/v1/uploads", token, upload_request
-        )
-    except ControlPlaneHttpError as error:
-        if not requires_legacy_production_envelope(args.track, error):
-            raise
-        legacy_production_envelope = True
-        print(
-            "Production control plane has no provenance artifact role; "
-            "retrying with its legacy release envelope.",
-            file=sys.stderr,
-        )
-        upload_request["artifacts"] = [
-            artifact
-            for artifact in upload_request["artifacts"]
-            if artifact["role"] != "provenance"
-        ]
-        signed = request_json(
-            f"{upload_base_url}/api/internal/firmware/v1/uploads", token, upload_request
-        )
+    base_url, upload_base_url = control_plane_urls(args.track)
+    # Every release carries its signed provenance: devices refuse an update
+    # without it, so a control plane that will not take it fails the job.
+    signed = request_json(
+        f"{upload_base_url}/api/internal/firmware/v1/uploads", token, upload_request
+    )
     object_prefix = validate_upload_namespace(
         args.device_type,
         args.hardware_variant,
@@ -618,9 +591,7 @@ def publish(args: argparse.Namespace) -> str:
             artifact.path.write_bytes(published_content)
 
     uploads_by_name = {upload["filename"]: upload for upload in signed["uploads"]}
-    canonical_provenance = (
-        provenance_token if legacy_production_envelope else signed.get("provenance")
-    )
+    canonical_provenance = signed.get("provenance")
     if not isinstance(canonical_provenance, str) or not canonical_provenance:
         raise RuntimeError("upload response has no canonical provenance")
     canonical_provenance_document = json.loads(provenance_artifact.content)
@@ -628,11 +599,6 @@ def publish(args: argparse.Namespace) -> str:
         raise RuntimeError(
             "canonical provenance token does not match the verified public object"
         )
-    published_release_artifacts = [
-        artifact
-        for artifact in release_artifacts
-        if not legacy_production_envelope or artifact.role != "provenance"
-    ]
     release_request = {
         "track": args.track,
         "deviceType": args.device_type,
@@ -654,11 +620,9 @@ def publish(args: argparse.Namespace) -> str:
                 "required": artifact.installable,
                 "installOrder": artifact.install_order,
             }
-            for artifact in published_release_artifacts
+            for artifact in release_artifacts
         ],
     }
-    if legacy_production_envelope:
-        release_request.pop("provenance")
     published = request_json(f"{base_url}/api/internal/firmware/v1/releases", token, release_request)
     release_id = published["releaseId"]
     try:

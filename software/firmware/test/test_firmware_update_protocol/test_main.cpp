@@ -405,6 +405,182 @@ void test_rejects_bad_hash_duplicate_order_and_missing_fields() {
     TEST_ASSERT_FALSE(firmware::parseDecision("{}", "lkbx", decision, error));
 }
 
+
+void test_compares_versions_by_major_minor_patch() {
+    int order = 99;
+    TEST_ASSERT_TRUE(firmware::compareVersions("2.0.2", "2.0.1", order));
+    TEST_ASSERT_EQUAL_INT(1, order);
+    TEST_ASSERT_TRUE(firmware::compareVersions("2.0.1", "2.0.10", order));
+    TEST_ASSERT_EQUAL_INT(-1, order);
+    TEST_ASSERT_TRUE(firmware::compareVersions("1.21.73", "2.0.0", order));
+    TEST_ASSERT_EQUAL_INT(-1, order);
+    TEST_ASSERT_TRUE(firmware::compareVersions("10.0.0", "9.99.99", order));
+    TEST_ASSERT_EQUAL_INT(1, order);
+    TEST_ASSERT_TRUE(firmware::compareVersions("2.0.1", "2.0.1", order));
+    TEST_ASSERT_EQUAL_INT(0, order);
+    // Like the dashboard, a suffix after the patch number does not count.
+    TEST_ASSERT_TRUE(firmware::compareVersions("2.0.1-rc1", "2.0.1", order));
+    TEST_ASSERT_EQUAL_INT(0, order);
+    TEST_ASSERT_FALSE(firmware::compareVersions("2.0", "2.0.1", order));
+    TEST_ASSERT_FALSE(firmware::compareVersions("2.0.1", "", order));
+    TEST_ASSERT_FALSE(firmware::compareVersions("v2.0.1", "2.0.1", order));
+    TEST_ASSERT_FALSE(
+        firmware::compareVersions("2.0.99999999999", "2.0.1", order));
+}
+
+firmware::Decision signedOfferDecision() {
+    firmware::Decision decision;
+    std::string error;
+    TEST_ASSERT_TRUE(
+        firmware::parseDecision(VALID_RESPONSE, "lkbx", decision, error));
+    return decision;
+}
+
+firmware::SignedRelease signedOfferRelease() {
+    firmware::SignedRelease release;
+    release.track = "staging";
+    release.deviceType = "lkbx";
+    release.hardwareVariant = "r8";
+    release.kind = "firmware";
+    release.version = "1.21.16";
+    release.buildSha = "0123456789abcdef0123456789abcdef01234567";
+    release.applicationSha256 = std::string(64, 'a');
+    release.applicationSizeBytes = 1024;
+    return release;
+}
+
+firmware::DeviceReport signedOfferRunning() {
+    return firmware::DeviceReport{
+        .deviceType = "lkbx",
+        .reportedTrack = "main",
+        .currentVersion = "1.21.15",
+        .currentBuild = "fedcba9876543210",
+    };
+}
+
+firmware::UpdateRefusal checkOffer(const firmware::Decision &decision,
+                                   const firmware::SignedRelease &release,
+                                   const char *variant = "r8") {
+    return firmware::checkSignedOffer(signedOfferRunning(), decision, variant,
+                                      release);
+}
+
+void test_signed_offer_is_accepted_only_when_the_signature_covers_it() {
+    const auto decision = signedOfferDecision();
+    const auto release = signedOfferRelease();
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::NONE,
+                      checkOffer(decision, release));
+
+    auto changed = release;
+    changed.track = "main";
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(decision, changed));
+    changed = release;
+    changed.deviceType = "ossm";
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(decision, changed));
+    changed = release;
+    changed.version = "1.21.17";
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(decision, changed));
+    changed = release;
+    changed.kind = "migration";
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(decision, changed));
+    changed = release;
+    changed.buildSha = "1123456789abcdef";
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(decision, changed));
+    changed = release;
+    changed.applicationSha256 = std::string(64, 'b');
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(decision, changed));
+    changed = release;
+    changed.applicationSha256.clear();
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(decision, changed));
+    changed = release;
+    changed.applicationSizeBytes = 1025;
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(decision, changed));
+
+    // The dashboard's answer cannot swap the image the signature names.
+    auto swapped = decision;
+    swapped.artifacts[1].sha256 = std::string(64, 'c');
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(swapped, release));
+    swapped = decision;
+    swapped.artifacts[1].required = false;
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::RELEASE_MISMATCH,
+                      checkOffer(swapped, release));
+}
+
+void test_signed_offer_refuses_unsigned_images() {
+    // The signature covers the application image only; a required filesystem
+    // (or any other image) would be installed unchecked.
+    auto decision = signedOfferDecision();
+    decision.artifacts[0].role = "filesystem";
+    decision.artifacts[0].required = true;
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::UNSIGNED_ARTIFACT,
+                      checkOffer(decision, signedOfferRelease()));
+    decision.artifacts[0].required = false;
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::NONE,
+                      checkOffer(decision, signedOfferRelease()));
+}
+
+void test_signed_offer_must_be_built_for_this_board() {
+    const auto decision = signedOfferDecision();
+    auto release = signedOfferRelease();
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::WRONG_HARDWARE,
+                      checkOffer(decision, release, "r2"));
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::WRONG_HARDWARE,
+                      checkOffer(decision, release, ""));
+    release.hardwareVariant.clear();
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::WRONG_HARDWARE,
+                      checkOffer(decision, release));
+    release.hardwareVariant = "default";
+    TEST_ASSERT_EQUAL(firmware::UpdateRefusal::WRONG_HARDWARE,
+                      checkOffer(decision, release));
+}
+
+void test_signed_offer_never_goes_back_to_an_older_version() {
+    const auto decision = signedOfferDecision();
+    const auto release = signedOfferRelease();
+    auto running = signedOfferRunning();
+    running.currentVersion = "1.21.17";
+    TEST_ASSERT_EQUAL(
+        firmware::UpdateRefusal::OLDER_VERSION,
+        firmware::checkSignedOffer(running, decision, "r8", release));
+    running.currentVersion = "2.0.0";
+    TEST_ASSERT_EQUAL(
+        firmware::UpdateRefusal::OLDER_VERSION,
+        firmware::checkSignedOffer(running, decision, "r8", release));
+    running.currentVersion = "not-a-version";
+    TEST_ASSERT_EQUAL(
+        firmware::UpdateRefusal::OLDER_VERSION,
+        firmware::checkSignedOffer(running, decision, "r8", release));
+    // The same version is a track move or a rebuild of it, not a rollback.
+    running.currentVersion = "1.21.16";
+    TEST_ASSERT_EQUAL(
+        firmware::UpdateRefusal::NONE,
+        firmware::checkSignedOffer(running, decision, "r8", release));
+}
+
+void test_every_update_refusal_is_described() {
+    for (const auto refusal :
+         {firmware::UpdateRefusal::MISSING_PROVENANCE,
+          firmware::UpdateRefusal::INVALID_PROVENANCE,
+          firmware::UpdateRefusal::RELEASE_MISMATCH,
+          firmware::UpdateRefusal::UNSIGNED_ARTIFACT,
+          firmware::UpdateRefusal::WRONG_HARDWARE,
+          firmware::UpdateRefusal::OLDER_VERSION}) {
+        const std::string text = firmware::describeUpdateRefusal(refusal);
+        TEST_ASSERT_FALSE(text.empty());
+        TEST_ASSERT_NOT_EQUAL(0, text.compare("accepted"));
+        TEST_ASSERT_NOT_EQUAL(0, text.compare("refused"));
+    }
+}
+
 }  // namespace
 
 int main(int, char **) {
@@ -421,5 +597,11 @@ int main(int, char **) {
     RUN_TEST(test_rejects_wrong_bucket_and_non_https_urls);
     RUN_TEST(test_trusts_only_the_production_and_staging_storage_hosts);
     RUN_TEST(test_rejects_bad_hash_duplicate_order_and_missing_fields);
+    RUN_TEST(test_compares_versions_by_major_minor_patch);
+    RUN_TEST(test_signed_offer_is_accepted_only_when_the_signature_covers_it);
+    RUN_TEST(test_signed_offer_refuses_unsigned_images);
+    RUN_TEST(test_signed_offer_must_be_built_for_this_board);
+    RUN_TEST(test_signed_offer_never_goes_back_to_an_older_version);
+    RUN_TEST(test_every_update_refusal_is_described);
     return UNITY_END();
 }
