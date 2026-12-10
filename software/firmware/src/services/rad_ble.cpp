@@ -4,6 +4,7 @@
 
 #include "FirmwareProvenance.h"
 #include "FirmwareProvenanceResponse.h"
+#include "utils/bleUpdatePolicy.h"
 #include "utils/breakTiming.h"
 #include "utils/freezeState.h"
 
@@ -997,18 +998,43 @@ String snapshot(radble::Surface surface, void*) {
     return output;
 }
 
-radble::Result prepareOta(bool starting, const char*, void*) {
+// The stored lock, the session and the paddle, for a Bluetooth firmware
+// update on a development build (utils/bleUpdatePolicy.h).
+void readStoredLock(bleUpdate::BoxState& box) {
+    if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    String sessionId;
+    String lockState;
+    box.storedLocked = preferences.getLockedState();
+    box.storageRead = preferences.getSessionIdentity(sessionId, lockState);
+    xSemaphoreGive(preferencesMutex);
+    box.sessionHeld = bleUpdate::sessionKeepsBoxShut(lockState.c_str());
+    box.paddleLocked = getStablePaddleLocked() || isPaddleLocked();
+}
+
+// rad-ble asks before a direct OTA write ("application", "filesystem") and
+// before a Bluetooth restart ("restart"). Staging and production builds have
+// no direct OTA channel; see utils/bleUpdatePolicy.h.
+radble::Result prepareOta(bool starting, const char* component, void*) {
     if (!starting) return radble::Result::success();
     const String state = stateName();
-    if (state.startsWith("locking") || state.startsWith("unlocking") ||
-        state.startsWith("emergency.unlock"))
-        return radble::Result::failure(
-            "invalid_state", "Wait for lockbox motion to stop before direct OTA");
-    const bool usbPowered = digitalRead(Pins::Power::usbDetect) == HIGH;
-    if (!usbPowered && inaReady && ina.getBusVoltage_V() < 3.5f)
-        return radble::Result::failure(
-            "preflight_failed", "Battery is too low for direct OTA");
-    Serial.println("[RAD BLE][LKBX] direct OTA safety state confirmed");
+    bleUpdate::BoxState box;
+    box.state = state.c_str();
+    box.usbPowered = digitalRead(Pins::Power::usbDetect) == HIGH;
+    box.batteryKnown = inaReady;
+    if (!box.usbPowered && inaReady) box.batteryVolts = ina.getBusVoltage_V();
+    const bool restart = bleUpdate::isRestart(component);
+    if (!restart && bleUpdate::kDirectOtaBuilt) readStoredLock(box);
+
+    const bleUpdate::Verdict verdict = bleUpdate::verdict(component, box);
+    if (verdict != bleUpdate::Verdict::allowed) {
+        Serial.printf("[RAD BLE][LKBX] %s refused in %s: %s\n",
+                      restart ? "restart" : "direct OTA", state.c_str(),
+                      bleUpdate::code(verdict));
+        return radble::Result::failure(bleUpdate::code(verdict),
+                                       bleUpdate::message(verdict));
+    }
+    Serial.printf("[RAD BLE][LKBX] %s safety state confirmed\n",
+                  restart ? "restart" : "direct OTA");
     return radble::Result::success();
 }
 
@@ -1037,7 +1063,10 @@ bool initRadBle(NimBLEServer* server) {
                     radble::CHANNEL_MAGNETIC | radble::CHANNEL_MOTION |
                     radble::CHANNEL_CONNECTIVITY | radble::CHANNEL_INDICATOR |
                     radble::CHANNEL_BATTERY |
-                    radble::CHANNEL_APPLICATION_OTA,
+                    // Development builds only (utils/bleUpdatePolicy.h).
+                    (bleUpdate::kDirectOtaBuilt
+                         ? radble::CHANNEL_APPLICATION_OTA
+                         : radble::CHANNEL_NONE),
         .resources = RESOURCES,
         .resourceCount = sizeof(RESOURCES) / sizeof(RESOURCES[0]),
         .callbacks = {
