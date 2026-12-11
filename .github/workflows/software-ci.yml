@@ -140,7 +140,9 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
           CI: 'true'
-        run: pio run -e "$PROFILE"
+        # rad_ble.cpp alone takes about 5 GB to compile; at the default four
+        # jobs an R8 build can exhaust the runner's memory and stop the runner.
+        run: pio run -e "$PROFILE" -j 2
       - name: Verify pinned SDK DHCP backport
         run: python software/scripts/test_sdk_security.py --regression
       # Development binaries contain per-run fixture credentials. Build outputs
