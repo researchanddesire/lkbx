@@ -16,6 +16,8 @@ struct SessionTiming {
     bool frozen = false;
     uint64_t frozenAt = 0;
     String freezeReason;
+    // session/isTimeDisp: false while the session hides its timer.
+    bool timeDisplayed = true;
 };
 
 // All access, including the session cache, is protected by preferencesMutex.

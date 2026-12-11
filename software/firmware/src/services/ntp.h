@@ -47,46 +47,10 @@ static void updateTime() {
     return;
 }
 
-[[noreturn]] static void printSystemTimeTask(void* pvParameters) {
-    String timeStr;
-    while (true) {
-        // Store the updated time in preferences
-        struct timeval tv{};
-        lockboxGetTimeOfDay(&tv, nullptr);
-        if (tv.tv_sec > 1704092400) {  // If year is greater than 2024
-
-            // TODO: Restore this - it's crashing.
-            //            preferences.begin("lockbox", false);
-            //            preferences.putULong64("lastUpdated", tv.tv_sec);
-            //            preferences.end();
-        }
-        vTaskDelay(5000 / portTICK_PERIOD_MS);
-    }
-}
-
 static void initNTP() {
-    // Set initial time from preferences if available
-    auto lastUpdated = 0ULL;
-
-    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-        preferences.begin(Keys::base);
-        lastUpdated = preferences.getULong64(Keys::Base::lastUpdated, 0);
-        preferences.end();
-        xSemaphoreGive(preferencesMutex);
-    }
-
-    ESP_LOGD(NTP_TASK_TAG, "Last updated time: %llu", lastUpdated);
-    if (!isWallClockSet() && lastUpdated > 1704092400 &&
-        lastUpdated < 1704092400000) {
-        struct timeval tv{};
-        tv.tv_sec = lastUpdated;
-        tv.tv_usec = 0;
-        lockboxSetTimeOfDay(&tv, nullptr);
-
-        String timeStr = ctime(reinterpret_cast<const time_t*>(&lastUpdated));
-        ESP_LOGI(NTP_TASK_TAG, "Setting time from preferences: %s",
-                 timeStr.c_str());
-    }
+    // The clock is never restored from flash. Only the dashboard's verified
+    // HTTPS time (updateTime) sets it; a box that lost power keeps an unset
+    // clock until then, and its local timers run on that clock.
 
     ESP_LOGD(TASKDEBUG_TAG, "Creating hourly web tasks task");
     xTaskCreatePinnedToCore(hourlyWebTasks, Tasks::hourlyWeb.name,

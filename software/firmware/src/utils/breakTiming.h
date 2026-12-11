@@ -36,6 +36,26 @@ inline int64_t breakTimeRemaining(uint64_t breakStart, uint64_t breakMax,
            static_cast<int64_t>(now);
 }
 
+// What one tick of the break page does once the break's time is up. The
+// missed break is reported once. The break then ends, which locks the box
+// again, unless the dashboard has asked the wearer to end it: that request
+// waits for the wearer's answer. A break that is already over when its page
+// starts (a box that restarted, or woke, after the deadline) is reported and
+// ended the same way on its first tick.
+struct BreakExpiry {
+    bool reportMissed = false;
+    bool endBreak = false;
+};
+
+inline BreakExpiry breakExpiryStep(int64_t timeRemaining, bool missedReported,
+                                   bool endRequested) {
+    BreakExpiry step;
+    if (timeRemaining > 0) return step;
+    step.reportMissed = !missedReported;
+    step.endBreak = !endRequested;
+    return step;
+}
+
 // Whether the entire lock window has ended (now is strictly past lockEnd). Used
 // as a defense-in-depth guard so the device won't (re)start or keep a break for
 // a session whose lock has already finished -- even if the server still reports
@@ -67,6 +87,30 @@ inline bool isServerBreakEcho(uint64_t breakLast, uint64_t now) {
     return isWithinBreakCooldown(breakLast, kServerBreakCooldownFloorMs, now);
 }
 
+// The dashboard dates the break it reports: `breakStart` is when that break
+// began (the box's own start once the box has reported it, Chaster's opening
+// time for a break Chaster started) and 0 for a break no box has opened for
+// yet. The box stamps breakLast for as long as it is on a break. So a reported
+// break that began no later than the box's last moment on a break is one the
+// box has already taken and closed, however long ago: the dashboard has not
+// yet heard, or could not record, that it ended. Opening for it again would
+// open a locked box on every restart and reconnect until the dashboard caught
+// up. Only for a box that is not on a break now; an unknown start (0) says
+// nothing and leaves the decision to the echo floor above.
+inline bool isServerBreakAlreadyTaken(uint64_t serverBreakStart,
+                                      uint64_t breakLast) {
+    return serverBreakStart > 0 && breakLast > 0 &&
+           serverBreakStart <= breakLast;
+}
+
+// Whether a break the dashboard reports must not open a box that is locked:
+// it is the echo of the break just ended, or one already taken.
+inline bool isStaleServerBreak(uint64_t serverBreakStart, uint64_t breakLast,
+                               uint64_t now) {
+    return isServerBreakEcho(breakLast, now) ||
+           isServerBreakAlreadyTaken(serverBreakStart, breakLast);
+}
+
 // Outcome of the wearer pressing the break button.
 enum class BreakPreflight : uint8_t {
     ALLOWED,
@@ -74,6 +118,13 @@ enum class BreakPreflight : uint8_t {
     KEYHOLDER_ONLY,
     TOO_SOON,
 };
+
+// Whether breaks are allowed when the stored session has no `isBreak` flag
+// (a session stored by older firmware, or a partial write). The dashboard sends
+// the flag with every session, so a missing flag grants nothing: the wearer
+// gets only the breaks the keyholder allowed. The lock menu reads the flag the
+// same way.
+inline constexpr bool kBreakAllowedWhenUnset = false;
 
 // Whether a wearer-initiated break may start. Keyholder-only is checked before
 // the interval so the wearer never sees a countdown to a break they cannot

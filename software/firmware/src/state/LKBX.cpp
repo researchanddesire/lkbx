@@ -43,8 +43,9 @@ void LKBX::startDeferredServices() {
 
 // Boot-time clock sync. Always runs during preflight so isTimeSynced is set
 // before the lock timer UI and MQTT timestamps rely on it. When online, sync
-// from verified HTTPS even if preferences restored a stale clock. Offline with a
-// cached clock is enough to show time remaining.
+// from verified HTTPS. Offline, a clock that is already set is enough to show
+// time remaining: it survived deep sleep or a restart, and only verified HTTPS
+// time ever sets it (utils/trustedClock.h).
 void LKBX::syncClockOnBootTask(void *pvParameters) {
     LKBX *plkbx = static_cast<LKBX *>(pvParameters);
 
@@ -190,6 +191,8 @@ void LKBX::delayTask(void *pvParameters) {
         // And the deadline of a locked page whose countdown task could not
         // be created.
         plkbx->serviceCountdownWatch();
+        // The Bluetooth pairing pages draw what rad-ble reported.
+        plkbx->serviceBlePairing();
 
         vTaskDelay(100 / portTICK_PERIOD_MS);
     }
@@ -244,24 +247,84 @@ void LKBX::startPreflight() const {
 #endif
     bool locked = isLocked();
 
-    ESP_LOGI(PREFLIGHT_TAG,
-             "isLocked: %d, isPaddleLocked: %d, isBackplateClosed: %d", locked,
-             paddleLocked, backplateClosed);
-
-    if (locked) {
-        if (paddleLocked && backplateClosed) {
-            sm->process_event(Done{});
-        } else if (!paddleLocked) {
-            sm->process_event(Error{.error = ErrorT::CANNOT_LOCK});
-        } else if (!backplateClosed) {
-            sm->process_event(Error{.error = ErrorT::NO_BACKPLATE});
-        }
-    } else {
-        if (!paddleLocked) {
-            sm->process_event(Done{});
-        } else {
+    // The unlock at the end of a session's timer stores nothing until this
+    // check has seen the paddle open (utils/naturalUnlock.h). Any motor
+    // movement since that unlock, whatever asked for it, has replaced it.
+    const naturalUnlock::Opening opening =
+        naturalUnlock::tracker.take(motor.lockId);
+    switch (naturalUnlock::checkPaddle(opening.underWay, locked,
+                                       paddleLocked)) {
+        case naturalUnlock::Check::OPENED:
+            // The session is finished now, and not before. The box goes home
+            // as an unlocked one and reports UNLOCKED on the way.
+            finishNaturalUnlock();
+            locked = false;
+            ESP_LOGI(PREFLIGHT_TAG,
+                     "The paddle opened at the end of the session: the "
+                     "session is finished");
+            break;
+        case naturalUnlock::Check::STILL_CLOSED:
+            // The paddle did not open. The session runs on: it is still
+            // stored as locked, the dashboard's messages for it apply, and a
+            // restart restores the lock. The error page's transition presses
+            // the paddle home again.
+            keepLockAfterFailedUnlock(opening.wasHeld);
+            ESP_LOGW(PREFLIGHT_TAG,
+                     "The paddle did not open at the end of the session "
+                     "(backplate %d, lock was held %d); the session stays "
+                     "locked",
+                     backplateClosed, opening.wasHeld);
             sm->process_event(Error{.error = ErrorT::CANNOT_UNLOCK});
-        }
+            return;
+        case naturalUnlock::Check::NOT_UNDER_WAY:
+            break;
+    }
+
+    // Only read where it decides: a locked box whose sensors disagree.
+    const bool lockHeld =
+        locked && !(paddleLocked && backplateClosed) && isLockHeld();
+
+    ESP_LOGI(PREFLIGHT_TAG,
+             "isLocked: %d, isPaddleLocked: %d, isBackplateClosed: %d, "
+             "isLockHeld: %d",
+             locked, paddleLocked, backplateClosed, lockHeld);
+
+    // The event log records what this check confirms (services/eventLog): a
+    // lock or an unlock when it is a change, nothing when the box is only
+    // checked again in the state it was already in.
+    switch (decidePreflight(locked, paddleLocked, backplateClosed, lockHeld)) {
+        case Preflight::LOCK_CONFIRMED:
+            markLockHeld();
+            eventLog::observeLocked(isLockedTimer());
+            sm->process_event(Done{});
+            break;
+        case Preflight::KEEP_CLOSED:
+            // A lock the box had confirmed is being checked again (a
+            // restart, a wake, or the dashboard's answer sent it through
+            // the locking pages) and the sensors disagree. It stays closed
+            // (utils/heldLock.h): the paddle is pressed home again and the
+            // box carries on to its locked page.
+            ESP_LOGW(PREFLIGHT_TAG,
+                     "The check of a held lock failed (paddle %d, backplate "
+                     "%d); keeping the paddle closed",
+                     paddleLocked, backplateClosed);
+            motor.lock(false);
+            eventLog::observeLocked(isLockedTimer());
+            sm->process_event(Done{});
+            break;
+        case Preflight::CANNOT_LOCK:
+            sm->process_event(Error{.error = ErrorT::CANNOT_LOCK});
+            break;
+        case Preflight::NO_BACKPLATE:
+            sm->process_event(Error{.error = ErrorT::NO_BACKPLATE});
+            break;
+        case Preflight::PADDLE_OPEN:
+            eventLog::observeOpen();
+            sm->process_event(Done{});
+            break;
+        case Preflight::CANNOT_UNLOCK:
+            sm->process_event(Error{.error = ErrorT::CANNOT_UNLOCK});
+            break;
     }
 }
 
@@ -469,8 +532,12 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
 
         if (!freezeHolds && lockEndDatetimeMs <= currentDatetimeMs) {
             if (isEmergencyBlocked) {
-                plkbx->sm->process_event(Unlock{});
-                break;
+                // The page's guard reads the clock again; a step backwards
+                // between the two reads refuses the unlock. Offer it again
+                // every second rather than leaving the box on the page.
+                if (plkbx->sm->process_event(Unlock{})) break;
+                vTaskDelay(1000 / portTICK_PERIOD_MS);
+                continue;
             }
             // Also reconcile a local timer restored to Ready after reboot.
             // Managed Ready pages reject this event and keep waiting for input.
@@ -647,7 +714,12 @@ void LKBX::startUnlockTimerTask(void *pvParameters) {
     // Everything the countdown allocates lives in runUnlockTimer and is
     // released when it returns. Keep this function free of objects that own
     // memory: vTaskDelete does not return, so they would never be destroyed.
-    runUnlockTimer(static_cast<LKBX *>(pvParameters));
+    {
+        // What the countdown sends is the timer's (services/eventLog). The
+        // scope ends before the task does.
+        eventLog::SourceScope timerSource(eventLog::EventSource::timer);
+        runUnlockTimer(static_cast<LKBX *>(pvParameters));
+    }
 
     // set the handle to null
     TaskHandles::unlockTimer = nullptr;
@@ -761,6 +833,8 @@ void LKBX::serviceCountdownWatch() {
     lockboxGetTimeOfDay(&tv, nullptr);
     view.nowMs = ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
 
+    // The countdown's own work, done here in its place (services/eventLog).
+    eventLog::SourceScope timerSource(eventLog::EventSource::timer);
     switch (countdownDue(view)) {
         case CountdownDue::TIMER_EXPIRED:
             sm->process_event(TimerExpired{});

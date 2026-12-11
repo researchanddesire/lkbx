@@ -1,25 +1,17 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
-#include <limits>
 #include <string_view>
-
-#include "LockboxDuration.h"
 
 namespace lockbox::security {
 
+// The legacy characteristic takes one write: the Wi-Fi network for first
+// setup (operation 9, accepted on the welcome page only). It used to take
+// lock, unlock and timed-lock operations with a clock value as well; no app
+// sends those, and the box no longer accepts them on any build. Bluetooth
+// control on development builds goes through the RAD BLE service instead
+// (BleControlPolicy.h).
 constexpr size_t MAX_LEGACY_BLE_BYTES = 127;
-constexpr uint64_t MIN_LEGACY_CURRENT_DATE_MS = 946684800000ULL;
-constexpr uint64_t MAX_LEGACY_CURRENT_DATE_MS = 4102444799999ULL;
-
-enum class LegacyOperation : uint8_t { Unlock = 0, Lock = 1, LockTimer = 2, WiFiSync = 9 };
-
-struct SmartLockboxState {
-    LegacyOperation operation = LegacyOperation::Lock;
-    uint64_t lockEnd = 0;
-    uint64_t currentDate = 0;
-};
 
 struct WiFiCredentials {
     std::string_view ssid;
@@ -31,52 +23,6 @@ inline bool validLegacyBytes(std::string_view value) {
     for (const unsigned char byte : value) {
         if (byte < 0x20 || byte == 0x7f) return false;
     }
-    return true;
-}
-
-inline bool parseUnsignedDecimal(std::string_view value, uint64_t& result) {
-    if (value.empty() || value.size() > 20) return false;
-    uint64_t parsed = 0;
-    for (const char byte : value) {
-        if (byte < '0' || byte > '9') return false;
-        const uint64_t digit = static_cast<uint64_t>(byte - '0');
-        if (parsed > (std::numeric_limits<uint64_t>::max() - digit) / 10) {
-            return false;
-        }
-        parsed = parsed * 10 + digit;
-    }
-    result = parsed;
-    return true;
-}
-
-// Legacy wire format: operation;lockEndMs;currentDateMs. Failure never
-// supplies a default unlock operation or partially updates the output.
-inline bool parseSmartLockboxState(std::string_view value,
-                                   SmartLockboxState& result) {
-    if (!validLegacyBytes(value) || value.size() < 5 || value[1] != ';' ||
-        value[0] < '0' || value[0] > '2') return false;
-    const size_t delimiter = value.find(';', 2);
-    if (delimiter == std::string_view::npos ||
-        value.find(';', delimiter + 1) != std::string_view::npos) return false;
-
-    SmartLockboxState parsed;
-    parsed.operation = static_cast<LegacyOperation>(value[0] - '0');
-    if (!parseUnsignedDecimal(value.substr(2, delimiter - 2), parsed.lockEnd) ||
-        !parseUnsignedDecimal(value.substr(delimiter + 1), parsed.currentDate)) {
-        return false;
-    }
-    // Reject implausible clock updates (2000 through 2099), and deadlines
-    // outside the same supported duration as the local timer selector.
-    if (parsed.currentDate < MIN_LEGACY_CURRENT_DATE_MS ||
-        parsed.currentDate > MAX_LEGACY_CURRENT_DATE_MS) return false;
-    if (parsed.lockEnd != 0 &&
-        (parsed.lockEnd < MIN_LEGACY_CURRENT_DATE_MS ||
-         (parsed.lockEnd > parsed.currentDate &&
-          parsed.lockEnd - parsed.currentDate > MAX_TIMER_DURATION_MS))) return false;
-    if (parsed.operation == LegacyOperation::LockTimer &&
-        parsed.lockEnd <= parsed.currentDate) return false;
-
-    result = parsed;
     return true;
 }
 
@@ -104,14 +50,11 @@ inline bool parseWifiCredentials(std::string_view value, WiFiCredentials& result
     return true;
 }
 
+// Only a well-formed Wi-Fi setup write is a legacy message. Anything else,
+// including the retired lock, unlock and timed-lock operations, is refused.
 inline bool validLegacyMessage(std::string_view value) {
-    if (value.empty()) return false;
-    if (value[0] == '9') {
-        WiFiCredentials credentials;
-        return parseWifiCredentials(value, credentials);
-    }
-    SmartLockboxState state;
-    return parseSmartLockboxState(value, state);
+    WiFiCredentials credentials;
+    return parseWifiCredentials(value, credentials);
 }
 
 inline bool legacyQueuePayload(const char* bytes, size_t capacity, size_t length,
@@ -122,12 +65,6 @@ inline bool legacyQueuePayload(const char* bytes, size_t capacity, size_t length
     if (!validLegacyMessage(value)) return false;
     result = value;
     return true;
-}
-
-template <typename Seconds>
-inline bool representableLegacyTime(uint64_t milliseconds) {
-    return milliseconds / 1000 <=
-           static_cast<uint64_t>(std::numeric_limits<Seconds>::max());
 }
 
 }  // namespace lockbox::security

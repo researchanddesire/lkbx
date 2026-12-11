@@ -53,6 +53,11 @@ static void runBreakTimer(LKBX *plkbx) {
     // keyholder or the wearer ends the break.
     bool chasterControlled = false;
 
+    // Whether the break page is still up. Read before the preferences are
+    // taken, so this task never waits on the state machine while holding
+    // them.
+    const bool onBreakPage = isInCorrectState(plkbx);
+
     // Check if we're resuming from a previous break (after wake-up from sleep)
     // or starting a new break.
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
@@ -75,18 +80,23 @@ static void runBreakTimer(LKBX *plkbx) {
         if (shouldResumeBreak(wasActiveBreak, savedBreakStart)) {
             breakStart = savedBreakStart;
             ESP_LOGD(BREAK_TIMER_TAG, "Resuming break from %llu", breakStart);
-        } else {
+        } else if (onBreakPage) {
             // Start new break - persist the start time and set active flag
             breakStart = currentDatetimeMs;
             preferences.putULong64(Keys::Session::breakStart, breakStart);
             preferences.putBool(Keys::Session::isActiveBreak, true);
             ESP_LOGD(BREAK_TIMER_TAG, "Starting new break at %llu", breakStart);
+        } else {
+            // The break page was left before this task ran, and leaving it
+            // removed the break's record. Writing one now would leave a
+            // record with no break, which the next restart would resume.
+            breakStart = currentDatetimeMs;
         }
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
 
-    if (breakStart == 0) {
+    if (breakStart == 0 && onBreakPage) {
         breakStart = currentDatetimeMs;
         ESP_LOGW(BREAK_TIMER_TAG, "breakStart was 0 after init, using %llu",
                  breakStart);
@@ -169,8 +179,10 @@ static void runBreakTimer(LKBX *plkbx) {
 
         // Break window ended — notify server, show late UI briefly, then
         // re-lock.
+        const BreakExpiry expiry =
+            breakExpiryStep(timeRemaining, breakMissed, endRequested);
         if (timeRemaining <= 0) {
-            if (!breakMissed) {
+            if (expiry.reportMissed) {
                 plkbx->sendMessage(Str::Protocol::BREAK_MISSED);
                 breakMissed = true;
             }
@@ -196,7 +208,7 @@ static void runBreakTimer(LKBX *plkbx) {
                 wrapText(*breakCanvas, breakMsg);
             }
 
-            if (!breakEnded && !endRequested) {
+            if (!breakEnded && expiry.endBreak) {
                 ESP_LOGI(BREAK_TIMER_TAG,
                          "Break expired (late by %llu ms), ending break",
                          lateMs);
@@ -236,7 +248,12 @@ static void runBreakTimer(LKBX *plkbx) {
 }
 
 void startBreakTimerTask(void *pvParameters) {
-    runBreakTimer(static_cast<LKBX *>(pvParameters));
+    {
+        // The end of a break this task sends is the break timer's
+        // (services/eventLog). The scope ends before the task does.
+        eventLog::SourceScope timerSource(eventLog::EventSource::timer);
+        runBreakTimer(static_cast<LKBX *>(pvParameters));
+    }
     TaskHandles::breakTimer = nullptr;
     vTaskDelete(nullptr);
 }
@@ -331,7 +348,8 @@ void LKBX::startBreakPreflight() const {
     // get prefs
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::session);
-        isBreak = preferences.getBool(Keys::Session::isBreak, true);
+        isBreak = preferences.getBool(Keys::Session::isBreak,
+                                      kBreakAllowedWhenUnset);
         keyholderOnly =
             preferences.getBool(Keys::Session::breakKeyholderOnly, false);
         breakLast = preferences.getULong64(Keys::Session::breakLast, 0);

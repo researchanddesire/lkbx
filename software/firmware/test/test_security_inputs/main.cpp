@@ -20,67 +20,38 @@ static std::string command(unsigned int operation, uint64_t end, uint64_t now) {
     return std::to_string(operation) + ";" + std::to_string(end) + ";" + std::to_string(now);
 }
 
-void test_valid_legacy_lock_commands() {
-    SmartLockboxState state;
-    for (unsigned int op = 0; op <= 2; ++op) {
-        TEST_ASSERT_TRUE(parseSmartLockboxState(command(op, 1800000060000ULL, 1800000000000ULL), state));
-        TEST_ASSERT_EQUAL_UINT8(op, static_cast<uint8_t>(state.operation));
-        TEST_ASSERT_EQUAL_UINT64(1800000060000ULL, state.lockEnd);
-        TEST_ASSERT_EQUAL_UINT64(1800000000000ULL, state.currentDate);
+// The legacy characteristic used to take lock (1), unlock (0) and timed lock
+// (2) with a clock value. Those writes are refused now, well-formed or not.
+void test_retired_legacy_lock_operations_are_refused() {
+    for (unsigned int op = 0; op <= 3; ++op) {
+        TEST_ASSERT_FALSE(validLegacyMessage(command(op, 1800000060000ULL, 1800000000000ULL)));
+        TEST_ASSERT_FALSE(validLegacyMessage(command(op, 0, 1800000000000ULL)));
     }
-    TEST_ASSERT_TRUE(parseSmartLockboxState("0;0;1800000000000", state));
-    TEST_ASSERT_TRUE(parseSmartLockboxState("1;0;1800000000000", state));
-    TEST_ASSERT_TRUE(parseSmartLockboxState("0;1700000000000;1800000000000", state));
-}
-
-void test_malformed_legacy_input_never_becomes_unlock() {
-    const char* invalid[] = {
-        "", "0", "0;", ";0;1800000000000", "0;0", "0;;1800000000000",
-        "0;0;", "3;0;1800000000000", "9;0;1800000000000", "00;0;1800000000000",
-        "-1;0;1800000000000", "x;0;1800000000000", "0;0;1800000000000;",
-        "0;+1;1800000000000", "0;-1;1800000000000", "0;1x;1800000000000",
-        "0;1.0;1800000000000", "0;1e3;1800000000000", "0;0; 1800000000000",
-        "0;0;1800000000000\n", "0;18446744073709551616;1800000000000",
-        "0;0;18446744073709551616", "0;0;000000000000000000000001800000000000"
+    const char* refused[] = {
+        "0;0;1800000000000", "1;0;1800000000000", "0;1700000000000;1800000000000",
+        "2;1800000060000;1800000000000", "", "0", "0;", ";0;1800000000000", "0;0",
+        "0;;1800000000000", "0;0;", "3;0;1800000000000", "9;0;1800000000000x\t",
+        "00;0;1800000000000", "-1;0;1800000000000", "x;0;1800000000000",
+        "0;0;1800000000000;", "8;ssid;aaaaaaaa", " 9;ssid;aaaaaaaa"
     };
-    for (const char* value : invalid) {
-        SmartLockboxState state{LegacyOperation::LockTimer, 42, 43};
-        TEST_ASSERT_FALSE_MESSAGE(parseSmartLockboxState(value, state), value);
-        TEST_ASSERT_EQUAL_UINT8(2, static_cast<uint8_t>(state.operation));
-        TEST_ASSERT_EQUAL_UINT64(42, state.lockEnd);
-        TEST_ASSERT_EQUAL_UINT64(43, state.currentDate);
+    for (const char* value : refused) {
+        TEST_ASSERT_FALSE_MESSAGE(validLegacyMessage(value), value);
+        char buffer[128]{};
+        const size_t length = strlen(value);
+        memcpy(buffer, value, length + 1);
+        std::string_view parsed = "unchanged";
+        TEST_ASSERT_FALSE_MESSAGE(legacyQueuePayload(buffer, sizeof(buffer), length, parsed), value);
+        TEST_ASSERT_TRUE(parsed == "unchanged");
     }
 }
 
-void test_unsigned_decimal_checked_boundaries() {
-    uint64_t result = 42;
-    TEST_ASSERT_TRUE(parseUnsignedDecimal("18446744073709551615", result));
-    TEST_ASSERT_EQUAL_UINT64(UINT64_MAX, result);
-    TEST_ASSERT_FALSE(parseUnsignedDecimal("18446744073709551616", result));
-    TEST_ASSERT_EQUAL_UINT64(UINT64_MAX, result);
-    TEST_ASSERT_FALSE(parseUnsignedDecimal("-1", result));
-    TEST_ASSERT_FALSE(parseUnsignedDecimal("+1", result));
-    TEST_ASSERT_TRUE(parseUnsignedDecimal("0001", result));
-    TEST_ASSERT_EQUAL_UINT64(1, result);
-}
-
-void test_plausible_clock_and_timed_lock_boundaries() {
-    SmartLockboxState state;
-    TEST_ASSERT_FALSE(parseSmartLockboxState("0;0;0", state));
-    TEST_ASSERT_FALSE(parseSmartLockboxState(command(0, 0, MIN_LEGACY_CURRENT_DATE_MS - 1), state));
-    TEST_ASSERT_TRUE(parseSmartLockboxState(command(0, 0, MIN_LEGACY_CURRENT_DATE_MS), state));
-    TEST_ASSERT_TRUE(parseSmartLockboxState(command(0, 0, MAX_LEGACY_CURRENT_DATE_MS), state));
-    TEST_ASSERT_FALSE(parseSmartLockboxState(command(0, 0, MAX_LEGACY_CURRENT_DATE_MS + 1), state));
-    TEST_ASSERT_FALSE(parseSmartLockboxState("2;0;1800000000000", state));
-    TEST_ASSERT_FALSE(parseSmartLockboxState("2;1800000000000;1800000000000", state));
-    TEST_ASSERT_FALSE(parseSmartLockboxState("2;1799999999999;1800000000000", state));
-    const uint64_t now = 1800000000000ULL;
-    TEST_ASSERT_TRUE(parseSmartLockboxState(command(2, now + MAX_TIMER_DURATION_MS, now), state));
-    TEST_ASSERT_FALSE(parseSmartLockboxState(command(2, now + MAX_TIMER_DURATION_MS + 1, now), state));
-    TEST_ASSERT_FALSE(parseSmartLockboxState(command(2, UINT64_MAX, now), state));
-    TEST_ASSERT_TRUE(representableLegacyTime<int32_t>(2147483647999ULL));
-    TEST_ASSERT_FALSE(representableLegacyTime<int32_t>(2147483648000ULL));
-    TEST_ASSERT_TRUE(representableLegacyTime<int64_t>(MAX_LEGACY_CURRENT_DATE_MS));
+void test_wifi_setup_is_the_one_legacy_write() {
+    TEST_ASSERT_TRUE(validLegacyMessage("9;ssid;" + std::string(8, 'a')));
+    TEST_ASSERT_TRUE(validLegacyMessage("9;open-network;"));
+    // A Wi-Fi write shaped like a retired lock command is still only Wi-Fi.
+    WiFiCredentials parsed;
+    TEST_ASSERT_TRUE(parseWifiCredentials("9;0;1800000000000", parsed));
+    TEST_ASSERT_EQUAL_STRING_LEN("0", parsed.ssid.data(), parsed.ssid.size());
 }
 
 void test_wifi_values_are_preserved_exactly() {
@@ -120,7 +91,7 @@ void test_wifi_length_and_format_boundaries() {
 
 void test_queue_and_embedded_nul_rejected_without_truncation() {
     char buffer[128]{};
-    const std::string valid = "0;0;1800000000000";
+    const std::string valid = "9;ssid;" + std::string(8, 'a');
     memcpy(buffer, valid.c_str(), valid.size() + 1);
     std::string_view parsed;
     TEST_ASSERT_TRUE(legacyQueuePayload(buffer, sizeof(buffer), valid.size(), parsed));
@@ -135,9 +106,7 @@ void test_queue_and_embedded_nul_rejected_without_truncation() {
     buffer[3] = '\0';
     TEST_ASSERT_FALSE(legacyQueuePayload(buffer, sizeof(buffer), valid.size(), parsed));
     TEST_ASSERT_FALSE(validLegacyMessage(std::string(128, 'x')));
-    std::string embedded = valid + '\0' + "ignored";
-    TEST_ASSERT_FALSE(validLegacyMessage(embedded));
-    embedded = "9;ssid;" + std::string(8, 'a') + '\0' + "ignored";
+    const std::string embedded = valid + '\0' + "ignored";
     TEST_ASSERT_FALSE(validLegacyMessage(embedded));
     strcpy(buffer, "0");
     TEST_ASSERT_FALSE(legacyQueuePayload(buffer, sizeof(buffer), 1, parsed));
@@ -237,10 +206,8 @@ void test_mutex_try_lock_and_allocation_failure() {
 
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(test_valid_legacy_lock_commands);
-    RUN_TEST(test_malformed_legacy_input_never_becomes_unlock);
-    RUN_TEST(test_unsigned_decimal_checked_boundaries);
-    RUN_TEST(test_plausible_clock_and_timed_lock_boundaries);
+    RUN_TEST(test_retired_legacy_lock_operations_are_refused);
+    RUN_TEST(test_wifi_setup_is_the_one_legacy_write);
     RUN_TEST(test_wifi_values_are_preserved_exactly);
     RUN_TEST(test_wifi_length_and_format_boundaries);
     RUN_TEST(test_queue_and_embedded_nul_rejected_without_truncation);

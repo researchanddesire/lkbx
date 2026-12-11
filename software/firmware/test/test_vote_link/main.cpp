@@ -11,8 +11,9 @@ void tearDown() {}
 
 namespace {
 
+// A made-up share-link token in Chaster's 16-character shape.
 constexpr const char* kChasterLink =
-    "https://chaster.app/sessions/TIT7McrzudRgGKMB";
+    "https://chaster.app/sessions/SyntheticToken01";
 
 VoteUrlSync parse(const char* payload) {
     JsonDocument doc;
@@ -24,7 +25,7 @@ VoteUrlSync parse(const char* payload) {
 
 void test_chaster_share_link_is_kept() {
     const VoteUrlSync sync =
-        parse("{\"voteUrl\":\"https://chaster.app/sessions/TIT7McrzudRgGKMB\"}");
+        parse("{\"voteUrl\":\"https://chaster.app/sessions/SyntheticToken01\"}");
     TEST_ASSERT_TRUE(sync.present);
     TEST_ASSERT_EQUAL_STRING(kChasterLink, sync.url);
 }
@@ -49,7 +50,7 @@ void test_unusable_links_are_never_shown() {
         "{\"voteUrl\":\"https://chaster.app/sessions/" + std::string(100, 'a') +
         "\"}";
     for (const char* payload :
-         {"{\"voteUrl\":\"http://chaster.app/sessions/TIT7McrzudRgGKMB\"}",
+         {"{\"voteUrl\":\"http://chaster.app/sessions/SyntheticToken01\"}",
           "{\"voteUrl\":\"javascript:alert(1)\"}",
           "{\"voteUrl\":\"https://\"}",
           "{\"voteUrl\":\"https://chaster.app/sessions/a b\"}",
@@ -59,6 +60,14 @@ void test_unusable_links_are_never_shown() {
           "{\"voteUrl\":42}",
           "{\"voteUrl\":true}",
           "{\"voteUrl\":{\"url\":\"https://chaster.app\"}}",
+          // Only the known voting sites, spelled exactly.
+          "{\"voteUrl\":\"https://example.com/sessions/SyntheticToken01\"}",
+          "{\"voteUrl\":\"https://chaster.app.example.com/sessions/x\"}",
+          "{\"voteUrl\":\"https://chaster.app@example.com/sessions/x\"}",
+          "{\"voteUrl\":\"https://chaster.app:8443/sessions/x\"}",
+          "{\"voteUrl\":\"https://chaster.app\"}",
+          "{\"voteUrl\":\"https://evilchaster.app/sessions/x\"}",
+          "{\"voteUrl\":\"https://CHASTER.APP/sessions/x\"}",
           tooLong.c_str()}) {
         const VoteUrlSync sync = parse(payload);
         // Present, so an unusable value clears an older link rather than
@@ -77,6 +86,13 @@ void test_longest_link_fits_the_qr_code() {
     TEST_ASSERT_FALSE(voteUrlUsable((url + "x").c_str()));
 }
 
+void test_known_voting_sites_are_kept() {
+    TEST_ASSERT_TRUE(voteUrlUsable("https://chaster.app/sessions/SyntheticToken01"));
+    TEST_ASSERT_TRUE(voteUrlUsable("https://dashboard.researchanddesire.com/vote/x"));
+    TEST_ASSERT_TRUE(voteUrlUsable("https://staging.researchanddesire.com/vote/x"));
+    TEST_ASSERT_FALSE(voteUrlUsable("https://researchanddesire.com/vote/x"));
+}
+
 void test_usable_rejects_missing_text() {
     TEST_ASSERT_FALSE(voteUrlUsable(nullptr));
     TEST_ASSERT_FALSE(voteUrlUsable(""));
@@ -90,7 +106,7 @@ void test_http_and_ble_shapes_read_the_nested_session() {
     TEST_ASSERT_FALSE(deserializeJson(
         doc,
         "{\"ok\":true,\"data\":{\"sessionId\":\"s\",\"voteUrl\":"
-        "\"https://chaster.app/sessions/TIT7McrzudRgGKMB\"}}"));
+        "\"https://chaster.app/sessions/SyntheticToken01\"}}"));
     const auto http = voteUrlFromJson(doc["data"], "voteUrl");
     TEST_ASSERT_TRUE(http.present);
     TEST_ASSERT_EQUAL_STRING(kChasterLink, http.url);
@@ -111,6 +127,7 @@ int main() {
     RUN_TEST(test_empty_or_null_clears_the_stored_link);
     RUN_TEST(test_unusable_links_are_never_shown);
     RUN_TEST(test_longest_link_fits_the_qr_code);
+    RUN_TEST(test_known_voting_sites_are_kept);
     RUN_TEST(test_usable_rejects_missing_text);
     RUN_TEST(test_http_and_ble_shapes_read_the_nested_session);
     return UNITY_END();

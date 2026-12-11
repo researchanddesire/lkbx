@@ -25,6 +25,9 @@ namespace Str {
         constexpr char DECLINE[] PROGMEM = "Decline";
         constexpr char DONT_SHOW_AGAIN[] PROGMEM = "Don't show again";
         constexpr char WIFI_SETUP[] PROGMEM = "Wi-Fi Setup";
+        constexpr char DONE[] PROGMEM = "Done";
+        constexpr char CANCEL[] PROGMEM = "Cancel";
+        constexpr char FORGET[] PROGMEM = "Forget";
     }  // namespace Action
 
     // ── QR / Loading screen text
@@ -234,6 +237,17 @@ namespace Str {
             "Chaster did not allow this break.";
         constexpr char BREAK_REFUSED_SUFFIX[] PROGMEM =
             " The box stays locked.";
+        // A session Chaster does not control asks the dashboard whether its
+        // end time has passed (utils/chasterAsk.h).
+        constexpr char CHECKING_LOCK_TITLE[] PROGMEM = "Checking";
+        constexpr char CHECKING_LOCK_DESC[] PROGMEM =
+            "Checking this lock with the dashboard. The box stays locked "
+            "while it waits for the answer.";
+        constexpr char STILL_LOCKED_TITLE[] PROGMEM = "Still Locked";
+        constexpr char STILL_LOCKED_DEFAULT[] PROGMEM =
+            "This lock's time has not run out.";
+        constexpr char STILL_LOCKED_SUFFIX[] PROGMEM =
+            " The box stays locked until it has.";
         constexpr char CHASTER_NO_ANSWER_TITLE[] PROGMEM =
             "Can't Reach Chaster";
         constexpr char UNLOCK_NO_ANSWER_DESC[] PROGMEM =
@@ -264,6 +278,41 @@ namespace Str {
         constexpr char TIMER_UNAVAILABLE_DESC[] PROGMEM =
             "The timer could not be set, so the box did not lock. Go back "
             "and try again.";
+
+        // Bluetooth pairing (Settings > Bluetooth Pairing, and the welcome
+        // page during first setup). A phone or computer pairs by typing the
+        // six-digit code the box shows.
+        constexpr char BLE_PAIRING_TITLE[] PROGMEM = "Bluetooth Pairing";
+        constexpr char BLE_PAIRING_WAITING_DESC[] PROGMEM =
+            "Connect to this Lockbox from the app on your phone or computer. "
+            "A code will show here for you to type in. Open for 2 minutes.";
+        constexpr char BLE_PAIRING_CODE_DESC[] PROGMEM =
+            "Type this code on your phone or computer:";
+        constexpr char BLE_PAIRING_PAIRED_TITLE[] PROGMEM = "Bluetooth Paired";
+        constexpr char BLE_PAIRING_PAIRED_DESC[] PROGMEM =
+            "Your phone or computer is paired with this Lockbox and connects "
+            "without a code from now on.";
+        constexpr char BLE_PAIRING_WELCOME_PAIRED_DESC[] PROGMEM =
+            "Your phone or computer is paired. Finish setting up this "
+            "Lockbox in the app.";
+        constexpr char BLE_PAIRING_FAILED_DESC[] PROGMEM =
+            "Pairing did not finish. Connect again from your phone or "
+            "computer to get a new code.";
+        constexpr char BLE_PAIRING_CLOSED_DESC[] PROGMEM =
+            "Pairing has closed. Press Retry to pair a phone or computer.";
+        constexpr char BLE_FORGET_TITLE[] PROGMEM = "Forget Bluetooth";
+        constexpr char BLE_FORGET_DESC[] PROGMEM =
+            "Every phone and computer paired with this Lockbox will have to "
+            "pair again before it can use Bluetooth.";
+        constexpr char BLE_FORGOTTEN_TITLE[] PROGMEM = "Bluetooth Forgotten";
+        constexpr char BLE_FORGOTTEN_DESC[] PROGMEM =
+            "This Lockbox has forgotten every paired device. Also remove it "
+            "from the Bluetooth settings of your phone or computer before "
+            "pairing again.";
+        constexpr char BLE_FORGET_FAILED_TITLE[] PROGMEM = "Not Forgotten";
+        constexpr char BLE_FORGET_FAILED_DESC[] PROGMEM =
+            "Some paired devices could not be forgotten. Go back and try "
+            "again.";
     }  // namespace Screen
 
     // ── QR label badges
@@ -291,6 +340,8 @@ namespace Str {
         constexpr char EMERGENCY_UNLOCK[] PROGMEM = "Emergency Unlock";
         constexpr char RESTART_DEVICE[] PROGMEM = "Restart Device";
         constexpr char PAIRING[] PROGMEM = "Pairing";
+        constexpr char BLUETOOTH_PAIRING[] PROGMEM = "Bluetooth Pairing";
+        constexpr char FORGET_BLUETOOTH[] PROGMEM = "Forget Bluetooth";
         constexpr char UPDATE_DEVICE[] PROGMEM = "Update Device";
         constexpr char ENROL_IN_ALPHA[] PROGMEM = "Enrol in Alpha";
         constexpr char VOTE_LINK[] PROGMEM = "Vote Link";
@@ -352,6 +403,7 @@ namespace Str {
         constexpr char LOCK_NAME[] PROGMEM = "lockName";
         constexpr char REQUESTED_BY[] PROGMEM = "requestedBy";
         constexpr char BREAK_LAST[] PROGMEM = "breakLast";
+        constexpr char BREAK_START[] PROGMEM = "breakStart";
         constexpr char IS_ACTIVITY_LOG[] PROGMEM = "isActivityLog";
         constexpr char CURRENT_STATE[] PROGMEM = "currentState";
         constexpr char TMR1[] PROGMEM = "tmr1";
@@ -541,6 +593,7 @@ namespace Str {
         constexpr char BACK_DOUBLE[] PROGMEM = "buttonBack, double click";
         constexpr char BACK_LONG[] PROGMEM = "buttonBack, long press";
         constexpr char NIMBLE_WRITE[] PROGMEM = "NimBLE onWrite";
+        constexpr char BLE_PAIRING_CODE[] PROGMEM = "Bluetooth pairing code";
         constexpr char MQTT_DATA[] PROGMEM = "MQTT_EVENT_DATA";
         constexpr char STATE_MACHINE[] PROGMEM = "stateMachine";
         constexpr char UNLOCK_TIMER[] PROGMEM = "UnlockTimer";

@@ -157,7 +157,8 @@ void LKBX::drawEmergencyMenu() {
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::session);
         isEUnlock = preferences.getBool(Keys::Session::isEUnlock, true);
-        isBreak = preferences.getBool(Keys::Session::isBreak, false);
+        isBreak = preferences.getBool(Keys::Session::isBreak,
+                                      kBreakAllowedWhenUnset);
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }

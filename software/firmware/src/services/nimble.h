@@ -1,11 +1,9 @@
 #ifndef LOCKBOX_NIMBLE_H
 #define LOCKBOX_NIMBLE_H
 
-#include "utils/trustedClock.h"
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <WiFi.h>
-#include <time.h>
 #include <cstring>
 
 #include "constants/LogTags.h"
@@ -48,7 +46,7 @@ class MyCallbacks : public NimBLECharacteristicCallbacks {
         const auto rawValue = pCharacteristic->getValue();
         const std::string_view value(rawValue.c_str(), rawValue.length());
         if (!lockbox::security::validLegacyMessage(value)) {
-            ESP_LOGW(NIMBLE_TAG, "Rejected malformed BLE command");
+            ESP_LOGW(NIMBLE_TAG, "Rejected BLE write that is not Wi-Fi setup");
             return;
         }
 
@@ -79,6 +77,20 @@ class MyServerCallbacks : public NimBLEServerCallbacks {
         // Restart advertising so the user can retry without rebooting
         if (!isBlePaused()) pServer->startAdvertising();
     }
+
+    // Passkey pairing (staging and production): rad-ble supplies a new code
+    // for every pairing and decides whether it stands.
+    uint32_t onPassKeyDisplay() override {
+        return radBleServer.onPassKeyDisplay();
+    }
+
+    void onConfirmPassKey(NimBLEConnInfo& connInfo, uint32_t pin) override {
+        radBleServer.onConfirmPassKey(connInfo, pin);
+    }
+
+    void onAuthenticationComplete(NimBLEConnInfo& connInfo) override {
+        radBleServer.onAuthenticationComplete(connInfo);
+    }
 };
 
 static void initNimble(LKBX* lkbx) {
@@ -92,11 +104,17 @@ static void initNimble(LKBX* lkbx) {
     pServer = NimBLEDevice::createServer();
     pServer->setCallbacks(new MyServerCallbacks());
 
+    // Where pairing is required, reading, writing and subscribing need a
+    // paired link (rad-ble begin() protects the subscriptions). The Wi-Fi
+    // setup write during first setup works once the phone has paired from the
+    // welcome page.
     NimBLEService* pLkbxService = pServer->createService(LKBX_SERVICE_UUID);
     pLkbxChar = pLkbxService->createCharacteristic(
         LKBX_CHAR_UUID,
-        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE |
-            NIMBLE_PROPERTY::NOTIFY);
+        radble::protectedProperties(NIMBLE_PROPERTY::READ |
+                                        NIMBLE_PROPERTY::WRITE |
+                                        NIMBLE_PROPERTY::NOTIFY,
+                                    kBleSecurity));
 
     pLkbxChar->setCallbacks(new MyCallbacks());
 
@@ -132,61 +150,20 @@ void nimbleTask(void* /* param */) {
                 continue;
             }
 
-            if (msg.type == 9) {
-                ParsedWiFiCredentials parsed;
-                if (!parseWifiCredentials(value, parsed)) continue;
-                WiFiSync wifiCredentials{};
-                wifiCredentials.ssid = String(parsed.ssid.data(), parsed.ssid.size());
-                wifiCredentials.password = String(parsed.password.data(), parsed.password.size());
-                if (wifiCredentials.ssid.length() != parsed.ssid.size() ||
-                    wifiCredentials.password.length() != parsed.password.size()) {
-                    ESP_LOGW(NIMBLE_TAG, "Could not allocate BLE WiFi credentials");
-                    continue;
-                }
-                lkbx->sm->process_event(wifiCredentials);
+            // The only write the legacy characteristic takes is the Wi-Fi
+            // network for first setup; the state machine accepts it on the
+            // welcome page only (LegacyBleInput.h).
+            ParsedWiFiCredentials parsed;
+            if (!parseWifiCredentials(value, parsed)) continue;
+            WiFiSync wifiCredentials{};
+            wifiCredentials.ssid = String(parsed.ssid.data(), parsed.ssid.size());
+            wifiCredentials.password = String(parsed.password.data(), parsed.password.size());
+            if (wifiCredentials.ssid.length() != parsed.ssid.size() ||
+                wifiCredentials.password.length() != parsed.password.size()) {
+                ESP_LOGW(NIMBLE_TAG, "Could not allocate BLE WiFi credentials");
                 continue;
             }
-
-            SmartLockboxState result;
-            if (!parseSmartLockboxState(value, result) ||
-                !lockbox::security::representableLegacyTime<time_t>(result.currentDate)) {
-                ESP_LOGW(NIMBLE_TAG, "Rejected invalid BLE clock or lock command");
-                continue;
-            }
-
-            struct timeval tv{};
-            tv.tv_sec = result.currentDate / 1000;
-            tv.tv_usec = (result.currentDate % 1000) * 1000;
-            if (lockboxSetTimeOfDay(&tv, nullptr) != 0) {
-                ESP_LOGW(NIMBLE_TAG, "Could not apply BLE clock update");
-                continue;
-            }
-
-            if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) ==
-                pdTRUE) {
-                preferences.begin(Keys::base, false);
-                preferences.putULong64(Keys::Base::lastUpdated,
-                                       result.currentDate);
-                preferences.end();
-
-                preferences.begin(Keys::session, false);
-                preferences.putULong64(Keys::Session::lockEnd, result.lockEnd);
-                preferences.end();
-                xSemaphoreGive(preferencesMutex);
-            }
-
-            if (result.operation == lockbox::security::LegacyOperation::Unlock) {
-                ESP_LOGD(NIMBLE_TAG, "Unlocking because lockState is 0");
-                lkbx->sm->process_event(Unlock{});
-            } else if (result.operation == lockbox::security::LegacyOperation::Lock) {
-                ESP_LOGD(NIMBLE_TAG, "Locking because lockState is 1");
-                lkbx->sm->process_event(Lock{});
-            } else if (result.operation == lockbox::security::LegacyOperation::LockTimer) {
-                ESP_LOGD(NIMBLE_TAG, "Locking because lockState is 2");
-                lkbx->sm->process_event(LockTimer{
-                    .lockEnd = result.lockEnd,
-                });
-            }
+            lkbx->sm->process_event(wifiCredentials);
         }
 
         vTaskDelay(50 / portTICK_PERIOD_MS);

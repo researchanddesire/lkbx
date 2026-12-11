@@ -1,6 +1,7 @@
 #include "LKBX.h"
 
 #include <Adafruit_GFX.h>
+#include <NimBLEDevice.h>
 #include <Arduino.h>
 #include <Fonts/FreeSans9pt7b.h>
 #include <Fonts/FreeSansBold9pt7b.h>
@@ -8,11 +9,14 @@
 #include <Fonts/Tiny3x3a2pt7b.h>
 #include <pages/TextPages.h>
 
+#include "BleControlPolicy.h"
 #include "qrcode.h"
+#include "services/rad_ble.h"
 #include "structs/Action.h"
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
 #include "ui/loadingSpinner.h"
+#include "utils/blePairingUi.h"
 #include "utils/clearDisplay.h"
 #include "utils/psram.h"
 #include "utils/getPairingCode.h"
@@ -417,6 +421,30 @@ void LKBX::drawNotice(const char* title, const String& body,
     xSemaphoreGive(displayMutex);
 }
 
+// The six-digit code a phone or computer types to pair over Bluetooth,
+// large and centred under its heading (the pairing pages below).
+void LKBX::drawBlePairingCode(uint32_t code, const Action& right,
+                              const Action& left) {
+    char text[blePairing::kCodeTextBytes];
+    blePairing::formatCode(code, text);
+    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
+    clearScreen(display);
+    const int top = drawHeading(display, Str::Screen::BLE_PAIRING_TITLE);
+    display.setFont(&FreeSans9pt7b);
+    display.setTextColor(Colors::white);
+    wrapText(display, Str::Screen::BLE_PAIRING_CODE_DESC, Display::Padding::P2,
+             top + 14, Display::WIDTH - Display::Padding::P4);
+    int16_t x, y;
+    uint16_t w, h;
+    display.setFont(&FreeSansBold18pt7b);
+    display.getTextBounds(text, 0, 0, &x, &y, &w, &h);
+    display.setCursor((Display::WIDTH - w) / 2 - x,
+                      (Display::HEIGHT - 24 + top + 30) / 2 + h / 2);
+    display.print(text);
+    drawButtons(display, right, left);
+    xSemaphoreGive(displayMutex);
+}
+
 // The Wi-Fi setup page without its setup network: the portal could not be
 // opened. Drawn by the activity log task over the QR code, with the buttons
 // the page had, which leave it as they did.
@@ -435,7 +463,14 @@ void LKBX::drawAskAnswer() {
     const char* title = Str::Screen::CHASTER_NO_ANSWER_TITLE;
     String body = forBreak ? Str::Screen::BREAK_NO_ANSWER_DESC
                            : Str::Screen::UNLOCK_NO_ANSWER_DESC;
-    if (refused) {
+    if (refused && !forBreak && !isChasterSession()) {
+        // The dashboard's own end time has not passed: time was added that
+        // this box had not heard of.
+        title = Str::Screen::STILL_LOCKED_TITLE;
+        body = askReason[0] != '\0' ? askReason
+                                    : Str::Screen::STILL_LOCKED_DEFAULT;
+        body += Str::Screen::STILL_LOCKED_SUFFIX;
+    } else if (refused) {
         title = forBreak ? Str::Screen::BREAK_REFUSED_TITLE
                          : Str::Screen::UNLOCK_REFUSED_TITLE;
         if (askReason[0] != '\0') {
@@ -514,4 +549,179 @@ void LKBX::drawLoadingScreen(const String& title, const String& description) {
     // Only the spinner: the heading and text above are already on the screen.
     startTaskChecked(loadingSpinnerTask, Tasks::loader, this,
                      &TaskHandles::loader);
+}
+
+// Bluetooth pairing pages (staging and production; BleControlPolicy.h).
+//
+// A phone or computer pairs by typing the six-digit code the box shows. The
+// window for it opens from Settings > Bluetooth Pairing, for a press of the
+// box's own buttons only, and from the welcome page during first setup, where
+// the Wi-Fi setup write needs a paired link. Each window lasts two minutes
+// and closes after one pairing. Forget Bluetooth removes every pairing.
+//
+// rad-ble reports the code, the result and the window on the NimBLE host
+// task, and its callbacks (services/rad_ble.cpp) only record them in
+// blePairingUi. The delay task takes each change and sends the page a
+// BlePairingChanged, so the drawing runs there (BlePairingTransitions.inc).
+//
+// They live in this file rather than a file of their own: every file that
+// includes LKBX.h carries its own copy of utils/update.h's statics (about
+// 1 KB of internal RAM each).
+
+using lockbox::security::kBlePairingRequired;
+
+namespace {
+
+// Only a press of the box's own buttons opens the Settings window. In a
+// development build a Bluetooth client can send the same button events
+// (input.emit); those run on the rad-ble task, not the button task.
+bool pressedOnTheBox() {
+    return TaskHandles::button != nullptr &&
+           xTaskGetCurrentTaskHandle() == TaskHandles::button;
+}
+
+// The page draws itself on entry, so the change its own opening made needs
+// no second drawing.
+void dropPendingChange() {
+    blePairing::Phase phase;
+    uint32_t code;
+    blePairingUi.take(phase, code);
+}
+
+}  // namespace
+
+void LKBX::serviceBlePairing() {
+    if (!kBlePairingRequired) return;
+    // The window first, then the page: a page opens its window after the
+    // machine has entered it, so an open window seen on a pairing page is
+    // that page's.
+    const bool windowOpen = radBleServer.pairingWindowOpen();
+    const bool onWelcomePage = sm->is("init.preflight.welcome"_s);
+    if (blePairing::closesStrayWindow(
+            windowOpen, onWelcomePage || sm->is("blePairing"_s))) {
+        radBleServer.closePairingWindow();
+        dropPendingChange();
+        return;
+    }
+    blePairing::Phase phase;
+    uint32_t code;
+    if (blePairingUi.take(phase, code)) {
+        sm->process_event(BlePairingChanged{});
+        return;
+    }
+    if (onWelcomePage &&
+        blePairing::welcomeReopensWindow(windowOpen, blePairingUi.phase()))
+        sm->process_event(BlePairingReopen{});
+}
+
+void LKBX::openBlePairingPage() {
+    blePairingUi.reset();
+    const bool opened = kBlePairingRequired && pressedOnTheBox() &&
+                        radBleServer.openPairingWindow();
+    if (!opened) {
+        ESP_LOGW(BLE_TAG, "Bluetooth pairing not opened (%s)",
+                 kBlePairingRequired ? "not a press on the box"
+                                     : "this build does not pair");
+        blePairingUi.onWindow(false);
+    }
+    dropPendingChange();
+    drawBlePairingPage();
+}
+
+void LKBX::openWelcomeBlePairing() {
+    if (!kBlePairingRequired) return;
+    blePairingUi.reset();
+    if (!radBleServer.openPairingWindow()) blePairingUi.onWindow(false);
+    // The welcome page is on screen already.
+    dropPendingChange();
+}
+
+bool LKBX::blePairingCanRetry() const {
+    return !radBleServer.pairingWindowOpen() &&
+           blePairingUi.phase() != blePairing::Phase::paired;
+}
+
+void LKBX::forgetBlePairings() {
+    bleForgetOk = radBleServer.forgetAllPairings();
+    // A phone or computer still connected keeps its encrypted link until it
+    // disconnects: end it, so nothing stays paired after this page.
+    NimBLEServer *server = NimBLEDevice::getServer();
+    if (server != nullptr) {
+        for (const uint16_t handle : server->getPeerDevices())
+            server->disconnect(handle);
+    }
+}
+
+void LKBX::drawBlePairingPage() {
+    switch (blePairingUi.phase()) {
+        case blePairing::Phase::waiting:
+            drawNotice(Str::Screen::BLE_PAIRING_TITLE,
+                       Str::Screen::BLE_PAIRING_WAITING_DESC,
+                       {Str::Action::DONE}, backAction);
+            return;
+        case blePairing::Phase::code:
+            drawBlePairingCode(blePairingUi.code(), {Str::Action::DONE},
+                               {Str::Action::CANCEL});
+            return;
+        case blePairing::Phase::paired:
+            drawNotice(Str::Screen::BLE_PAIRING_PAIRED_TITLE,
+                       Str::Screen::BLE_PAIRING_PAIRED_DESC,
+                       {Str::Action::DONE}, backAction);
+            return;
+        case blePairing::Phase::failed:
+            drawNotice(Str::Screen::BLE_PAIRING_TITLE,
+                       Str::Screen::BLE_PAIRING_FAILED_DESC,
+                       {Str::Action::DONE}, backAction);
+            return;
+        case blePairing::Phase::closed:
+            drawNotice(Str::Screen::BLE_PAIRING_TITLE,
+                       Str::Screen::BLE_PAIRING_CLOSED_DESC,
+                       {Str::Action::RETRY}, backAction);
+            return;
+    }
+}
+
+// The welcome page keeps its own buttons (Next, Don't show again) under the
+// code and the result: they still lead where they did.
+void LKBX::drawWelcomeBlePairing() {
+    switch (blePairingUi.phase()) {
+        case blePairing::Phase::code:
+            welcomePageShown = false;
+            drawBlePairingCode(blePairingUi.code(), {Str::Action::NEXT},
+                               {Str::Action::DONT_SHOW_AGAIN});
+            return;
+        case blePairing::Phase::paired:
+            welcomePageShown = false;
+            drawNotice(Str::Screen::BLE_PAIRING_PAIRED_TITLE,
+                       Str::Screen::BLE_PAIRING_WELCOME_PAIRED_DESC,
+                       {Str::Action::NEXT}, {Str::Action::DONT_SHOW_AGAIN});
+            return;
+        default:
+            if (!welcomePageShown) drawWelcomePage();
+            return;
+    }
+}
+
+void LKBX::drawWelcomePage() {
+    welcomePageShown = true;
+    drawQRCode(Str::Screen::WELCOME_TITLE, Str::Screen::WELCOME_DESC,
+               Str::Url::DOCS_QUICK_START, Str::Label::DOCS,
+               {Str::Action::NEXT}, {Str::Action::DONT_SHOW_AGAIN});
+}
+
+void LKBX::drawBleForgetConfirm() {
+    drawNotice(Str::Screen::BLE_FORGET_TITLE, Str::Screen::BLE_FORGET_DESC,
+               {Str::Action::FORGET}, backAction);
+}
+
+void LKBX::drawBleForgotten() {
+    if (bleForgetOk) {
+        drawNotice(Str::Screen::BLE_FORGOTTEN_TITLE,
+                   Str::Screen::BLE_FORGOTTEN_DESC, {Str::Action::DONE},
+                   backAction);
+        return;
+    }
+    drawNotice(Str::Screen::BLE_FORGET_FAILED_TITLE,
+               Str::Screen::BLE_FORGET_FAILED_DESC, {Str::Action::DONE},
+               backAction);
 }

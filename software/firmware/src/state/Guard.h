@@ -11,7 +11,9 @@
 #include "services/settings.h"
 #include "services/wm.h"
 #include "utils/chasterAsk.h"
+#include "utils/emergencyLockout.h"
 #include "utils/freezeState.h"
+#include "utils/heldLock.h"
 
 static auto isOnline = []() { return WiFiClass::status() == WL_CONNECTED; };
 static auto isOffline = []() { return !isOnline(); };
@@ -84,6 +86,22 @@ static auto isPaddleUnlocked = []() { return !isPaddleLocked(); };
 
 static auto isLocked = []() { return !isUnlocked(); };
 
+// True while the box holds a lock whose check has passed and whose paddle has
+// not been told to open since (utils/heldLock.h). When the mark cannot be
+// read the lock counts as held: a failed check then keeps the paddle closed.
+static auto isLockHeld = []() {
+    bool held = true;
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::base);
+        held = preferences.getBool(Keys::Base::lockHeld, false);
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+    }
+
+    ESP_LOGD(GUARD_TAG, "isLockHeld: %d", held);
+    return held;
+};
+
 static auto isError = [](ErrorT error) {
     return [error](const auto& e) { return e.error == error; };
 };
@@ -121,6 +139,33 @@ static auto isEmergencyBlocked = []() {
     ESP_LOGD(GUARD_TAG, "isEmergencyBlocked: %d", lockState);
 
     return lockState;
+};
+
+// The emergency lockout is set and its stored end has not passed on the
+// box's clock, the clock the countdown task releases it by. While it runs the
+// emergency pages ignore an unlock, lock or timed lock (EmergencyTransitions
+// .inc). A record that cannot be read answers false, so the event goes
+// through as it did before this guard.
+static auto isEmergencyLockoutRunning = []() {
+    bool lockout = false;
+    uint64_t endMs = 0;
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE) {
+        ESP_LOGW(GUARD_TAG, "isEmergencyLockoutRunning: record not readable");
+        return false;
+    }
+    preferences.begin(Keys::base);
+    lockout = preferences.getBool(Keys::Base::isEBlocked, false);
+    if (lockout) endMs = preferences.getULong64(Keys::Base::emergencyEnd, 0);
+    preferences.end();
+    xSemaphoreGive(preferencesMutex);
+
+    struct timeval tv{};
+    lockboxGetTimeOfDay(&tv, nullptr);
+    const uint64_t nowMs =
+        ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
+    const bool running = emergencyLockoutRunning(lockout, endMs, nowMs);
+    ESP_LOGD(GUARD_TAG, "isEmergencyLockoutRunning: %d", running);
+    return running;
 };
 
 static auto isLockedTimer = []() {
@@ -191,6 +236,30 @@ static auto isChasterSession = []() {
 
     ESP_LOGD(GUARD_TAG, "isChasterSession: %d", chaster);
     return chaster;
+};
+
+// True when the box asks the dashboard before it unlocks at the end of its
+// timer: a Chaster session, or any other session the dashboard gave it
+// (utils/chasterAsk.h). When the session cannot be read the box asks.
+static auto asksDashboardBeforeUnlock = []() {
+    bool chaster = false;
+    bool local = false;
+    bool hasSession = true;
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::session);
+        chaster = preferences.getBool(Keys::Session::chasterControlled, false);
+        hasSession =
+            !preferences.getString(Keys::Session::sessionId, "").isEmpty();
+        preferences.end();
+        preferences.begin(Keys::base);
+        local = preferences.getBool(Keys::Base::isLocalPlay, false);
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+    }
+
+    const bool asks = asksBeforeUnlock(chaster, hasSession && !local);
+    ESP_LOGD(GUARD_TAG, "asksDashboardBeforeUnlock: %d", asks);
+    return asks;
 };
 
 // False while the session hides its timer from the wearer.
@@ -272,6 +341,7 @@ static auto isBreakEndRequested = []() {
 static auto isOnActiveBreak = []() {
     bool isActiveBreak = false;
     bool deviceIsLocked = false;
+    bool lockHeld = false;
 
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::session);
@@ -281,12 +351,20 @@ static auto isOnActiveBreak = []() {
 
         preferences.begin(Keys::base);
         deviceIsLocked = preferences.getBool(Keys::Base::isLocked, false);
+        lockHeld = preferences.getBool(Keys::Base::lockHeld, false);
         preferences.end();
 
         xSemaphoreGive(preferencesMutex);
     }
 
-    bool stillOnBreak = isActiveBreak && deviceIsLocked;
+    // A break record beside a held lock is left over from a break that has
+    // ended; resuming it would open a locked box (utils/heldLock.h).
+    bool stillOnBreak =
+        breakRecordStands(isActiveBreak, deviceIsLocked, lockHeld);
+    if (isActiveBreak && deviceIsLocked && lockHeld) {
+        ESP_LOGW(GUARD_TAG,
+                 "Ignoring a break record left beside a held lock");
+    }
 
     ESP_LOGD(GUARD_TAG, "isOnActiveBreak: %d", stillOnBreak);
 

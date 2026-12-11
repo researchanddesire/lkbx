@@ -1,9 +1,13 @@
 #include "rad_ble.h"
 
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 
+#include "BleControlPolicy.h"
 #include "FirmwareProvenance.h"
 #include "FirmwareProvenanceResponse.h"
+#include "utils/bleSessionPolicy.h"
+#include "utils/bleUpdatePolicy.h"
 #include "utils/breakTiming.h"
 #include "utils/freezeState.h"
 
@@ -11,6 +15,7 @@
 #include "constants/Pins.h"
 #include "services/buttons.h"
 #include "services/encoder.h"
+#include "services/eventLog.h"
 #include "services/ina.h"
 #include "services/lastInteraction.h"
 #include "services/machine.h"
@@ -27,24 +32,51 @@
 #define FIRMWARE_BUILD_SHA "unknown"
 #endif
 
+// rad-ble prints the pairing code on serial with this, for bench automation.
+#if defined(RADBLE_LOG_PASSKEY) && !defined(VERSIONDEV)
+#error "RADBLE_LOG_PASSKEY is for development builds (VERSIONDEV) only"
+#endif
+
 namespace {
 
 bool blePaused = false;
 
+constexpr bool kControl = lockbox::security::kBleControlEnabled;
+constexpr uint16_t WRITE_FLAGS = radble::RESOURCE_WRITABLE |
+                                 radble::RESOURCE_LEASE_REQUIRED |
+                                 radble::RESOURCE_SAFETY_CRITICAL;
+
+// A writable resource is listed as read-only on builds that take no Bluetooth
+// control (BleControlPolicy.h), and a resource that can only be written (a
+// target or an event) is listed as unavailable, so the catalog matches what
+// handleCommand accepts.
+constexpr uint16_t writable(uint16_t flags) {
+    return kControl ? flags : static_cast<uint16_t>(flags & ~WRITE_FLAGS);
+}
+constexpr uint16_t action(uint16_t flags) { return kControl ? flags : 0; }
+
 constexpr uint16_t R = radble::RESOURCE_READABLE |
                        radble::RESOURCE_AVAILABLE;
-constexpr uint16_t RW = R | radble::RESOURCE_WRITABLE |
-                        radble::RESOURCE_LEASE_REQUIRED;
-constexpr uint16_t RWS = RW | radble::RESOURCE_SAFETY_CRITICAL;
 constexpr uint16_t RS = R | radble::RESOURCE_STREAMABLE;
-constexpr uint16_t RWT = RW | radble::RESOURCE_STREAMABLE;
 constexpr uint16_t RP = R | radble::RESOURCE_PERSISTENT;
-constexpr uint16_t RWP = RW | radble::RESOURCE_PERSISTENT;
+constexpr uint16_t RW = writable(R | radble::RESOURCE_WRITABLE |
+                                 radble::RESOURCE_LEASE_REQUIRED);
+constexpr uint16_t RWT = writable(RS | radble::RESOURCE_WRITABLE |
+                                  radble::RESOURCE_LEASE_REQUIRED);
+constexpr uint16_t RWP = writable(RP | radble::RESOURCE_WRITABLE |
+                                  radble::RESOURCE_LEASE_REQUIRED);
+// device.name is written by the rad-ble library itself, not by handleCommand.
+constexpr uint16_t LIBRARY_RWP = RP | radble::RESOURCE_WRITABLE |
+                                 radble::RESOURCE_LEASE_REQUIRED;
+// Targets and events.
+constexpr uint16_t ACT = action(R | radble::RESOURCE_WRITABLE |
+                                radble::RESOURCE_LEASE_REQUIRED);
+constexpr uint16_t ACTS = action(ACT | radble::RESOURCE_SAFETY_CRITICAL);
 
 const radble::Resource RESOURCES[] = {
     {"essential", "essential.live", "essential", "object", "", RS,
      "{\"characteristic\":\"2010\",\"changeDriven\":true,\"maxRateHz\":4}"},
-    {"device_name", "device.name", "setting", "string", "", RWP,
+    {"device_name", "device.name", "setting", "string", "", LIBRARY_RWP,
      "{\"maxBytes\":24,\"emptyResets\":true}"},
     {"firmware_provenance", "device.firmwareProvenance", "setting", "object",
      "", R, ""},
@@ -111,36 +143,41 @@ const radble::Resource RESOURCES[] = {
     {"paired", "device.paired", "setting", "bool", "", RP, ""},
     {"last_updated", "device.lastUpdated", "setting", "int", "ms", RP, ""},
     {"idle", "device.idleState", "setting", "int", "enum", R, ""},
+    // Read-only: sensor.read with optional args {"after": seq, "limit": 1..8}
+    // (lib/LockboxEventLog/README.md). Each row is the listed fields.
+    {"events", "lockbox.events", "log", "object", "", RP,
+     "{\"capacity\":32,\"args\":[\"after\",\"limit\"],"
+     "\"row\":[\"seq\",\"time\",\"type\",\"source\",\"clockSynced\"]}"},
     {"clock", "connectivity.clock", "connectivity", "object", "", RS, ""},
     {"mqtt", "connectivity.mqtt", "connectivity", "bool", "", RS, ""},
     {"server", "connectivity.server", "connectivity", "bool", "", RS, ""},
-    {"lock", "target.lock", "target", "event", "", RWS, ""},
-    {"unlock", "target.unlock", "target", "event", "", RWS, ""},
-    {"lock_timer", "target.lockTimer", "target", "event", "ms", RWS,
+    {"lock", "target.lock", "target", "event", "", ACTS, ""},
+    {"unlock", "target.unlock", "target", "event", "", ACTS, ""},
+    {"lock_timer", "target.lockTimer", "target", "event", "ms", ACTS,
      "{\"args\":[\"lockEnd\"],\"min\":1000}"},
-    {"break", "target.break", "target", "event", "", RWS, ""},
-    {"break_end", "target.breakEnd", "target", "event", "", RWS, ""},
-    {"home", "target.home", "target", "event", "", RW, ""},
-    {"settings", "target.settings", "target", "event", "", RW, ""},
-    {"sleep", "target.sleep", "target", "event", "", RW, ""},
-    {"pairing", "target.pairing", "target", "event", "", RW, ""},
-    {"wifi_setup", "target.wifi", "target", "event", "", RW, ""},
-    {"offered_accept", "target.offeredAccept", "target", "event", "", RWS,
+    {"break", "target.break", "target", "event", "", ACTS, ""},
+    {"break_end", "target.breakEnd", "target", "event", "", ACTS, ""},
+    {"home", "target.home", "target", "event", "", ACT, ""},
+    {"settings", "target.settings", "target", "event", "", ACT, ""},
+    {"sleep", "target.sleep", "target", "event", "", ACT, ""},
+    {"pairing", "target.pairing", "target", "event", "", ACT, ""},
+    {"wifi_setup", "target.wifi", "target", "event", "", ACT, ""},
+    {"offered_accept", "target.offeredAccept", "target", "event", "", ACTS,
      ""},
-    {"offered_decline", "target.offeredDecline", "target", "event", "", RW,
+    {"offered_decline", "target.offeredDecline", "target", "event", "", ACT,
      ""},
     {"emergency_unlock", "target.emergencyUnlock", "target", "event", "",
-     RWS, ""},
-    {"recalibrate", "target.recalibrate", "target", "event", "", RWS, ""},
-    {"restart", "target.restart", "target", "event", "", RW, ""},
-    {"clear_session", "target.clearSession", "target", "event", "", RWS,
+     ACTS, ""},
+    {"recalibrate", "target.recalibrate", "target", "event", "", ACTS, ""},
+    {"restart", "target.restart", "target", "event", "", ACT, ""},
+    {"clear_session", "target.clearSession", "target", "event", "", ACTS,
      ""},
-    {"update", "target.update", "target", "event", "", RW, ""},
-    {"sync_session", "event.syncSession", "event", "event", "", RW, ""},
-    {"done", "event.done", "event", "event", "", RW, ""},
-    {"error", "event.error", "event", "event", "", RW,
+    {"update", "target.update", "target", "event", "", ACT, ""},
+    {"sync_session", "event.syncSession", "event", "event", "", ACT, ""},
+    {"done", "event.done", "event", "event", "", ACT, ""},
+    {"error", "event.error", "event", "event", "", ACT,
      "{\"args\":[\"error\"],\"min\":0,\"max\":16}"},
-    {"wifi_connected", "event.wifiConnected", "event", "event", "", RW,
+    {"wifi_connected", "event.wifiConnected", "event", "event", "", ACT,
      ""},
     {"hue", "display.hueShift", "setting", "int", "degrees", RWP,
      "{\"min\":0,\"max\":255}"},
@@ -229,6 +266,31 @@ void refreshPowerTelemetry() {
     powerTelemetry.valid = true;
 }
 
+// One page of the event log (services/eventLog). Read-only, like every
+// sensor.read: it takes no lease and changes nothing.
+radble::Result readEvents(JsonObjectConst args) {
+    std::uint32_t after = 0;
+    if (!args["after"].isNull()) {
+        if (!args["after"].is<std::uint32_t>())
+            return radble::Result::failure(
+                "invalid_value", "after must be an event sequence number");
+        after = args["after"].as<std::uint32_t>();
+    }
+    std::size_t limit = lockbox::events::kPageMaxEvents;
+    if (!args["limit"].isNull()) {
+        if (!args["limit"].is<int>() || args["limit"].as<int>() < 1 ||
+            args["limit"].as<int>() >
+                static_cast<int>(lockbox::events::kPageMaxEvents))
+            return radble::Result::failure("invalid_value",
+                                           "limit must be 1..8");
+        limit = static_cast<std::size_t>(args["limit"].as<int>());
+    }
+    char page[lockbox::events::kPageBytes];
+    if (!eventLog::readPage(after, limit, page, sizeof(page)))
+        return radble::Result::failure("busy", "The event log is busy");
+    return radble::Result::success(page);
+}
+
 radble::Result storedValue(const String& path) {
     if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(250)) != pdTRUE)
         return radble::Result::failure("busy", "Settings storage is busy");
@@ -276,8 +338,11 @@ radble::Result storedValue(const String& path) {
         preferences.end();
     } else if (path.startsWith("session.")) {
         preferences.begin(Keys::session);
+        // 0 while the session hides its timer (utils/bleSessionPolicy.h).
         if (path == "session.lockEnd")
-            document["value"] = preferences.getULong64(Keys::Session::lockEnd, 0);
+            document["value"] = bleSession::visibleLockEnd(
+                preferences.getULong64(Keys::Session::lockEnd, 0),
+                preferences.getBool(Keys::Session::isTimeDisp, true));
         else if (path == "session.breakActive")
             document["value"] =
                 preferences.getBool(Keys::Session::isActiveBreak, false);
@@ -321,8 +386,9 @@ radble::Result storedValue(const String& path) {
                 preferences.getString(Keys::Session::lockState, "");
             document["lockStart"] =
                 preferences.getULong64(Keys::Session::lockStart, 0);
-            document["lockEnd"] =
-                preferences.getULong64(Keys::Session::lockEnd, 0);
+            document["lockEnd"] = bleSession::visibleLockEnd(
+                preferences.getULong64(Keys::Session::lockEnd, 0),
+                preferences.getBool(Keys::Session::isTimeDisp, true));
             document["breakEnabled"] =
                 preferences.getBool(Keys::Session::isBreak, false);
             document["breakKeyholderOnly"] =
@@ -370,9 +436,18 @@ radble::Result storedValue(const String& path) {
 }
 
 radble::Result handleCommand(JsonObjectConst request, void*) {
+    const String operation = request["op"] | "";
+    // Outside development builds nothing but a read reaches the box
+    // (BleControlPolicy.h).
+    if (!lockbox::security::bleOperationAllowed(
+            std::string_view(operation.c_str(), operation.length())))
+        return radble::Result::failure(
+            "unsupported", "This firmware takes no Bluetooth control");
     if (lkbx == nullptr || lkbx->sm == nullptr)
         return radble::Result::failure("not_ready", "LKBX is still starting");
-    const String operation = request["op"] | "";
+    // What a request makes the box do is recorded as Bluetooth's
+    // (services/eventLog).
+    eventLog::SourceScope bluetoothSource(eventLog::EventSource::bluetooth);
     const String path = request["path"] | "";
     const JsonObjectConst args = request["args"].as<JsonObjectConst>();
 
@@ -400,6 +475,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
                 ? radble::Result::success(response.json.c_str())
                 : radble::Result::failure(response.code, response.message);
         }
+        if (path == "lockbox.events") return readEvents(args);
         if (path.startsWith("lockbox.motor") ||
             path.startsWith("lockbox.button") ||
             path.startsWith("lockbox.emergency") ||
@@ -526,7 +602,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
         if (!handled)
             return radble::Result::failure(
                 "guard_rejected", "The current state rejected this event");
-        Serial.printf("[RAD BLE][LKBX] input %s %s\n", path.c_str(), event.c_str());
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth input %s %s", path.c_str(), event.c_str());
         return radble::Result::success();
     }
 
@@ -546,7 +622,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
                 "invalid_value", "Encoder value must be 0..100");
         rotaryEncoder.setEncoderValue(value);
         lkbx->sm->process_event(EncoderValue{.value = value});
-        Serial.printf("[RAD BLE][LKBX] encoder=%d\n", value);
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth encoder=%d", value);
         return radble::Result::success("{\"value\":" + String(value) + "}");
     }
 
@@ -628,7 +704,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
         if (!handled)
             return radble::Result::failure(
                 "guard_rejected", "The current state rejected this target");
-        Serial.printf("[RAD BLE][LKBX] target %s\n", path.c_str());
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth target %s", path.c_str());
         return radble::Result::success();
     }
 
@@ -649,7 +725,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
         if (!stored)
             return radble::Result::failure("storage_failed",
                                            "Could not store display hue");
-        Serial.printf("[RAD BLE][LKBX] hueShift=%d\n", value);
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth hueShift=%d", value);
         return radble::Result::success("{\"value\":" + String(value) + "}");
     }
 
@@ -806,7 +882,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
             return radble::Result::failure("invalid_value",
                                            "Brightness must be 0..100");
         ledcWrite(0, map(value, 0, 100, 0, 255));
-        Serial.printf("[RAD BLE][LKBX] backlight=%d\n", value);
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth backlight=%d", value);
         return radble::Result::success("{\"value\":" + String(value) + "}");
     }
 
@@ -845,7 +921,10 @@ String snapshot(radble::Surface surface, void*) {
             const uint64_t frozenAt = timing.frozenAt;
             const String& freezeReason = timing.freezeReason;
             const bool breakActive = timing.breakActive;
-            const uint64_t lockEnd = timing.lockEnd;
+            // No time left while the session hides its timer: the end reads
+            // 0 and the remaining time below stays null.
+            const uint64_t lockEnd =
+                bleSession::visibleLockEnd(timing.lockEnd, timing.timeDisplayed);
             const uint64_t breakStart = timing.breakStart;
             const uint64_t breakMax = timing.breakMax;
             document["breakActive"] = breakActive;
@@ -933,7 +1012,8 @@ String snapshot(radble::Surface surface, void*) {
                 SessionTiming timing;
                 if (preferences.getSessionTiming(timing)) {
                     document["lockStart"] = timing.lockStart;
-                    document["lockEnd"] = timing.lockEnd;
+                    document["lockEnd"] = bleSession::visibleLockEnd(
+                        timing.lockEnd, timing.timeDisplayed);
                     document["breakActive"] = timing.breakActive;
                 }
                 xSemaphoreGive(preferencesMutex);
@@ -962,29 +1042,112 @@ String snapshot(radble::Surface surface, void*) {
     return output;
 }
 
-radble::Result prepareOta(bool starting, const char*, void*) {
+// The stored lock, the session and the paddle, for a Bluetooth firmware
+// update on a development build (utils/bleUpdatePolicy.h) and a Wi-Fi change
+// over Bluetooth (utils/bleSessionPolicy.h).
+void readStoredLock(bleUpdate::BoxState& box) {
+    if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    String sessionId;
+    String lockState;
+    box.storedLocked = preferences.getLockedState();
+    box.storageRead = preferences.getSessionIdentity(sessionId, lockState);
+    xSemaphoreGive(preferencesMutex);
+    box.sessionHeld = bleUpdate::sessionKeepsBoxShut(lockState.c_str());
+    box.paddleLocked = getStablePaddleLocked() || isPaddleLocked();
+}
+
+// rad-ble asks before a direct OTA write ("application", "filesystem") and
+// before a Bluetooth restart ("restart"). Staging and production builds have
+// no direct OTA channel; see utils/bleUpdatePolicy.h.
+radble::Result prepareOta(bool starting, const char* component, void*) {
     if (!starting) return radble::Result::success();
     const String state = stateName();
-    if (state.startsWith("locking") || state.startsWith("unlocking") ||
-        state.startsWith("emergency.unlock"))
-        return radble::Result::failure(
-            "invalid_state", "Wait for lockbox motion to stop before direct OTA");
-    const bool usbPowered = digitalRead(Pins::Power::usbDetect) == HIGH;
-    if (!usbPowered && inaReady && ina.getBusVoltage_V() < 3.5f)
-        return radble::Result::failure(
-            "preflight_failed", "Battery is too low for direct OTA");
-    Serial.println("[RAD BLE][LKBX] direct OTA safety state confirmed");
+    bleUpdate::BoxState box;
+    box.state = state.c_str();
+    box.usbPowered = digitalRead(Pins::Power::usbDetect) == HIGH;
+    box.batteryKnown = inaReady;
+    if (!box.usbPowered && inaReady) box.batteryVolts = ina.getBusVoltage_V();
+    const bool restart = bleUpdate::isRestart(component);
+    if (!restart && bleUpdate::kDirectOtaBuilt) readStoredLock(box);
+
+    const bleUpdate::Verdict verdict = bleUpdate::verdict(component, box);
+    if (verdict != bleUpdate::Verdict::allowed) {
+        Serial.printf("[RAD BLE][LKBX] %s refused in %s: %s\n",
+                      restart ? "restart" : "direct OTA", state.c_str(),
+                      bleUpdate::code(verdict));
+        return radble::Result::failure(bleUpdate::code(verdict),
+                                       bleUpdate::message(verdict));
+    }
+    Serial.printf("[RAD BLE][LKBX] %s safety state confirmed\n",
+                  restart ? "restart" : "direct OTA");
     return radble::Result::success();
 }
 
+// rad-ble asks before every operation that needs the control lease, its own
+// Wi-Fi, device name, restart and OTA operations included. Only the Wi-Fi
+// rule is decided here (utils/bleSessionPolicy.h): rad-ble runs
+// wifi.configure, wifi.connect and wifi.forget itself, so handleCommand never
+// sees them. The Lockbox's own operations are refused by handleCommand on
+// staging and production (BleControlPolicy.h), restart and OTA by prepareOta.
+radble::Result authorizeRequest(const radble::AccessRequest& request, void*) {
+    if (!bleSession::changesWifiNetwork(request.operation))
+        return radble::Result::success();
+    bleUpdate::BoxState box;
+    readStoredLock(box);
+    const bleSession::Verdict verdict =
+        bleSession::wifiChangeVerdict(request.operation, box);
+    if (verdict == bleSession::Verdict::allowed)
+        return radble::Result::success();
+    ESP_LOGW(NIMBLE_TAG, "Bluetooth %s refused: %s", request.operation,
+             bleSession::code(verdict));
+    return radble::Result::failure(bleSession::code(verdict),
+                                   bleSession::message(verdict));
+}
+
+// rad-ble may call this twice for one release (from the NimBLE host task and
+// from its own task); setting the backlight again changes nothing.
 void releaseDiagnosticOutputs(void*) { ledcWrite(0, 255); }
+
+// The board this firmware was built for, as release provenance names it.
+#if CONFIG_SPIRAM_MODE_QUAD
+constexpr const char* kHardwareVariant = "r2";
+#elif CONFIG_SPIRAM_MODE_OCT
+constexpr const char* kHardwareVariant = "r8";
+#else
+constexpr const char* kHardwareVariant = nullptr;
+#endif
+
+// Pairing callbacks run on the NimBLE host task. They only record what the
+// pairing pages show; the delay task draws it (LKBX::serviceBlePairing).
+void showPairingCode(uint32_t code, void*) {
+    blePairingUi.onCode(code);
+    // Wake the screen so the code can be read.
+    setNotIdle(Str::Input::BLE_PAIRING_CODE);
+}
+
+void pairingFinished(bool paired, void*) {
+    blePairingUi.onFinished(paired);
+    // The pairing's P-256 work ran on this task: what its stack has left is
+    // the margin pairing leaves.
+    ESP_LOGI(BLE_TAG,
+             "Bluetooth pairing %s; host task stack left %u B, internal RAM "
+             "free %u B, largest block %u B",
+             paired ? "done" : "failed",
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(
+                 heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+}
+
+void pairingWindowChanged(bool open, void*) { blePairingUi.onWindow(open); }
 
 }  // namespace
 
 radble::Server radBleServer;
+blePairing::Ui blePairingUi;
 
 bool initRadBle(NimBLEServer* server) {
-    const radble::Config config = {
+    radble::Config config = {
         .identity = {
             .deviceType = "LKBX",
             .deviceName = "LKBX",
@@ -1002,7 +1165,10 @@ bool initRadBle(NimBLEServer* server) {
                     radble::CHANNEL_MAGNETIC | radble::CHANNEL_MOTION |
                     radble::CHANNEL_CONNECTIVITY | radble::CHANNEL_INDICATOR |
                     radble::CHANNEL_BATTERY |
-                    radble::CHANNEL_APPLICATION_OTA,
+                    // Development builds only (utils/bleUpdatePolicy.h).
+                    (bleUpdate::kDirectOtaBuilt
+                         ? radble::CHANNEL_APPLICATION_OTA
+                         : radble::CHANNEL_NONE),
         .resources = RESOURCES,
         .resourceCount = sizeof(RESOURCES) / sizeof(RESOURCES[0]),
         .callbacks = {
@@ -1012,9 +1178,28 @@ bool initRadBle(NimBLEServer* server) {
             .otaSafetyHandler = prepareOta,
             .leaseReleaseHandler = releaseDiagnosticOutputs,
             .streamSafetyHandler = nullptr,
+            .readSnapshotHandler = nullptr,
+            .otaVerifyHandler = nullptr,
+            .authorizeHandler = authorizeRequest,
         },
         .context = nullptr,
     };
+    // Development builds only (the direct OTA channel above): install only
+    // signed releases for this board. Either track's key is accepted so the
+    // bench can install staging and production releases.
+    config.otaVerification.hardwareVariant = kHardwareVariant;
+    // Staging and production: a phone or computer pairs by typing the code
+    // the box shows (Settings > Bluetooth Pairing, or the welcome page during
+    // first setup) before it can use the service.
+    config.security = kBleSecurity;
+    config.pairing = {
+        .showPasskey = showPairingCode,
+        .pairingFinished = pairingFinished,
+        .windowChanged = pairingWindowChanged,
+    };
+    // queueDepth stays at its default (16): each of the two request queues is
+    // one 8 KB block, which comes from PSRAM. A depth under 8 would bring them
+    // back into internal RAM.
     return radBleServer.begin(server, config);
 }
 

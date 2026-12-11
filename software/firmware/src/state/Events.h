@@ -58,6 +58,12 @@ struct Done {};
 struct ButtonCalibrated {};
 struct PairingConfirmed {};
 struct PairingCodeChanged {};
+// Bluetooth pairing (LKBX.BasicPages.cpp). The delay task sends these; the
+// pairing pages handle them as internal transitions. Changed: the code, the
+// result or the window changed, so the page draws it again. Reopen: the
+// welcome page's window closed before anything paired.
+struct BlePairingChanged {};
+struct BlePairingReopen {};
 
 struct Error {
     ErrorT error = ErrorT::UNDEFINED;

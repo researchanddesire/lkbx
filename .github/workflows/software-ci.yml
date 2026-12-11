@@ -19,16 +19,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 0
           lfs: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
       - name: Install build tools
-        run: python -m pip install platformio==6.1.19
+        run: |
+          python -m pip install --require-hashes --only-binary :all: \
+            -r .github/requirements/platformio.txt
       - name: Test native firmware
         working-directory: software/firmware
         run: |
@@ -57,15 +59,49 @@ jobs:
       - name: Scan software and retained history
         run: python software/scripts/check_software.py --history
 
+  rig-health:
+    # The Test Rig's own watchdogs are Windows PowerShell 5.1 scripts, so they are tested on Windows.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          lfs: false
+      - name: Test the Test Rig health watchdogs
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File software/scripts/rig-health/Test-RigHealth.ps1
+
+  repository-secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: false
+      - name: Install verified secret scanner
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz' | sha256sum --check
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install /tmp/gitleaks /usr/local/bin/gitleaks
+      # Documentation, hardware and workflows included; .gitleaks.toml applies.
+      - name: Scan the whole repository and its history
+        run: |
+          gitleaks dir . --redact=100 --no-banner
+          gitleaks git . --log-opts=--all --redact=100 --no-banner
+
   local-service-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           lfs: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
       - name: Test isolated HTTPS fixture
@@ -88,21 +124,25 @@ jobs:
       matrix:
         profile: [development-r2, development-r8, staging-r2, staging-r8, production-r2, production-r8]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           lfs: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
       - name: Install build tools
-        run: python -m pip install platformio==6.1.19
+        run: |
+          python -m pip install --require-hashes --only-binary :all: \
+            -r .github/requirements/platformio.txt
       - name: Compile firmware
         working-directory: software/firmware
         env:
           PROFILE: ${{ matrix.profile }}
           CI: 'true'
-        run: pio run -e "$PROFILE"
+        # rad_ble.cpp alone takes about 5 GB to compile; at the default four
+        # jobs an R8 build can exhaust the runner's memory and stop the runner.
+        run: pio run -e "$PROFILE" -j 2
       - name: Verify pinned SDK DHCP backport
         run: python software/scripts/test_sdk_security.py --regression
       # Development binaries contain per-run fixture credentials. Build outputs
