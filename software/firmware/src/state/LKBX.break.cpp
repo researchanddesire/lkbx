@@ -348,7 +348,8 @@ void LKBX::startBreakPreflight() const {
     // get prefs
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::session);
-        isBreak = preferences.getBool(Keys::Session::isBreak, true);
+        isBreak = preferences.getBool(Keys::Session::isBreak,
+                                      kBreakAllowedWhenUnset);
         keyholderOnly =
             preferences.getBool(Keys::Session::breakKeyholderOnly, false);
         breakLast = preferences.getULong64(Keys::Session::breakLast, 0);

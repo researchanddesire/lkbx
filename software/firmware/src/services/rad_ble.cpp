@@ -602,7 +602,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
         if (!handled)
             return radble::Result::failure(
                 "guard_rejected", "The current state rejected this event");
-        Serial.printf("[RAD BLE][LKBX] input %s %s\n", path.c_str(), event.c_str());
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth input %s %s", path.c_str(), event.c_str());
         return radble::Result::success();
     }
 
@@ -622,7 +622,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
                 "invalid_value", "Encoder value must be 0..100");
         rotaryEncoder.setEncoderValue(value);
         lkbx->sm->process_event(EncoderValue{.value = value});
-        Serial.printf("[RAD BLE][LKBX] encoder=%d\n", value);
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth encoder=%d", value);
         return radble::Result::success("{\"value\":" + String(value) + "}");
     }
 
@@ -704,7 +704,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
         if (!handled)
             return radble::Result::failure(
                 "guard_rejected", "The current state rejected this target");
-        Serial.printf("[RAD BLE][LKBX] target %s\n", path.c_str());
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth target %s", path.c_str());
         return radble::Result::success();
     }
 
@@ -725,7 +725,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
         if (!stored)
             return radble::Result::failure("storage_failed",
                                            "Could not store display hue");
-        Serial.printf("[RAD BLE][LKBX] hueShift=%d\n", value);
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth hueShift=%d", value);
         return radble::Result::success("{\"value\":" + String(value) + "}");
     }
 
@@ -882,7 +882,7 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
             return radble::Result::failure("invalid_value",
                                            "Brightness must be 0..100");
         ledcWrite(0, map(value, 0, 100, 0, 255));
-        Serial.printf("[RAD BLE][LKBX] backlight=%d\n", value);
+        ESP_LOGD(NIMBLE_TAG, "Bluetooth backlight=%d", value);
         return radble::Result::success("{\"value\":" + String(value) + "}");
     }
 

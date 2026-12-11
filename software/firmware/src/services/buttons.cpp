@@ -18,21 +18,6 @@ OneButton *buttonPowerDet = nullptr;
 
 static int hardResetRequestTimer = 0;
 
-// #region agent log
-static const char *DBG_TAG = "DBG-d52718";
-
-static const char *getStateName() {
-    static char buf[64] = "unknown";
-    if (lkbx && lkbx->sm) {
-        lkbx->sm->visit_current_states(
-            [](auto state) { strncpy(buf, state.c_str(), sizeof(buf) - 1); });
-    } else {
-        strncpy(buf, lkbx ? "sm=null" : "lkbx=null", sizeof(buf) - 1);
-    }
-    return buf;
-}
-// #endregion
-
 void initButtons() {
     buttonBack = new OneButton(Pins::Buttons::buttonBack, true);
     buttonEnter = new OneButton(Pins::Buttons::buttonEnter, true);
@@ -41,11 +26,6 @@ void initButtons() {
     buttonEnter->attachClick([]() {
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
         setNotIdle(Str::Input::ENTER_CLICK);
-        // #region agent log
-        ESP_LOGW(DBG_TAG,
-                 "H1/H2: enter click | wasAsleep=%d | idle=%d | state=%s",
-                 wasAsleep, (int)idleState, getStateName());
-        // #endregion
         if (wasAsleep) {
             return;
         }

@@ -28,6 +28,11 @@ constexpr std::uint64_t COMMAND_MAX_TIMESTAMP = 9007199254740991ULL;
 // Commands arrive within seconds; the broker keeps no queue for the box. Once
 // the clock is server-verified, anything older than this is a recording.
 constexpr std::uint64_t COMMAND_MAX_AGE_MS = 10ULL * 60 * 1000;
+// Nor does the dashboard sign for the future. Once the clock is verified, a
+// command stamped further ahead than this is refused, so a single wrong
+// timestamp can never raise the high-water mark and lock out the commands
+// that follow it.
+constexpr std::uint64_t COMMAND_MAX_LEAD_MS = 10ULL * 60 * 1000;
 // What survives a reboot: the high-water timestamp (8 bytes, little-endian),
 // the ring's fill count and next slot, then the ring itself.
 constexpr std::size_t COMMAND_REPLAY_STATE_BYTES =
@@ -181,7 +186,9 @@ class CommandGate {
     }
 
     // `trustedNowMs` is the server-verified wall clock, or 0 while the clock
-    // is not verified (only the reorder window and the ring apply then).
+    // is not verified (only the reorder window and the ring apply then). With
+    // a verified clock a command outside [now - max age, now + max lead] is
+    // refused as stale.
     CommandGateResult open(const char* recipient, EnvelopeBinding binding,
                            const char* frame, std::size_t size, std::string& command,
                            std::uint64_t trustedNowMs = 0) {
@@ -251,7 +258,9 @@ class CommandGate {
         }
 
         if (timestamp + COMMAND_REORDER_WINDOW_MS < lastTimestamp_ ||
-            (trustedNowMs != 0 && timestamp + COMMAND_MAX_AGE_MS < trustedNowMs)) {
+            (trustedNowMs != 0 &&
+             (timestamp + COMMAND_MAX_AGE_MS < trustedNowMs ||
+              timestamp > trustedNowMs + COMMAND_MAX_LEAD_MS))) {
             return CommandGateResult::stale;
         }
         for (std::size_t index = 0; index < ringCount_; ++index) {

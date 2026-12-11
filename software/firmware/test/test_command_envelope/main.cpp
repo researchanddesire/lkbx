@@ -515,6 +515,26 @@ void a_verified_clock_refuses_old_recordings() {
                       openV3(unverified, v3Envelope(TS, V3_CT, V3_SIG), command, 0));
 }
 
+void a_verified_clock_refuses_commands_from_the_future() {
+    CommandGate gate = keyedGate();
+    std::string command;
+    // The box's verified clock is behind the command by more than the lead.
+    const std::uint64_t now = TS - COMMAND_MAX_LEAD_MS - 1;
+    TEST_ASSERT_EQUAL(CommandGateResult::stale,
+                      openV3(gate, v3Envelope(TS, V3_CT, V3_SIG), command, now));
+    TEST_ASSERT_TRUE(command.empty());
+    // A refused command never raises the high-water mark.
+    TEST_ASSERT_EQUAL_UINT64(0, gate.lastTimestamp());
+    // At the edge of the lead it opens.
+    TEST_ASSERT_EQUAL(CommandGateResult::opened,
+                      openV3(gate, v3Envelope(TS, V3_CT, V3_SIG), command,
+                             TS - COMMAND_MAX_LEAD_MS));
+    // Without a verified clock only the reorder window and the ring apply.
+    CommandGate unverified = keyedGate();
+    TEST_ASSERT_EQUAL(CommandGateResult::opened,
+                      openV3(unverified, v3Envelope(TS, V3_CT, V3_SIG), command, 0));
+}
+
 void v3_reports_seal_to_the_shared_vector() {
     CommandGate gate = keyedGate();
     std::uint8_t iv[COMMAND_IV_BYTES], nonce[REPORT_NONCE_BYTES];
@@ -713,6 +733,7 @@ int main() {
     RUN_TEST(a_new_sign_in_keeps_spent_commands_spent);
     RUN_TEST(replay_state_survives_a_reboot);
     RUN_TEST(a_verified_clock_refuses_old_recordings);
+    RUN_TEST(a_verified_clock_refuses_commands_from_the_future);
     RUN_TEST(v3_reports_seal_to_the_shared_vector);
     RUN_TEST(last_will_seals_to_the_shared_vector);
     RUN_TEST(last_will_is_bound_to_the_client_id_and_new_every_time);
