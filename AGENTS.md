@@ -362,19 +362,24 @@ Persistent storage with mutex protection. Namespaces: `lockbox`, `session`, `mqt
 
 ## Libraries
 
+`software/firmware/platformio.ini` is the source of truth; keep this table in step with it.
+
 | Library                          | Purpose                    |
 |----------------------------------|----------------------------|
-| NimBLE-Arduino 1.4.2             | BLE stack                  |
-| Adafruit GFX 1.11.5             | Graphics primitives        |
-| Adafruit ST7735/ST7789 1.10.4   | TFT display driver         |
-| Adafruit BusIO 1.14.1           | I2C/SPI abstraction        |
-| Adafruit INA219 1.2.3           | Current sensor             |
-| QRCode 0.0.1                    | QR code generation         |
-| ArduinoJson 6.21.4              | JSON parsing               |
-| Ai Esp32 Rotary Encoder 1.7     | Rotary encoder             |
-| OneButton 2.6.1                 | Button debouncing          |
-| WiFiManager (git)               | WiFi config portal         |
-| ArduinoFake 0.4.0               | Test mocking (test only)   |
+| RadBLE (git, pinned commit)      | RAD BLE service            |
+| NimBLE-Arduino 2.4.0             | BLE stack                  |
+| Adafruit GFX 1.12.6              | Graphics primitives        |
+| Adafruit ST7735/ST7789 1.11.0    | TFT display driver         |
+| Adafruit BusIO 1.17.4            | I2C/SPI abstraction        |
+| Adafruit INA219 1.2.3            | Current sensor             |
+| QRCode 0.0.1                     | QR code generation         |
+| ArduinoJson 7.4.3                | JSON parsing               |
+| Ai Esp32 Rotary Encoder 1.7.0    | Rotary encoder             |
+| OneButton 2.6.2                  | Button debouncing          |
+| WiFiManager (git, pinned commit) | WiFi config portal         |
+| ArduinoFake 0.4.0                | Test mocking (test only)   |
+
+The platform is `espressif32@6.12.0` (Arduino core 2.x on ESP-IDF 4.4.7). ESP-IDF 4.4 is past Espressif's end of support, so SDK fixes reach this firmware only as backports in `software/scripts/patch_sdk_security.py`.
 
 ## Testing
 

@@ -394,6 +394,31 @@ void test_trusts_only_the_production_and_staging_storage_hosts() {
         "https://supabase.co" + path, "lkbx-firmware"));
 }
 
+void test_artifact_urls_stay_inside_the_release_folder() {
+    const std::string base =
+        "https://acjajruwevyyatztbkdf.supabase.co/storage/v1/object/public/"
+        "lkbx-firmware/releases/";
+    TEST_ASSERT_TRUE(firmware::isHttpsArtifactUrl(
+        base + "1.21.16/0123456789abcdef/firmware.bin", "lkbx-firmware"));
+    for (const char *path : {
+             "../../other-bucket/releases/x/firmware.bin",
+             "1.21.16/../../../other-bucket/firmware.bin",
+             "1.21.16/./firmware.bin",
+             "1.21.16//firmware.bin",
+             "/1.21.16/firmware.bin",
+             "1.21.16/firmware.bin/",
+             "1.21.16/%2e%2e/firmware.bin",
+             "1.21.16/%2E%2E/firmware.bin",
+             "1.21.16/..%2ffirmware.bin",
+             "1.21.16\\..\\firmware.bin",
+             "1.21.16/fir mware.bin",
+             "..",
+             ""}) {
+        TEST_ASSERT_FALSE_MESSAGE(
+            firmware::isHttpsArtifactUrl(base + path, "lkbx-firmware"), path);
+    }
+}
+
 void test_rejects_bad_hash_duplicate_order_and_missing_fields() {
     std::string payload = VALID_RESPONSE;
     const auto hash = payload.find(std::string(64, 'a'));
@@ -563,6 +588,7 @@ int main(int, char **) {
     RUN_TEST(test_optional_artifacts_are_skipped_but_required_roles_fail);
     RUN_TEST(test_rejects_wrong_bucket_and_non_https_urls);
     RUN_TEST(test_trusts_only_the_production_and_staging_storage_hosts);
+    RUN_TEST(test_artifact_urls_stay_inside_the_release_folder);
     RUN_TEST(test_rejects_bad_hash_duplicate_order_and_missing_fields);
     RUN_TEST(test_signed_offer_is_accepted_only_when_the_signature_covers_it);
     RUN_TEST(test_signed_offer_refuses_unsigned_images);

@@ -24,8 +24,32 @@ struct VoteUrlSync {
     char url[kVoteUrlBytes] = "";
 };
 
-// A link the box will show: https, printable ASCII without spaces, quotes or
-// backslashes, and short enough for the QR code.
+// Where a voting page may be. Today the dashboard sends only Chaster's Share
+// links page; the two dashboards are kept for voting pages of their own. A link
+// to any other site is never drawn, so nothing that can set the field can put
+// a QR code for a site of its choosing on the box's screen.
+inline constexpr const char* kVoteUrlHosts[] = {
+    "chaster.app",
+    "dashboard.researchanddesire.com",
+    "staging.researchanddesire.com",
+};
+
+// Whether the link names one of kVoteUrlHosts exactly, followed by a path.
+// `afterScheme` points just past "https://". No user info, port or other host
+// spelling passes: the host must be followed by '/'.
+inline bool voteUrlHostAllowed(const char* afterScheme) {
+    for (const char* host : kVoteUrlHosts) {
+        const size_t hostLength = strlen(host);
+        if (strncmp(afterScheme, host, hostLength) == 0 &&
+            afterScheme[hostLength] == '/') {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A link the box will show: https to a known voting site, printable ASCII
+// without spaces, quotes or backslashes, and short enough for the QR code.
 inline bool voteUrlUsable(const char* text) {
     static const char prefix[] = "https://";
     constexpr size_t prefixLength = sizeof(prefix) - 1;
@@ -37,7 +61,7 @@ inline bool voteUrlUsable(const char* text) {
         const unsigned char c = static_cast<unsigned char>(text[i]);
         if (c <= ' ' || c >= 0x7f || c == '"' || c == '\\') return false;
     }
-    return true;
+    return voteUrlHostAllowed(text + prefixLength);
 }
 
 // Presence rules shared by the HTTP state, MQTT sync and BLE session parsers:
