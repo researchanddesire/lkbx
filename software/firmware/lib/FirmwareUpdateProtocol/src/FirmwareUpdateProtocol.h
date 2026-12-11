@@ -392,49 +392,6 @@ inline bool decisionMatchesReport(const DeviceReport &report,
            !buildIdentifiersMatch(report.currentBuild, decision.buildSha);
 }
 
-// Orders two versions by major.minor.patch, as the dashboard does; anything
-// after the patch number ("-rc", "+build") is ignored. Returns false when
-// either value is not a version.
-inline bool compareVersions(const std::string &left, const std::string &right,
-                            int &order) {
-    const auto parse = [](const std::string &value,
-                          std::array<std::uint32_t, 3> &parts) {
-        if (!isSemver(value)) return false;
-        std::size_t position = 0;
-        for (std::size_t part = 0; part < parts.size(); ++part) {
-            std::uint64_t number = 0;
-            const std::size_t start = position;
-            while (position < value.size() &&
-                   std::isdigit(static_cast<unsigned char>(value[position]))) {
-                number = number * 10 +
-                         static_cast<std::uint64_t>(value[position] - '0');
-                if (number > UINT32_MAX) return false;
-                ++position;
-            }
-            if (position == start) return false;
-            parts[part] = static_cast<std::uint32_t>(number);
-            if (part < parts.size() - 1) {
-                if (position >= value.size() || value[position] != '.') {
-                    return false;
-                }
-                ++position;
-            }
-        }
-        return true;
-    };
-    std::array<std::uint32_t, 3> leftParts{};
-    std::array<std::uint32_t, 3> rightParts{};
-    if (!parse(left, leftParts) || !parse(right, rightParts)) return false;
-    order = 0;
-    for (std::size_t part = 0; part < leftParts.size(); ++part) {
-        if (leftParts[part] != rightParts[part]) {
-            order = leftParts[part] < rightParts[part] ? -1 : 1;
-            break;
-        }
-    }
-    return true;
-}
-
 // The parts of a release that its signed provenance vouches for. They are
 // read from the verified token, never from the dashboard's answer.
 struct SignedRelease {
@@ -463,8 +420,6 @@ enum class UpdateRefusal {
     UNSIGNED_ARTIFACT,
     // The release was built for another board (R2 or R8).
     WRONG_HARDWARE,
-    // The release is older than the running firmware.
-    OLDER_VERSION,
 };
 
 inline const char *describeUpdateRefusal(UpdateRefusal refusal) {
@@ -481,8 +436,6 @@ inline const char *describeUpdateRefusal(UpdateRefusal refusal) {
             return "the release asks for an image that is not signed";
         case UpdateRefusal::WRONG_HARDWARE:
             return "the release was built for other hardware";
-        case UpdateRefusal::OLDER_VERSION:
-            return "the release is older than the running firmware";
     }
     return "refused";
 }
@@ -529,11 +482,8 @@ inline UpdateRefusal checkSignedOffer(const DeviceReport &running,
     if (hardwareVariant.empty() || release.hardwareVariant != hardwareVariant) {
         return UpdateRefusal::WRONG_HARDWARE;
     }
-    int order = 0;
-    if (!compareVersions(release.version, running.currentVersion, order) ||
-        order < 0) {
-        return UpdateRefusal::OLDER_VERSION;
-    }
+    // An older version is accepted: a rollback set on the admin firmware page
+    // is a signed release like any other.
     return UpdateRefusal::NONE;
 }
 

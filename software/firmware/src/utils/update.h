@@ -276,10 +276,10 @@ bool checkDatabaseForUpdate() {
              pendingFirmwareDecision.releaseId.c_str(),
              pendingFirmwareDecision.buildSha.c_str());
     if (refusal != firmware::UpdateRefusal::NONE) {
-        // Only a signed release for this board, no older than what runs, is
-        // ever installed. The offer is dropped so nothing can install it.
-        // It is cleared in place: a whole Decision is about 1.3 KB, too much
-        // for a temporary on this task's stack.
+        // Only a signed release for this board is ever installed (an older
+        // one, a rollback, included). The offer is dropped so nothing can
+        // install it. It is cleared in place: a whole Decision is about
+        // 1.3 KB, too much for a temporary on this task's stack.
         ESP_LOGW(OTA_TAG, "Refusing firmware update release=%s version=%s: %s",
                  pendingFirmwareDecision.releaseId.c_str(),
                  pendingFirmwareDecision.nextHopVersion.c_str(),

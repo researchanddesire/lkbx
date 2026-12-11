@@ -406,28 +406,6 @@ void test_rejects_bad_hash_duplicate_order_and_missing_fields() {
 }
 
 
-void test_compares_versions_by_major_minor_patch() {
-    int order = 99;
-    TEST_ASSERT_TRUE(firmware::compareVersions("2.0.2", "2.0.1", order));
-    TEST_ASSERT_EQUAL_INT(1, order);
-    TEST_ASSERT_TRUE(firmware::compareVersions("2.0.1", "2.0.10", order));
-    TEST_ASSERT_EQUAL_INT(-1, order);
-    TEST_ASSERT_TRUE(firmware::compareVersions("1.21.73", "2.0.0", order));
-    TEST_ASSERT_EQUAL_INT(-1, order);
-    TEST_ASSERT_TRUE(firmware::compareVersions("10.0.0", "9.99.99", order));
-    TEST_ASSERT_EQUAL_INT(1, order);
-    TEST_ASSERT_TRUE(firmware::compareVersions("2.0.1", "2.0.1", order));
-    TEST_ASSERT_EQUAL_INT(0, order);
-    // Like the dashboard, a suffix after the patch number does not count.
-    TEST_ASSERT_TRUE(firmware::compareVersions("2.0.1-rc1", "2.0.1", order));
-    TEST_ASSERT_EQUAL_INT(0, order);
-    TEST_ASSERT_FALSE(firmware::compareVersions("2.0", "2.0.1", order));
-    TEST_ASSERT_FALSE(firmware::compareVersions("2.0.1", "", order));
-    TEST_ASSERT_FALSE(firmware::compareVersions("v2.0.1", "2.0.1", order));
-    TEST_ASSERT_FALSE(
-        firmware::compareVersions("2.0.99999999999", "2.0.1", order));
-}
-
 firmware::Decision signedOfferDecision() {
     firmware::Decision decision;
     std::string error;
@@ -543,27 +521,17 @@ void test_signed_offer_must_be_built_for_this_board() {
                       checkOffer(decision, release));
 }
 
-void test_signed_offer_never_goes_back_to_an_older_version() {
+void test_signed_offer_may_roll_back_to_an_older_version() {
     const auto decision = signedOfferDecision();
     const auto release = signedOfferRelease();
     auto running = signedOfferRunning();
-    running.currentVersion = "1.21.17";
-    TEST_ASSERT_EQUAL(
-        firmware::UpdateRefusal::OLDER_VERSION,
-        firmware::checkSignedOffer(running, decision, "r8", release));
-    running.currentVersion = "2.0.0";
-    TEST_ASSERT_EQUAL(
-        firmware::UpdateRefusal::OLDER_VERSION,
-        firmware::checkSignedOffer(running, decision, "r8", release));
-    running.currentVersion = "not-a-version";
-    TEST_ASSERT_EQUAL(
-        firmware::UpdateRefusal::OLDER_VERSION,
-        firmware::checkSignedOffer(running, decision, "r8", release));
-    // The same version is a track move or a rebuild of it, not a rollback.
-    running.currentVersion = "1.21.16";
-    TEST_ASSERT_EQUAL(
-        firmware::UpdateRefusal::NONE,
-        firmware::checkSignedOffer(running, decision, "r8", release));
+    // A rollback set on the admin firmware page is a signed release too.
+    for (const char *version : {"1.21.17", "2.0.0", "not-a-version", "1.21.16"}) {
+        running.currentVersion = version;
+        TEST_ASSERT_EQUAL(
+            firmware::UpdateRefusal::NONE,
+            firmware::checkSignedOffer(running, decision, "r8", release));
+    }
 }
 
 void test_every_update_refusal_is_described() {
@@ -572,8 +540,7 @@ void test_every_update_refusal_is_described() {
           firmware::UpdateRefusal::INVALID_PROVENANCE,
           firmware::UpdateRefusal::RELEASE_MISMATCH,
           firmware::UpdateRefusal::UNSIGNED_ARTIFACT,
-          firmware::UpdateRefusal::WRONG_HARDWARE,
-          firmware::UpdateRefusal::OLDER_VERSION}) {
+          firmware::UpdateRefusal::WRONG_HARDWARE}) {
         const std::string text = firmware::describeUpdateRefusal(refusal);
         TEST_ASSERT_FALSE(text.empty());
         TEST_ASSERT_NOT_EQUAL(0, text.compare("accepted"));
@@ -597,11 +564,10 @@ int main(int, char **) {
     RUN_TEST(test_rejects_wrong_bucket_and_non_https_urls);
     RUN_TEST(test_trusts_only_the_production_and_staging_storage_hosts);
     RUN_TEST(test_rejects_bad_hash_duplicate_order_and_missing_fields);
-    RUN_TEST(test_compares_versions_by_major_minor_patch);
     RUN_TEST(test_signed_offer_is_accepted_only_when_the_signature_covers_it);
     RUN_TEST(test_signed_offer_refuses_unsigned_images);
     RUN_TEST(test_signed_offer_must_be_built_for_this_board);
-    RUN_TEST(test_signed_offer_never_goes_back_to_an_older_version);
+    RUN_TEST(test_signed_offer_may_roll_back_to_an_older_version);
     RUN_TEST(test_every_update_refusal_is_described);
     return UNITY_END();
 }
