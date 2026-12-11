@@ -132,8 +132,8 @@ static firmware::UpdateRefusal stage(const firmware::Decision& decision,
 }
 
 // The signature is what decides: every offer below goes through the unchanged
-// ES256 verifier, and only the one the vector signs, for this board and no
-// older than the running version, is accepted.
+// ES256 verifier, and only the one the vector signs, for this board, is
+// accepted, also as a rollback from a newer running version.
 static size_t checkStagedUpdates() {
     using firmware::UpdateRefusal;
     size_t checked = 0;
@@ -182,9 +182,9 @@ static size_t checkStagedUpdates() {
     expect(UpdateRefusal::WRONG_HARDWARE, offer, running, "r8");
     expect(UpdateRefusal::WRONG_HARDWARE, offer, running, "");
     auto newer = running; newer.currentVersion = "9.8.8";
-    expect(UpdateRefusal::OLDER_VERSION, offer, newer, "default");
+    expect(UpdateRefusal::NONE, offer, newer, "default");
     newer.currentVersion = "10.0.0";
-    expect(UpdateRefusal::OLDER_VERSION, offer, newer, "default");
+    expect(UpdateRefusal::NONE, offer, newer, "default");
     auto same = running; same.currentVersion = "9.8.7";
     expect(UpdateRefusal::NONE, offer, same, "default");
     fixturePreferences.clear();

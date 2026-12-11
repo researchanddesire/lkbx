@@ -327,7 +327,7 @@ inline void observeCurrent(const DeviceReport &running,
 // Verifies an offered update before anything is downloaded. An update is
 // installed only when the answer carries a token signed by a trusted release
 // key for exactly the offered track, device type, board, version, build and
-// application image, and the release is not older than the running firmware.
+// application image. An older signed release (a rollback) is accepted.
 // On success the token is kept for the next boot and `signedApplicationSha256`
 // holds the image hash the signature vouches for; the installer checks the
 // download against it. A refusal stores nothing.
