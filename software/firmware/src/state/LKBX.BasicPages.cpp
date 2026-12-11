@@ -13,6 +13,7 @@
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
 #include "ui/loadingSpinner.h"
+#include "utils/blePairingUi.h"
 #include "utils/clearDisplay.h"
 #include "utils/psram.h"
 #include "utils/getPairingCode.h"
@@ -413,6 +414,30 @@ void LKBX::drawNotice(const char* title, const String& body,
     display.setTextColor(Colors::white);
     wrapText(display, body.c_str(), Display::Padding::P2, top + 14,
              Display::WIDTH - Display::Padding::P4);
+    drawButtons(display, right, left);
+    xSemaphoreGive(displayMutex);
+}
+
+// The six-digit code a phone or computer types to pair over Bluetooth,
+// large and centred under its heading (LKBX.blePairing.cpp).
+void LKBX::drawBlePairingCode(uint32_t code, const Action& right,
+                              const Action& left) {
+    char text[blePairing::kCodeTextBytes];
+    blePairing::formatCode(code, text);
+    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
+    clearScreen(display);
+    const int top = drawHeading(display, Str::Screen::BLE_PAIRING_TITLE);
+    display.setFont(&FreeSans9pt7b);
+    display.setTextColor(Colors::white);
+    wrapText(display, Str::Screen::BLE_PAIRING_CODE_DESC, Display::Padding::P2,
+             top + 14, Display::WIDTH - Display::Padding::P4);
+    int16_t x, y;
+    uint16_t w, h;
+    display.setFont(&FreeSansBold18pt7b);
+    display.getTextBounds(text, 0, 0, &x, &y, &w, &h);
+    display.setCursor((Display::WIDTH - w) / 2 - x,
+                      (Display::HEIGHT - 24 + top + 30) / 2 + h / 2);
+    display.print(text);
     drawButtons(display, right, left);
     xSemaphoreGive(displayMutex);
 }

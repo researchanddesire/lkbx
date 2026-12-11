@@ -19,6 +19,20 @@ inline constexpr bool kBleControlEnabled = true;
 inline constexpr bool kBleControlEnabled = false;
 #endif
 
+// Whether Bluetooth clients must pair with the box (rad-ble
+// Security::Paired). A phone or computer pairs by typing the six-digit code
+// the box shows on its Bluetooth Pairing page (Settings), or on the welcome
+// page during first setup; until then it can read only the protocol info and
+// the device name. Staging and production builds require it. Development
+// builds stay open for bench tools that cannot type a code, unless they are
+// built with LKBX_BLE_REQUIRE_PAIRING to try the pairing pages.
+#if !defined(VERSIONDEV) || defined(LKBX_BLE_REQUIRE_PAIRING)
+#define LKBX_BLE_PAIRING 1
+#else
+#define LKBX_BLE_PAIRING 0
+#endif
+inline constexpr bool kBlePairingRequired = LKBX_BLE_PAIRING != 0;
+
 // RAD BLE operations that reach the product's command handler and change
 // nothing on the box.
 constexpr bool bleOperationOnlyReads(std::string_view operation) {

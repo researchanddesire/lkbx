@@ -124,6 +124,27 @@ class LKBX {
     void serviceCountdownWatch();
     std::atomic<bool> countdownNeedsWatch{false};
     uint32_t countdownWatchedMs = 0;
+    // Bluetooth pairing (LKBX.blePairing.cpp): Settings > Bluetooth Pairing
+    // and Forget Bluetooth, and the welcome page during first setup. rad-ble
+    // reports the pairing on the NimBLE host task (blePairingUi); the delay
+    // task turns each change into a BlePairingChanged for the page on screen.
+    void serviceBlePairing();
+    void openBlePairingPage();
+    void openWelcomeBlePairing();
+    void closeBlePairing();
+    bool blePairingCanRetry() const;
+    void forgetBlePairings();
+    void drawBlePairingPage();
+    void drawWelcomeBlePairing();
+    void drawWelcomePage();
+    void drawBlePairingCode(uint32_t code, const Action &right,
+                            const Action &left);
+    void drawBleForgetConfirm();
+    void drawBleForgotten();
+    // Whether the welcome page itself (not a pairing code over it) is on
+    // screen, so a window that closes and opens again does not redraw it.
+    bool welcomePageShown = false;
+    bool bleForgetOk = false;
     // A menu page must have its task too (LKBX.menu.cpp,
     // utils/missingTask.h).
     void restoreMenu();
@@ -347,12 +368,18 @@ class LKBX {
                              {Str::Action::CONTINUE});
             };
 
-            auto drawWelcomeQR = [](LKBX &o) {
-                o.drawQRCode(
-                    Str::Screen::WELCOME_TITLE, Str::Screen::WELCOME_DESC,
-                    Str::Url::DOCS_QUICK_START, Str::Label::DOCS,
-                    {Str::Action::NEXT}, {Str::Action::DONT_SHOW_AGAIN});
-            };
+            auto drawWelcomeQR = [](LKBX &o) { o.drawWelcomePage(); };
+
+            // Bluetooth pairing (LKBX.blePairing.cpp, BlePairingTransitions.inc).
+            auto openBlePairingPage = [](LKBX &o) { o.openBlePairingPage(); };
+            auto openWelcomeBlePairing = [](LKBX &o) { o.openWelcomeBlePairing(); };
+            auto closeBlePairing = [](LKBX &o) { o.closeBlePairing(); };
+            auto blePairingCanRetry = [](LKBX &o) { return o.blePairingCanRetry(); };
+            auto drawBlePairing = [](LKBX &o) { o.drawBlePairingPage(); };
+            auto drawWelcomeBlePairing = [](LKBX &o) { o.drawWelcomeBlePairing(); };
+            auto drawBleForgetConfirm = [](LKBX &o) { o.drawBleForgetConfirm(); };
+            auto forgetBlePairings = [](LKBX &o) { o.forgetBlePairings(); };
+            auto drawBleForgotten = [](LKBX &o) { o.drawBleForgotten(); };
 
             auto setOnboardingComplete = []() {
                 if (xSemaphoreTake(preferencesMutex,
@@ -758,7 +785,7 @@ class LKBX {
                 "init.preflight"_s + done = "init.preflight.wifiCheck"_s,
 
                 // Welcome screen (first boot only) — QR, so pause the animation
-                "init.preflight.welcome"_s + on_entry<_> / (pauseLoadingAnimation, drawWelcomeQR),
+                "init.preflight.welcome"_s + on_entry<_> / (pauseLoadingAnimation, drawWelcomeQR, openWelcomeBlePairing),
                 "init.preflight.welcome"_s + buttonPress = "init.preflight.wifiCheck"_s,
                 "init.preflight.welcome"_s + backPress / (setOnboardingComplete) = "init.preflight.wifiCheck"_s,
                 // BLE provisioning: skip the portal and connect directly
@@ -877,6 +904,8 @@ class LKBX {
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::PAIRING)) && isOnline] = "pairing"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::PAIRING)) && isOffline] = "pairing.wifi"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::ENROL_IN_ALPHA))] = "enrolInAlpha"_s,
+                "home.settings"_s + buttonPress [(isOption(MenuItemE::BLUETOOTH_PAIRING))] = "blePairing"_s,
+                "home.settings"_s + buttonPress [(isOption(MenuItemE::FORGET_BLUETOOTH))] = "bleForget"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::BACK))] = "home"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::RESTART))] = "restart"_s,
                 "home.settings"_s + forceUpdate = "update"_s,
@@ -901,6 +930,16 @@ class LKBX {
                 "pairing.wifi"_s + buttonPress = "home.settings"_s,
                 "pairing.wifi"_s + backPress = "home.settings"_s,
                 "pairing.wifi"_s + wifiConnected = "pairing"_s,
+
+                // Bluetooth pairing and Forget Bluetooth (Settings); the pages
+                // and the welcome page's window are in the shared fragment.
+#include "BlePairingTransitions.inc"
+                "blePairing"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+                "blePairing"_s + forceUpdate = "update"_s,
+                "bleForget"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+                "bleForget"_s + forceUpdate = "update"_s,
+                "bleForget.done"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+                "bleForget.done"_s + forceUpdate = "update"_s,
                 
                 "home.sleep"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "home.sleep"_s + on_entry<_> / (drawSleepQR),

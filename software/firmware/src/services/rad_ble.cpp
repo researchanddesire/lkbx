@@ -1,6 +1,7 @@
 #include "rad_ble.h"
 
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 
 #include "BleControlPolicy.h"
 #include "FirmwareProvenance.h"
@@ -28,6 +29,11 @@
 
 #ifndef FIRMWARE_BUILD_SHA
 #define FIRMWARE_BUILD_SHA "unknown"
+#endif
+
+// rad-ble prints the pairing code on serial with this, for bench automation.
+#if defined(RADBLE_LOG_PASSKEY) && !defined(VERSIONDEV)
+#error "RADBLE_LOG_PASSKEY is for development builds (VERSIONDEV) only"
 #endif
 
 namespace {
@@ -1067,14 +1073,50 @@ radble::Result prepareOta(bool starting, const char* component, void*) {
     return radble::Result::success();
 }
 
+// rad-ble may call this twice for one release (from the NimBLE host task and
+// from its own task); setting the backlight again changes nothing.
 void releaseDiagnosticOutputs(void*) { ledcWrite(0, 255); }
+
+// The board this firmware was built for, as release provenance names it.
+#if CONFIG_SPIRAM_MODE_QUAD
+constexpr const char* kHardwareVariant = "r2";
+#elif CONFIG_SPIRAM_MODE_OCT
+constexpr const char* kHardwareVariant = "r8";
+#else
+constexpr const char* kHardwareVariant = nullptr;
+#endif
+
+// Pairing callbacks run on the NimBLE host task. They only record what the
+// pairing pages show; the delay task draws it (LKBX::serviceBlePairing).
+void showPairingCode(uint32_t code, void*) {
+    blePairingUi.onCode(code);
+    // Wake the screen so the code can be read.
+    setNotIdle(Str::Input::BLE_PAIRING_CODE);
+}
+
+void pairingFinished(bool paired, void*) {
+    blePairingUi.onFinished(paired);
+    // The pairing's P-256 work ran on this task: what its stack has left is
+    // the margin pairing leaves.
+    ESP_LOGI(BLE_TAG,
+             "Bluetooth pairing %s; host task stack left %u B, internal RAM "
+             "free %u B, largest block %u B",
+             paired ? "done" : "failed",
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(
+                 heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+}
+
+void pairingWindowChanged(bool open, void*) { blePairingUi.onWindow(open); }
 
 }  // namespace
 
 radble::Server radBleServer;
+blePairing::Ui blePairingUi;
 
 bool initRadBle(NimBLEServer* server) {
-    const radble::Config config = {
+    radble::Config config = {
         .identity = {
             .deviceType = "LKBX",
             .deviceName = "LKBX",
@@ -1108,6 +1150,22 @@ bool initRadBle(NimBLEServer* server) {
         },
         .context = nullptr,
     };
+    // Development builds only (the direct OTA channel above): install only
+    // signed releases for this board. Either track's key is accepted so the
+    // bench can install staging and production releases.
+    config.otaVerification.hardwareVariant = kHardwareVariant;
+    // Staging and production: a phone or computer pairs by typing the code
+    // the box shows (Settings > Bluetooth Pairing, or the welcome page during
+    // first setup) before it can use the service.
+    config.security = kBleSecurity;
+    config.pairing = {
+        .showPasskey = showPairingCode,
+        .pairingFinished = pairingFinished,
+        .windowChanged = pairingWindowChanged,
+    };
+    // queueDepth stays at its default (16): each of the two request queues is
+    // one 8 KB block, which comes from PSRAM. A depth under 8 would bring them
+    // back into internal RAM.
     return radBleServer.begin(server, config);
 }
 
