@@ -198,14 +198,14 @@ class RunnerNameTests(unittest.TestCase):
 
     def test_unknown_host_has_no_name(self):
         self.assertEqual(default_runner({}), "")
-OSSM_ID = "4CC3821011DC"
+OSSM_ID = "AABBCC000001"
 OSSM = dict(product="ossm", enrolled=True, chip="esp32", flash_bytes=16<<20, psram=None, device_id=OSSM_ID,
-            usb_vid=4292, usb_pid=60000, usb_location="1-4.3.4.2", allow_larger_flash=True)
-DTT_V1 = dict(product="dtt", enrolled=True, chip="esp32", flash_bytes=16<<20, psram=None, device_id="1CC3ABB1C44C",
-              usb_vid=4292, usb_pid=60000, usb_location="1-4.3.3", allow_larger_flash=True)
-DTT_V2 = dict(DTT_V1, device_id="142B2FF69F98", usb_location="1-4.4")
+            usb_vid=4292, usb_pid=60000, usb_location="9-9.3.4.2", allow_larger_flash=True)
+DTT_V1 = dict(product="dtt", enrolled=True, chip="esp32", flash_bytes=16<<20, psram=None, device_id="AABBCC000003",
+              usb_vid=4292, usb_pid=60000, usb_location="9-9.3.3", allow_larger_flash=True)
+DTT_V2 = dict(DTT_V1, device_id="AABBCC000004", usb_location="9-9.4")
 del DTT_V2["allow_larger_flash"]
-RADR_ID = "A4CB8FC2DCB8"
+RADR_ID = "AABBCC000002"
 RADR = dict(product="radr", enrolled=True, chip="esp32s3", flash_bytes=16<<20, psram="r8", device_id=RADR_ID,
             usb_vid=4292, usb_pid=60000, usb_serial="0001")
 
@@ -403,10 +403,10 @@ class OssmRelease(unittest.TestCase):
                                       f"releases/1.0.70/{SHA}/{variant}/firmware.bin")]}
         self.queue.job = job
         usb = dict(id="ossm-board", label="OSSM", connected=True, family="ossm", vid=4292, pid=60000,
-                   location="1-4.3.4.2:x.0", monitoring=ossm_monitored,
-                   identity=dict(macAddress="4C:C3:82:10:11:DC", flashSizeBytes=16<<20, chipFamily="ESP32"))
+                   location="9-9.3.4.2:x.0", monitoring=ossm_monitored,
+                   identity=dict(macAddress="AA:BB:CC:00:00:01", flashSizeBytes=16<<20, chipFamily="ESP32"))
         radar_board = dict(id="radar-board", label="RADR", connected=True, family="radr", vid=4292, pid=60000,
-                           serial="0001", location="1-4.2", monitoring=True)
+                           serial="0001", location="9-9.2", monitoring=True)
         self.commands, self.modes, self.observed, self.held = [], [], [], []
         # One timeline of every hardware step, to check the Radar hold brackets the OSSM.
         self.timeline, self.locks = [], []
@@ -813,7 +813,7 @@ class ReleaseFamilyTests(unittest.TestCase):
         self.assertTrue(worker.receipt.exists())
         worker.state.unlink()  # the PR's lease ended; the rig is idle again
         fixture = dict(DTT_V2, product="dtt")
-        board = dict(connected=True, family="dtt", vid=4292, pid=60000, location="1-4.4", serial=None)
+        board = dict(connected=True, family="dtt", vid=4292, pid=60000, location="9-9.4", serial=None)
         bench.request = lambda route: {"operator": None, "jobs": [], "devices": [board], "activeRun": None}
         idle = Queue(None)
         worker = Worker(idle, bench, self.home, "rig", release_families=paused)
