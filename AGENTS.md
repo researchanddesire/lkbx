@@ -282,6 +282,10 @@ On first boot, the motor calibration routine auto-detects:
 - rad-ble's pairing callbacks run on the NimBLE host task and only record into `blePairingUi` (`utils/blePairingUi.h`). The delay task (`serviceBlePairing`) turns each change into a `BlePairingChanged` for the page on screen, so the drawing runs there and no task is created. `test_ble_pairing_ui` dispatches the exact fragment, and `software/scripts/test_ble_control_wiring.py` checks the wiring.
 - NimBLE keeps 3 pairings and 48 subscriptions in NVS (`ble_flags` in `platformio.ini`: 16 subscribable characteristics on a release build). Every pairing logs the host task's stack headroom and the internal RAM picture (`Bluetooth pairing done; host task stack left ...`).
 
+**Bluetooth session rules (`utils/bleSessionPolicy.h`, tested in `test_ble_session_policy`):** the wearer can pair a phone too, so these hold for every client on every build.
+- While a session hides its timer (`session/isTimeDisp` false), no Bluetooth read reports its end or the time left: `session.lockEnd` and the `lockEnd` of `session.definition` and the Motion surface read 0, and the Essential surface's `lockTimeRemainingMs` is null (`bleSession::visibleLockEnd`; `timeDisplayed` in `SessionTiming`). `timeDisplay` still says that the timer is hidden. Any new read that reports the end or the time left goes through `visibleLockEnd`; `software/scripts/test_ble_control_wiring.py` checks every `lockEnd` read in `services/rad_ble.cpp`.
+- rad-ble runs `wifi.configure`, `wifi.connect` and `wifi.forget` itself, so `handleCommand` never sees them. It asks `authorizeRequest` (rad-ble's `authorizeHandler`) first, which refuses them while the box is stored as locked or holds a `locked`, `break` or `break_ending` session, or when that cannot be read: a box taken off its network cannot be reached by the dashboard, and a Chaster session never opens offline. First setup and an open box with no session are unchanged; `wifi.scan` and `wifi.status` stay available.
+
 **HTTP (Server Sync):**
 - `GET/POST {RAD_SERVER}/api/lockbox/state/{MAC_ADDRESS}`
 - TLS in production (DigiCert root CA), insecure in dev

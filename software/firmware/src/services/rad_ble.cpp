@@ -6,6 +6,7 @@
 #include "BleControlPolicy.h"
 #include "FirmwareProvenance.h"
 #include "FirmwareProvenanceResponse.h"
+#include "utils/bleSessionPolicy.h"
 #include "utils/bleUpdatePolicy.h"
 #include "utils/breakTiming.h"
 #include "utils/freezeState.h"
@@ -337,8 +338,11 @@ radble::Result storedValue(const String& path) {
         preferences.end();
     } else if (path.startsWith("session.")) {
         preferences.begin(Keys::session);
+        // 0 while the session hides its timer (utils/bleSessionPolicy.h).
         if (path == "session.lockEnd")
-            document["value"] = preferences.getULong64(Keys::Session::lockEnd, 0);
+            document["value"] = bleSession::visibleLockEnd(
+                preferences.getULong64(Keys::Session::lockEnd, 0),
+                preferences.getBool(Keys::Session::isTimeDisp, true));
         else if (path == "session.breakActive")
             document["value"] =
                 preferences.getBool(Keys::Session::isActiveBreak, false);
@@ -382,8 +386,9 @@ radble::Result storedValue(const String& path) {
                 preferences.getString(Keys::Session::lockState, "");
             document["lockStart"] =
                 preferences.getULong64(Keys::Session::lockStart, 0);
-            document["lockEnd"] =
-                preferences.getULong64(Keys::Session::lockEnd, 0);
+            document["lockEnd"] = bleSession::visibleLockEnd(
+                preferences.getULong64(Keys::Session::lockEnd, 0),
+                preferences.getBool(Keys::Session::isTimeDisp, true));
             document["breakEnabled"] =
                 preferences.getBool(Keys::Session::isBreak, false);
             document["breakKeyholderOnly"] =
@@ -916,7 +921,10 @@ String snapshot(radble::Surface surface, void*) {
             const uint64_t frozenAt = timing.frozenAt;
             const String& freezeReason = timing.freezeReason;
             const bool breakActive = timing.breakActive;
-            const uint64_t lockEnd = timing.lockEnd;
+            // No time left while the session hides its timer: the end reads
+            // 0 and the remaining time below stays null.
+            const uint64_t lockEnd =
+                bleSession::visibleLockEnd(timing.lockEnd, timing.timeDisplayed);
             const uint64_t breakStart = timing.breakStart;
             const uint64_t breakMax = timing.breakMax;
             document["breakActive"] = breakActive;
@@ -1004,7 +1012,8 @@ String snapshot(radble::Surface surface, void*) {
                 SessionTiming timing;
                 if (preferences.getSessionTiming(timing)) {
                     document["lockStart"] = timing.lockStart;
-                    document["lockEnd"] = timing.lockEnd;
+                    document["lockEnd"] = bleSession::visibleLockEnd(
+                        timing.lockEnd, timing.timeDisplayed);
                     document["breakActive"] = timing.breakActive;
                 }
                 xSemaphoreGive(preferencesMutex);
@@ -1034,7 +1043,8 @@ String snapshot(radble::Surface surface, void*) {
 }
 
 // The stored lock, the session and the paddle, for a Bluetooth firmware
-// update on a development build (utils/bleUpdatePolicy.h).
+// update on a development build (utils/bleUpdatePolicy.h) and a Wi-Fi change
+// over Bluetooth (utils/bleSessionPolicy.h).
 void readStoredLock(bleUpdate::BoxState& box) {
     if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
     String sessionId;
@@ -1071,6 +1081,27 @@ radble::Result prepareOta(bool starting, const char* component, void*) {
     Serial.printf("[RAD BLE][LKBX] %s safety state confirmed\n",
                   restart ? "restart" : "direct OTA");
     return radble::Result::success();
+}
+
+// rad-ble asks before every operation that needs the control lease, its own
+// Wi-Fi, device name, restart and OTA operations included. Only the Wi-Fi
+// rule is decided here (utils/bleSessionPolicy.h): rad-ble runs
+// wifi.configure, wifi.connect and wifi.forget itself, so handleCommand never
+// sees them. The Lockbox's own operations are refused by handleCommand on
+// staging and production (BleControlPolicy.h), restart and OTA by prepareOta.
+radble::Result authorizeRequest(const radble::AccessRequest& request, void*) {
+    if (!bleSession::changesWifiNetwork(request.operation))
+        return radble::Result::success();
+    bleUpdate::BoxState box;
+    readStoredLock(box);
+    const bleSession::Verdict verdict =
+        bleSession::wifiChangeVerdict(request.operation, box);
+    if (verdict == bleSession::Verdict::allowed)
+        return radble::Result::success();
+    ESP_LOGW(NIMBLE_TAG, "Bluetooth %s refused: %s", request.operation,
+             bleSession::code(verdict));
+    return radble::Result::failure(bleSession::code(verdict),
+                                   bleSession::message(verdict));
 }
 
 // rad-ble may call this twice for one release (from the NimBLE host task and
@@ -1147,6 +1178,9 @@ bool initRadBle(NimBLEServer* server) {
             .otaSafetyHandler = prepareOta,
             .leaseReleaseHandler = releaseDiagnosticOutputs,
             .streamSafetyHandler = nullptr,
+            .readSnapshotHandler = nullptr,
+            .otaVerifyHandler = nullptr,
+            .authorizeHandler = authorizeRequest,
         },
         .context = nullptr,
     };
