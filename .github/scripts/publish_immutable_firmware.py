@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,16 @@ from typing import Any
 
 CONTROL_PLANE = "https://dashboard.researchanddesire.com"
 STAGING_UPLOAD_BASE_URL = "https://staging.researchanddesire.com"
+# The only hosts the publisher talks to. The publish token goes only to the
+# dashboards; artifacts are uploaded to and read back from the dashboard's own
+# Storage hosts, the same list devices trust (TRUSTED_ARTIFACT_HOSTS in
+# software/firmware/lib/FirmwareUpdateProtocol).
+CONTROL_PLANE_HOSTS = frozenset(
+    {"dashboard.researchanddesire.com", "staging.researchanddesire.com"}
+)
+ARTIFACT_HOSTS = frozenset(
+    {"acjajruwevyyatztbkdf.supabase.co", "meuaxbjzqrszxdvmacug.supabase.co"}
+)
 PROJECT_REFS = {
     "main": "acjajruwevyyatztbkdf",
     "staging": "meuaxbjzqrszxdvmacug",
@@ -319,7 +330,53 @@ def create_provenance(args: argparse.Namespace, version: str, manifest: Artifact
     return Artifact("provenance", path, order, False), token
 
 
+def trusted_url(url: Any, hosts: frozenset[str], purpose: str) -> str:
+    """Return url when it is plain https to one of hosts; raise otherwise.
+
+    The message never repeats the address: a signed upload URL carries its own
+    credential.
+    """
+    if not isinstance(url, str) or not url or url != url.strip():
+        raise RuntimeError(f"{purpose} is not a valid address")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError as error:
+        raise RuntimeError(f"{purpose} is not a valid address") from error
+    if (
+        parts.scheme != "https"
+        or parts.hostname not in hosts
+        or parts.username is not None
+        or parts.password is not None
+        or port not in (None, 443)
+    ):
+        raise RuntimeError(f"{purpose} is not on a trusted host")
+    return url
+
+
+class TrustedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to another address on the same host list."""
+
+    def __init__(self, hosts: frozenset[str]):
+        super().__init__()
+        self.hosts = hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        trusted_url(newurl, self.hosts, "redirect target")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_trusted(
+    request: urllib.request.Request | str, hosts: frozenset[str], purpose: str
+):
+    url = request.full_url if isinstance(request, urllib.request.Request) else request
+    trusted_url(url, hosts, purpose)
+    opener = urllib.request.build_opener(TrustedRedirects(hosts))
+    return opener.open(request, timeout=120)
+
+
 def request_json(url: str, token: str, payload: dict[str, Any]) -> dict[str, Any]:
+    trusted_url(url, CONTROL_PLANE_HOSTS, "control plane URL")
     request = urllib.request.Request(
         url,
         data=json_bytes(payload),
@@ -331,7 +388,7 @@ def request_json(url: str, token: str, payload: dict[str, Any]) -> dict[str, Any
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with open_trusted(request, CONTROL_PLANE_HOSTS, "control plane URL") as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")
@@ -345,16 +402,17 @@ def upload_file(url: str, content: bytes, content_type: str) -> None:
         headers={"Content-Type": content_type, "x-upsert": "false"},
         method="PUT",
     )
-    with urllib.request.urlopen(request, timeout=120) as response:
+    with open_trusted(request, ARTIFACT_HOSTS, "signed upload URL") as response:
         if response.status not in (200, 201):
             raise RuntimeError(f"signed upload returned HTTP {response.status}")
 
 
 def verify_public_object(url: str, sha256: str, size_bytes: int) -> bytes:
+    trusted_url(url, ARTIFACT_HOSTS, "public artifact URL")
     last_error: Exception | None = None
     for attempt in range(5):
         try:
-            with urllib.request.urlopen(url, timeout=120) as response:
+            with open_trusted(url, ARTIFACT_HOSTS, "public artifact URL") as response:
                 content = response.read()
             if len(content) != size_bytes:
                 raise RuntimeError(f"size mismatch for {url}")
@@ -365,6 +423,22 @@ def verify_public_object(url: str, sha256: str, size_bytes: int) -> bytes:
             last_error = error
             time.sleep(2**attempt)
     raise RuntimeError(f"public object verification failed: {last_error}")
+
+
+def validation_log_links(repository: str, run_id: str) -> dict[str, str]:
+    """Return the build job's step links that point into this workflow run."""
+    try:
+        links = json.loads(os.environ.get("FIRMWARE_VALIDATION_LOG_LINKS") or "{}")
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(links, dict):
+        return {}
+    prefix = f"https://github.com/{repository}/actions/runs/{run_id}/job/"
+    return {
+        layer: url
+        for layer, url in links.items()
+        if isinstance(url, str) and url.startswith(prefix) and url == url.strip()
+    }
 
 
 def validation_payload(release_id: str, layer: str, status: str, args: argparse.Namespace) -> dict[str, Any]:
@@ -383,7 +457,7 @@ def validation_payload(release_id: str, layer: str, status: str, args: argparse.
         "runner": os.environ.get("RUNNER_NAME", "github-actions"),
     }
     if repository and run_id:
-        links = json.loads(os.environ.get("FIRMWARE_VALIDATION_LOG_LINKS") or "{}")
+        links = validation_log_links(repository, run_id)
         payload["workflowRunUrl"] = links.get(layer, workflow_url)
         if layer == "build":
             merged_pr = os.environ.get("FIRMWARE_MERGED_PR", "")
@@ -574,6 +648,15 @@ def publish(args: argparse.Namespace) -> str:
         args.kind,
     )
     by_name = {artifact.filename: artifact for artifact in all_artifacts}
+    for upload in signed["uploads"]:
+        filename = upload.get("filename")
+        if upload.get("signedUrl"):
+            trusted_url(
+                upload["signedUrl"], ARTIFACT_HOSTS, f"signed upload URL for {filename}"
+            )
+        trusted_url(
+            upload.get("publicUrl"), ARTIFACT_HOSTS, f"public URL for {filename}"
+        )
     for upload in signed["uploads"]:
         artifact = by_name[upload["filename"]]
         content_type = "application/json" if artifact.path.suffix == ".json" else "application/octet-stream"
