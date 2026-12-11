@@ -38,7 +38,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [developer-docs/](developer-docs/).
 
 ## Branches and releases
 
-Feature work branches from `staging` and returns to `staging` by pull request; `staging` is promoted to `main`. Each firmware change merged to `staging` or `main` publishes an immutable, validating release candidate to the R+D firmware control plane. Devices update only through that control plane. This repository replaces the retired `__legacy_Lockbox` repository.
+Feature work branches from `staging` and returns to `staging` by pull request; `staging` is promoted to `main`. Only a firmware change merged to `main` publishes an immutable, validating release candidate to the R+D firmware control plane; a merge to `staging` publishes nothing. Devices update only through that control plane. This repository replaces the retired `__legacy_Lockbox` repository.
 
 ## License
 
