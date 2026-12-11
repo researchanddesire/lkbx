@@ -191,9 +191,11 @@ jobs:
         run: python ../../.github/scripts/release_workflow.py configure --branch "$GITHUB_REF_NAME"
 
       - name: Build R2 and R8 applications
+        # Two jobs, as in pr-firmware.yml: rad_ble.cpp alone takes about 5 GB to
+        # compile, and four jobs can exhaust the runner's memory.
         run: |
-          pio run -e "$PIO_ENV_R2"
-          pio run -e "$PIO_ENV_R8"
+          pio run -e "$PIO_ENV_R2" -j 2
+          pio run -e "$PIO_ENV_R8" -j 2
 
       - name: Build R2 and R8 web installers
         run: |
