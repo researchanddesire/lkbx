@@ -465,7 +465,7 @@ void LKBX::drawAskAnswer() {
                            : Str::Screen::UNLOCK_NO_ANSWER_DESC;
     if (refused && !forBreak && !isChasterSession()) {
         // The dashboard's own end time has not passed: time was added that
-        // this box had not heard of.
+        // this box had not heard of, or a hidden timer is not up yet.
         title = Str::Screen::STILL_LOCKED_TITLE;
         body = askReason[0] != '\0' ? askReason
                                     : Str::Screen::STILL_LOCKED_DEFAULT;

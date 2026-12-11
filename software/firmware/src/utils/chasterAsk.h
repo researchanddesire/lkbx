@@ -276,26 +276,50 @@ inline const char* heldReasonLine(const char* reason) {
     return detail != nullptr ? detail : reason;
 }
 
+// A hidden timer the dashboard decides (Guess the timer on Chaster, or a
+// keyholder who hides the time) keeps its end from the wearer after the end
+// too. At the box's own deadline nothing changes: no Ready to unlock page, no
+// wake from sleep, no break that ends early. The wearer chooses Unlock in the
+// lock menu whenever they like, the box asks the dashboard (and the dashboard
+// Chaster), and the box opens once the answer allows it and its own deadline
+// has passed, exactly as from Ready to unlock. Before, the Ready to unlock
+// page told the wearer the time was up (Gorgias ticket 289779418).
+//
+// A visible timer shows Ready to unlock at its deadline, and a timer the
+// wearer started on the box releases itself there, as before.
+inline bool endKeptFromWearer(bool isTimeDisp, bool asksDashboard) {
+    return !isTimeDisp && asksDashboard;
+}
+
+// Whether the box shows Ready to unlock once its own deadline has passed.
+inline bool readyPageShown(bool isTimeDisp, bool asksDashboard) {
+    return !endKeptFromWearer(isTimeDisp, asksDashboard);
+}
+
+// Whether the lock menu offers Unlock: for a hidden timer the dashboard
+// decides, before its end as well as after it, so the menu looks the same at
+// any time.
+inline bool lockMenuOffersUnlock(bool lockedTimer, bool isTimeDisp,
+                                 bool asksDashboard) {
+    return lockedTimer && endKeptFromWearer(isTimeDisp, asksDashboard);
+}
+
 // While the timer is hidden, nothing on the screen may depend on the time
 // left. The dashboard can publish an unlock hold shortly before the end of the
-// timer; showing it then would tell the wearer the end is near. So with a
-// hidden timer an unlock hold gets its own page only once the box's own
-// deadline has passed. Until then the ordinary locked page stays up. The hold
-// still holds either way: a held session never turns ready (isReadyToUnlock
-// reads the stored flag, not this).
+// timer, and holds the session that way after its end for as long as Chaster
+// refuses the unlock; showing either would tell the wearer where the end is.
+// So with a hidden timer an unlock hold never gets its own page: the ordinary
+// locked page stays up, and the wearer learns of the hold from the answer to
+// Unlock. The hold still holds: a held session never turns ready
+// (isReadyToUnlock reads the stored flag, not this).
 //
 // A real freeze is always shown: it does not depend on the time left.
 inline bool holdShownOnScreen(bool isFrozen, bool isUnlockHold,
-                              bool isTimeDisp, bool clockTrusted,
-                              uint64_t lockEnd, uint64_t now) {
+                              bool isTimeDisp, uint64_t lockEnd) {
     if (!isFrozen) return false;
     if (isTimeDisp || !isUnlockHold) return true;
     // No deadline to give away.
-    if (lockEnd == 0) return true;
-    // Without a trusted clock the box cannot tell whether the deadline has
-    // passed, so it shows nothing new.
-    if (!clockTrusted) return false;
-    return now >= lockEnd;
+    return lockEnd == 0;
 }
 
 // The screen wakes for the last seconds of a visible countdown. A hidden timer

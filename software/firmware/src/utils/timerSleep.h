@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "chasterAsk.h"
 #include "heldLock.h"
 
 // Zero allows indefinite sleep only when no timer is active. One keeps an
@@ -15,8 +16,10 @@ inline uint64_t timerSleepDelayMs(bool active, uint64_t deadline,
 }
 
 // How long before its deadline a sleeping box wakes itself. A visible countdown
-// wakes early, so its last minutes run on screen. A hidden timer wakes at the
-// deadline itself: a box that lights up early says the end is near.
+// wakes early, so its last minutes run on screen. A hidden timer the wearer
+// started on the box wakes at the deadline itself, where it releases itself: a
+// box that lights up early says the end is near. A hidden timer the dashboard
+// decides does not wake for its deadline at all (storedSleepDelayMs).
 inline uint64_t timerWakeMarginMs(bool timerDisplayed, uint64_t wakeMargin) {
     return timerDisplayed ? wakeMargin : 0;
 }
@@ -71,6 +74,8 @@ struct StoredSleepDeadlines {
     bool lockTimer = false;
     uint64_t lockEnd = 0;
     bool timerDisplayed = true;
+    // The dashboard decides when the session ends (asksBeforeUnlock).
+    bool asksDashboard = false;
     // The break record (session/isActiveBreak) and the held-lock mark: a
     // record beside a held lock is left over and wakes nothing.
     bool activeBreak = false;
@@ -82,10 +87,18 @@ struct StoredSleepDeadlines {
 // How long a box may sleep before it must wake for one of its deadlines: the
 // emergency lockout or the lock timer (as before), and the end of a break the
 // box is on. Zero sleeps until a press, one keeps the box awake.
+//
+// A hidden timer the dashboard decides wakes nothing, before or after its
+// deadline: nothing happens there until the wearer chooses Unlock, and a box
+// that wakes, or stops sleeping, at the deadline says the time is up
+// (endKeptFromWearer).
 inline uint64_t storedSleepDelayMs(const StoredSleepDeadlines &s, uint64_t now,
                                    uint64_t timerWakeMargin) {
     // The emergency countdown is always shown.
-    const bool timerActive = s.emergency || (s.locked && s.lockTimer);
+    const bool timerActive =
+        s.emergency ||
+        (s.locked && s.lockTimer &&
+         !endKeptFromWearer(s.timerDisplayed, s.asksDashboard));
     const uint64_t timerDelay = timerSleepDelayMs(
         timerActive, s.emergency ? s.emergencyEnd : s.lockEnd, now,
         timerWakeMarginMs(s.emergency || s.timerDisplayed, timerWakeMargin));

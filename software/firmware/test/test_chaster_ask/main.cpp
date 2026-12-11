@@ -22,6 +22,8 @@ struct Context {
     bool dashboard = true;
     // The box's own timer is complete and nothing holds it.
     bool ready = true;
+    // The wearer chose Unlock in the lock menu.
+    bool unlockChosen = false;
     // What the transition into "locked.asking" said the box is asking.
     AskAction asked = AskAction::UNLOCK;
     int unlocks = 0;        // the motor opened to end the session
@@ -40,6 +42,7 @@ struct Fixture {
             return asksBeforeUnlock(c.chaster, c.dashboard);
         };
         auto acceptNaturalUnlock = [](Context& c) { return c.ready; };
+        auto choseAskUnlock = [](Context& c) { return c.unlockChosen; };
         auto isError = [](ErrorT expected) {
             return [expected](const auto& e) { return e.error == expected; };
         };
@@ -572,39 +575,106 @@ void test_unlock_hold_is_told_apart_from_a_freeze() {
 
 constexpr uint64_t kEnd = 1789188000000ULL;
 
-void test_hidden_timer_does_not_show_an_unlock_hold_before_the_end() {
-    // The dashboard publishes the hold up to three minutes before the end.
-    for (uint64_t before : {180000ULL, 120000ULL, 30000ULL, 1000ULL, 1ULL}) {
-        TEST_ASSERT_FALSE(
-            holdShownOnScreen(true, true, false, true, kEnd, kEnd - before));
-    }
-    // From the deadline on, the box may say it is waiting for Chaster.
-    TEST_ASSERT_TRUE(holdShownOnScreen(true, true, false, true, kEnd, kEnd));
-    TEST_ASSERT_TRUE(
-        holdShownOnScreen(true, true, false, true, kEnd, kEnd + 60000));
+// The dashboard publishes the hold up to three minutes before the end, and
+// keeps the session held after it while Chaster refuses: either page would
+// say where the end is. The wearer hears of the hold from the answer to
+// Unlock instead.
+void test_hidden_timer_never_shows_an_unlock_hold() {
+    TEST_ASSERT_FALSE(holdShownOnScreen(true, true, false, kEnd));
 }
 
 void test_visible_timer_shows_the_hold_at_once() {
-    TEST_ASSERT_TRUE(
-        holdShownOnScreen(true, true, true, true, kEnd, kEnd - 180000));
+    TEST_ASSERT_TRUE(holdShownOnScreen(true, true, true, kEnd));
 }
 
 void test_real_freeze_is_always_shown() {
     // A freeze does not depend on the time left, hidden timer or not.
-    TEST_ASSERT_TRUE(
-        holdShownOnScreen(true, false, false, true, kEnd, kEnd - 180000));
-    TEST_ASSERT_TRUE(
-        holdShownOnScreen(true, false, false, false, kEnd, kEnd - 180000));
+    TEST_ASSERT_TRUE(holdShownOnScreen(true, false, false, kEnd));
+    TEST_ASSERT_TRUE(holdShownOnScreen(true, false, true, kEnd));
 }
 
-void test_hold_display_without_a_usable_clock_or_deadline() {
+void test_hold_display_without_a_deadline_or_a_hold() {
     // No deadline: nothing to give away.
-    TEST_ASSERT_TRUE(holdShownOnScreen(true, true, false, true, 0, kEnd));
-    // An unverified clock cannot place the deadline: show nothing new.
-    TEST_ASSERT_FALSE(
-        holdShownOnScreen(true, true, false, false, kEnd, kEnd + 60000));
+    TEST_ASSERT_TRUE(holdShownOnScreen(true, true, false, 0));
     // Nothing holds the session.
-    TEST_ASSERT_FALSE(holdShownOnScreen(false, true, true, true, kEnd, kEnd));
+    TEST_ASSERT_FALSE(holdShownOnScreen(false, true, true, kEnd));
+}
+
+// Guess the timer (Gorgias ticket 289779418): a hidden timer the dashboard
+// decides keeps its end from the wearer after the end too.
+void test_who_keeps_the_end_from_the_wearer() {
+    // A hidden timer the dashboard (or Chaster) decides.
+    TEST_ASSERT_TRUE(endKeptFromWearer(false, true));
+    TEST_ASSERT_FALSE(readyPageShown(false, true));
+    // A visible timer shows Ready to unlock, as before.
+    TEST_ASSERT_FALSE(endKeptFromWearer(true, true));
+    TEST_ASSERT_TRUE(readyPageShown(true, true));
+    // A timer the wearer started on the box releases itself.
+    TEST_ASSERT_FALSE(endKeptFromWearer(false, false));
+    TEST_ASSERT_TRUE(readyPageShown(false, false));
+    TEST_ASSERT_TRUE(readyPageShown(true, false));
+}
+
+// The menu offers Unlock for such a timer before its end as well as after
+// it, so the menu says nothing either.
+void test_lock_menu_offers_unlock_for_a_hidden_dashboard_timer() {
+    TEST_ASSERT_TRUE(lockMenuOffersUnlock(true, false, true));
+    TEST_ASSERT_FALSE(lockMenuOffersUnlock(true, true, true));
+    TEST_ASSERT_FALSE(lockMenuOffersUnlock(true, false, false));
+    // A lock without a timer ends with a clear from the dashboard.
+    TEST_ASSERT_FALSE(lockMenuOffersUnlock(false, false, true));
+}
+
+// Unlock in the lock menu asks exactly as Ready to unlock does, and the
+// answer is handled the same way: a granted unlock that the box's own
+// deadline allows opens once, anything else keeps the box locked.
+void test_unlock_from_the_lock_menu_asks_first() {
+    for (bool chaster : {true, false}) {
+        Context c;
+        c.chaster = chaster;
+        c.asked = AskAction::BREAK;
+        c.unlockChosen = true;
+        Machine machine{c};
+        machine.set_current_states("lockMenu"_s);
+        TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+        TEST_ASSERT_TRUE(machine.is("locked.asking"_s));
+        TEST_ASSERT_TRUE(c.asked == AskAction::UNLOCK);
+        TEST_ASSERT_EQUAL_INT(1, c.asks);
+        TEST_ASSERT_EQUAL_INT(0, c.unlocks);
+
+        TEST_ASSERT_TRUE(machine.process_event(Unlock{}));
+        TEST_ASSERT_TRUE(machine.is("locking"_s));
+        TEST_ASSERT_EQUAL_INT(1, c.unlocks);
+    }
+}
+
+void test_unlock_from_the_lock_menu_stays_locked_on_no() {
+    Context c;
+    c.unlockChosen = true;
+    Machine machine{c};
+    machine.set_current_states("lockMenu"_s);
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    // "The time is not up yet", or Chaster's reason.
+    TEST_ASSERT_TRUE(machine.process_event(kAnswered));
+    TEST_ASSERT_TRUE(machine.is("locked.askAnswer"_s));
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.is("lockMenu"_s));
+    // Granted, but the box's own deadline has not passed: back to the page.
+    c.unlockChosen = true;
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.process_event(kReturn));
+    TEST_ASSERT_TRUE(machine.is("locked.return"_s));
+    TEST_ASSERT_EQUAL_INT(0, c.unlocks);
+}
+
+// Any other item of the lock menu is not a question.
+void test_other_lock_menu_items_do_not_ask() {
+    Context c;
+    Machine machine{c};
+    machine.set_current_states("lockMenu"_s);
+    TEST_ASSERT_FALSE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.is("lockMenu"_s));
+    TEST_ASSERT_EQUAL_INT(0, c.asks);
 }
 
 void test_hidden_timer_never_wakes_the_screen_near_the_end() {
@@ -731,10 +801,15 @@ int main() {
     RUN_TEST(test_chaster_flag_is_read_only_from_a_boolean);
     RUN_TEST(test_either_ask_field_makes_the_box_ask);
     RUN_TEST(test_unlock_hold_is_told_apart_from_a_freeze);
-    RUN_TEST(test_hidden_timer_does_not_show_an_unlock_hold_before_the_end);
+    RUN_TEST(test_hidden_timer_never_shows_an_unlock_hold);
     RUN_TEST(test_visible_timer_shows_the_hold_at_once);
     RUN_TEST(test_real_freeze_is_always_shown);
-    RUN_TEST(test_hold_display_without_a_usable_clock_or_deadline);
+    RUN_TEST(test_hold_display_without_a_deadline_or_a_hold);
+    RUN_TEST(test_who_keeps_the_end_from_the_wearer);
+    RUN_TEST(test_lock_menu_offers_unlock_for_a_hidden_dashboard_timer);
+    RUN_TEST(test_unlock_from_the_lock_menu_asks_first);
+    RUN_TEST(test_unlock_from_the_lock_menu_stays_locked_on_no);
+    RUN_TEST(test_other_lock_menu_items_do_not_ask);
     RUN_TEST(test_hidden_timer_never_wakes_the_screen_near_the_end);
     RUN_TEST(test_hidden_timer_sleep_item_behaves_the_same_near_the_end);
     RUN_TEST(test_hidden_timer_sync_wakes_the_screen_only_for_a_new_page);

@@ -356,6 +356,10 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     uint64_t lockStartDatetimeMs = 0;
     bool isEmergencyBlocked = false;
     bool isTimeDisp = true;
+    // Whether the dashboard decides when the session ends (a Chaster session
+    // or any other session the dashboard gave the box), read again with the
+    // session every second.
+    bool asksDashboard = asksDashboardBeforeUnlock();
     bool displayElapsedTime = false;
     // Chaster freeze: "Frozen by Chaster" holds the countdown at frozenAt. The
     // anchor is a server epoch, so the paused value is identical after a reboot;
@@ -464,6 +468,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
                     readHeldReason();
                     preferences.end();
                     xSemaphoreGive(preferencesMutex);
+                    asksDashboard = asksDashboardBeforeUnlock();
                     seenCorrectionVersion = correctionVersion;
                     seenFreezeVersion = freezeVersion;
                     refreshedAt = millis();
@@ -487,12 +492,18 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
         const bool freezeHolds =
             freezeHoldsCountdown(isFrozen) && !isEmergencyBlocked;
         // Whether the hold has its own page. With a hidden timer an unlock
-        // hold stays off the screen until the deadline has passed: shown
-        // earlier, it would say the end is near. It holds all the same.
+        // hold stays off the screen: shown, it would say where the end is. It
+        // holds all the same.
         const bool freezeShown =
             freezeHolds &&
-            holdShownOnScreen(true, isUnlockHold, isTimeDisp, isTimeSynced,
-                              lockEndDatetimeMs, currentDatetimeMs);
+            holdShownOnScreen(true, isUnlockHold, isTimeDisp,
+                              lockEndDatetimeMs);
+        // A hidden timer the dashboard decides keeps its end from the wearer:
+        // past its deadline the page goes on as before it, and nothing is
+        // sent. The wearer asks with Unlock in the lock menu
+        // (utils/chasterAsk.h). The emergency lockout's end is always shown.
+        const bool endKept =
+            !isEmergencyBlocked && endKeptFromWearer(isTimeDisp, asksDashboard);
 
         // Only the main timer pages reconcile automatically. Menus, break
         // acceptance and emergency screens keep their focus until user input.
@@ -530,7 +541,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             setNotIdle(Str::Input::UNLOCK_TIMER);
         }
 
-        if (!freezeHolds && lockEndDatetimeMs <= currentDatetimeMs) {
+        if (!freezeHolds && !endKept && lockEndDatetimeMs <= currentDatetimeMs) {
             if (isEmergencyBlocked) {
                 // The page's guard reads the clock again; a step backwards
                 // between the two reads refuses the unlock. Offer it again

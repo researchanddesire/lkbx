@@ -21,6 +21,11 @@
 // for a timer the wearer started on the box.
 "locked.ready"_s + buttonPress[asksDashboardBeforeUnlock] / setAskUnlock = "locked.asking"_s,
 "locked.ready"_s + buttonPress[acceptNaturalUnlock] / (clearLocalPlay, unlockAction) = "locking"_s,
+// A hidden timer the dashboard decides never shows Ready to unlock: the
+// wearer asks from the lock menu instead, at any time (utils/chasterAsk.h,
+// endKeptFromWearer). The answer is handled as from Ready to unlock, and the
+// box opens only once its own deadline has passed too.
+"lockMenu"_s + buttonPress[choseAskUnlock] / setAskUnlock = "locked.asking"_s,
 // A break from the wearer's menu: startBreakPreflight reports ASK_CHASTER
 // instead of opening once the box's own rules allow the break.
 "locked.breakPreflight"_s + error[isError(ErrorT::ASK_CHASTER)] / setAskBreak = "locked.asking"_s,

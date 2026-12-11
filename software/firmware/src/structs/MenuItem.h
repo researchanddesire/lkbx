@@ -28,6 +28,7 @@ enum MenuItemE {
     VOTE,
     BLUETOOTH_PAIRING,
     FORGET_BLUETOOTH,
+    UNLOCK,
 };
 
 // struct for menu item. Assignable, so the lock menu can be assembled at run
@@ -116,7 +117,13 @@ static const MenuItem lockedMenuNoBreakNoEUnlock[] = {
 static const MenuItem voteMenuItem = {MenuItemE::VOTE, Str::Menu::VOTE_LINK,
                                       bitmap_link};
 
-// Room for the longest lock menu plus the vote item.
+// Added to the lock menu, right after Go Back (and the vote item), for a hidden
+// timer the dashboard decides: the wearer asks to unlock from here, because
+// the box never shows Ready to unlock for it (utils/chasterAsk.h).
+static const MenuItem askUnlockMenuItem = {MenuItemE::UNLOCK, Str::Menu::UNLOCK,
+                                           bitmap_unlocked};
+
+// Room for the longest lock menu plus the vote and unlock items.
 static constexpr int maxLockedMenuItems = 8;
 
 #endif  // LOCKBOX_MENUITEM_H
