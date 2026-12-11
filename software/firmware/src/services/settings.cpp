@@ -33,6 +33,7 @@ bool LockboxPreferences::getSessionTiming(SessionTiming& timing) {
         cachedTiming.frozen = getBool(Keys::Session::isFrozen, false);
         cachedTiming.frozenAt = getULong64(Keys::Session::frozenAt, 0);
         cachedTiming.freezeReason = getString(Keys::Session::freezeReason, "");
+        cachedTiming.timeDisplayed = getBool(Keys::Session::isTimeDisp, true);
         end();
         sessionTimingCached = true;
     }
