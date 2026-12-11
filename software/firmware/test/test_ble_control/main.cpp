@@ -44,6 +44,13 @@ void test_reads_pass_on_every_build() {
     TEST_ASSERT_TRUE(bleOperationOnlyReads("setting.read"));
 }
 
+// Like staging and production, this suite needs clients to pair, and its
+// Settings menu offers Bluetooth Pairing and Forget Bluetooth.
+void test_release_builds_require_pairing() {
+    TEST_ASSERT_TRUE(kBlePairingRequired);
+    TEST_ASSERT_EQUAL_INT(1, LKBX_BLE_PAIRING);
+}
+
 // Development builds keep the bench control surface.
 void test_development_builds_keep_bench_control() {
     for (const auto operation : kControlOperations)
@@ -55,6 +62,7 @@ int main() {
     RUN_TEST(test_release_builds_take_no_bluetooth_control);
     RUN_TEST(test_control_operations_are_refused_without_control);
     RUN_TEST(test_reads_pass_on_every_build);
+    RUN_TEST(test_release_builds_require_pairing);
     RUN_TEST(test_development_builds_keep_bench_control);
     return UNITY_END();
 }

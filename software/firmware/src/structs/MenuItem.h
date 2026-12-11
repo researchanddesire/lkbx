@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 
+#include "BleControlPolicy.h"
 #include "constants/Colors.h"
 #include "constants/PerferenceKeys.h"
 #include "constants/strings.h"
@@ -25,6 +26,8 @@ enum MenuItemE {
     EMERGENCY,
     BREAK,
     VOTE,
+    BLUETOOTH_PAIRING,
+    FORGET_BLUETOOTH,
 };
 
 // struct for menu item. Assignable, so the lock menu can be assembled at run
@@ -66,6 +69,13 @@ static const MenuItem settingsMenu[] = {
     {MenuItemE::BACK, Str::Menu::GO_BACK, bitmap_back},
     {MenuItemE::WIFI_SETTINGS, Str::Menu::WIFI_SETTINGS, bitmap_wifi},
     {MenuItemE::PAIRING, Str::Menu::PAIRING, bitmap_link},
+#if LKBX_BLE_PAIRING
+    // Phones and computers pair over Bluetooth by typing the code this page
+    // shows (BleControlPolicy.h, LKBX.BasicPages.cpp).
+    {MenuItemE::BLUETOOTH_PAIRING, Str::Menu::BLUETOOTH_PAIRING,
+     bitmap_ble_connect},
+    {MenuItemE::FORGET_BLUETOOTH, Str::Menu::FORGET_BLUETOOTH, bitmap_ble_off},
+#endif
     {MenuItemE::UPDATE, Str::Menu::UPDATE_DEVICE, bitmap_update},
     {MenuItemE::ENROL_IN_ALPHA, Str::Menu::ENROL_IN_ALPHA, researchAndDesireBeaker02},
     {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},

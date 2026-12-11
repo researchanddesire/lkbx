@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / "firmware" / "src" / "services"
+STATE = SOURCE.parent / "state"
 
 
 def function_body(text, signature):
@@ -67,6 +68,56 @@ class LegacyCharacteristic(unittest.TestCase):
         for retired in ("Unlock{", "Lock{", "LockTimer{", "SetTimeOfDay", "lockEnd",
                         "lastUpdated", "preferences"):
             self.assertNotIn(retired, task)
+
+
+class Pairing(unittest.TestCase):
+    """Passkey pairing (staging and production): the legacy characteristic is
+    protected like rad-ble's own, the window opens only from the pairing pages,
+    and rad-ble's callbacks only record what those pages draw."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rad_ble = (SOURCE / "rad_ble.cpp").read_text(encoding="utf-8")
+        cls.header = (SOURCE / "rad_ble.h").read_text(encoding="utf-8")
+        cls.nimble = (SOURCE / "nimble.h").read_text(encoding="utf-8")
+        cls.pages = (STATE / "LKBX.BasicPages.cpp").read_text(encoding="utf-8")
+
+    def test_release_builds_require_pairing(self):
+        self.assertRegex(self.header, r"kBleSecurity\s*=\s*lockbox::security::kBlePairingRequired")
+        body = function_body(self.rad_ble, "bool initRadBle(")
+        self.assertIn("config.security = kBleSecurity;", body)
+        self.assertRegex(body, r"\.showPasskey\s*=\s*showPairingCode")
+
+    def test_legacy_characteristic_is_protected(self):
+        body = function_body(self.nimble, "static void initNimble(")
+        create = body[body.index("createCharacteristic("):]
+        create = create[:create.index(";")]
+        self.assertIn("radble::protectedProperties(", create)
+        self.assertIn("kBleSecurity", create)
+        self.assertLess(body.index("createCharacteristic("), body.index("initRadBle("))
+        for forwarded in ("onPassKeyDisplay", "onConfirmPassKey", "onAuthenticationComplete"):
+            self.assertIn(f"radBleServer.{forwarded}(", self.nimble)
+
+    def test_window_opens_only_from_the_pairing_pages(self):
+        firmware = SOURCE.parents[1]
+        callers = sorted(
+            str(path.relative_to(firmware))
+            for path in (firmware / "src").rglob("*")
+            if path.suffix in (".cpp", ".h", ".inc")
+            and "openPairingWindow(" in path.read_text(encoding="utf-8"))
+        self.assertEqual(callers, ["src/state/LKBX.BasicPages.cpp"])
+        page = function_body(self.pages, "void LKBX::openBlePairingPage(")
+        self.assertLess(page.index("pressedOnTheBox()"), page.index("openPairingWindow("))
+        self.assertNotIn("openPairingWindow", function_body(self.rad_ble, "radble::Result handleCommand("))
+
+    def test_callbacks_only_record(self):
+        for name in ("void showPairingCode(", "void pairingFinished(",
+                     "void pairingWindowChanged("):
+            body = function_body(self.rad_ble, name)
+            self.assertIn("blePairingUi.", body, name)
+            for forbidden in ("process_event", "display", "draw", "xTaskCreate",
+                              "preferences"):
+                self.assertNotIn(forbidden, body, name)
 
 
 if __name__ == "__main__":

@@ -77,6 +77,20 @@ class MyServerCallbacks : public NimBLEServerCallbacks {
         // Restart advertising so the user can retry without rebooting
         if (!isBlePaused()) pServer->startAdvertising();
     }
+
+    // Passkey pairing (staging and production): rad-ble supplies a new code
+    // for every pairing and decides whether it stands.
+    uint32_t onPassKeyDisplay() override {
+        return radBleServer.onPassKeyDisplay();
+    }
+
+    void onConfirmPassKey(NimBLEConnInfo& connInfo, uint32_t pin) override {
+        radBleServer.onConfirmPassKey(connInfo, pin);
+    }
+
+    void onAuthenticationComplete(NimBLEConnInfo& connInfo) override {
+        radBleServer.onAuthenticationComplete(connInfo);
+    }
 };
 
 static void initNimble(LKBX* lkbx) {
@@ -90,11 +104,17 @@ static void initNimble(LKBX* lkbx) {
     pServer = NimBLEDevice::createServer();
     pServer->setCallbacks(new MyServerCallbacks());
 
+    // Where pairing is required, reading, writing and subscribing need a
+    // paired link (rad-ble begin() protects the subscriptions). The Wi-Fi
+    // setup write during first setup works once the phone has paired from the
+    // welcome page.
     NimBLEService* pLkbxService = pServer->createService(LKBX_SERVICE_UUID);
     pLkbxChar = pLkbxService->createCharacteristic(
         LKBX_CHAR_UUID,
-        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::WRITE |
-            NIMBLE_PROPERTY::NOTIFY);
+        radble::protectedProperties(NIMBLE_PROPERTY::READ |
+                                        NIMBLE_PROPERTY::WRITE |
+                                        NIMBLE_PROPERTY::NOTIFY,
+                                    kBleSecurity));
 
     pLkbxChar->setCallbacks(new MyCallbacks());
 
