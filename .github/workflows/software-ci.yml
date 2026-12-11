@@ -135,12 +135,16 @@ jobs:
         run: |
           python -m pip install --require-hashes --only-binary :all: \
             -r .github/requirements/platformio.txt
+      # Two compile jobs, as in pr-firmware.yml. A file that includes the state
+      # machine (state/LKBX.h) takes up to about 5 GB to compile, and four at
+      # once ran the 16 GB runner out of memory: the build died with "The runner
+      # has received a shutdown signal".
       - name: Compile firmware
         working-directory: software/firmware
         env:
           PROFILE: ${{ matrix.profile }}
           CI: 'true'
-        run: pio run -e "$PROFILE"
+        run: pio run -e "$PROFILE" -j 2
       - name: Verify pinned SDK DHCP backport
         run: python software/scripts/test_sdk_security.py --regression
       # Development binaries contain per-run fixture credentials. Build outputs
