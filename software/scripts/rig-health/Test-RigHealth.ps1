@@ -142,6 +142,37 @@ Check 'climbing out' (Candidate @{ FullPath = 'C:\rad-hil\evidence\..\harness\ru
 Check 'protected pattern' (Candidate @{ FullPath = 'C:\rad-hil\harness\old\a.mp4'; RuleRoot = 'C:\rad-hil' }) $false
 Check 'root with a trailing slash' (Candidate @{ RuleRoot = 'C:\rad-hil\evidence\' }) $true
 
+# ---- ignore patterns, read as git reads them
+function Ignored {
+    param([string[]]$Lines, [string]$Path, [bool]$IsDirectory = $false)
+    $rules = @($Lines | ForEach-Object { ConvertTo-IgnoreRule $_ } | Where-Object { $_ })
+    return (Test-CheckoutIgnored -Lists @(@{ base = ''; rules = $rules }) -RelPath $Path -IsDirectory $IsDirectory)
+}
+Check 'ignore: a name at any depth' (Ignored '*.pyc' 'software/scripts/__pycache__/a.pyc') $true
+Check 'ignore: a directory by name' (Ignored '.pio' 'software/firmware/.pio' $true) $true
+Check 'ignore: a directory-only pattern passes a file' (Ignored 'build/' 'build') $false
+Check 'ignore: a directory-only pattern takes a directory' (Ignored 'build/' 'src/build' $true) $true
+Check 'ignore: a leading slash anchors' (Ignored '/build' 'src/build' $true) $false
+Check 'ignore: a slash inside anchors' (Ignored 'doc/out' 'x/doc/out') $false
+Check 'ignore: an anchored match' (Ignored 'doc/out' 'doc/out') $true
+Check 'ignore: ** in front' (Ignored '**/gen' 'a/b/gen' $true) $true
+Check 'ignore: ** in the middle' (Ignored 'a/**/z.txt' 'a/b/c/z.txt') $true
+Check 'ignore: ** in the middle, no directory' (Ignored 'a/**/z.txt' 'a/z.txt') $true
+Check 'ignore: ** at the end' (Ignored 'out/**' 'out/x/y.bin') $true
+Check 'ignore: one star stays in its directory' (Ignored 'a/*.txt' 'a/b/c.txt') $false
+Check 'ignore: generated sdkconfig' (Ignored @('sdkconfig.*', '!sdkconfig.defaults') 'software/firmware/sdkconfig.staging-r8') $true
+Check 'ignore: the last match wins' (Ignored @('sdkconfig.*', '!sdkconfig.defaults') 'software/firmware/sdkconfig.defaults') $false
+Check 'ignore: a range' (Ignored 'log[0-9].txt' 'log7.txt') $true
+Check 'ignore: a negated range' (Ignored 'log[!0-9].txt' 'log7.txt') $false
+Check 'ignore: case counts' (Ignored '*.BIN' 'a.bin') $false
+Check 'ignore: comments and blank lines' (Ignored @('# notes.txt', '', '   ') 'notes.txt') $false
+Check 'ignore: an escaped hash' (Ignored '\#x' '#x') $true
+Check 'ignore: a pattern it cannot read ignores nothing' (Ignored '[[:digit:]].txt' '1.txt') $false
+Check 'ignore: negated, it brings everything back' (Ignored @('*.txt', '![[:digit:]].txt') 'notes.txt') $false
+$nested = @(@{ base = ''; rules = @(ConvertTo-IgnoreRule '*.log') }, @{ base = 'sub'; rules = @(ConvertTo-IgnoreRule '!keep.log') })
+Check 'ignore: a deeper file decides' (Test-CheckoutIgnored -Lists $nested -RelPath 'sub/keep.log' -IsDirectory $false) $false
+Check 'ignore: elsewhere the top file decides' (Test-CheckoutIgnored -Lists @($nested[0]) -RelPath 'other/keep.log' -IsDirectory $false) $true
+
 # ---- configuration: defaults load, host values override, lists survive
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('rig-health-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $temp | Out-Null
@@ -178,6 +209,135 @@ try {
     Check 'missing state is empty' ((Read-RigState 'absent').Count) 0
     Write-RigEvent 'test' @{ n = 1 }
     Check 'event written' ((Get-Content -LiteralPath (Join-Path $temp 'state\events.jsonl') | Select-Object -Last 1 | ConvertFrom-Json).kind) 'test'
+
+    # ---- what a checkout holds, read from its files; nothing in it is ever run
+    function New-AgedFile {
+        param([string]$Path, [double]$AgeDays)
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+        [IO.File]::WriteAllText($Path, 'x')
+        (Get-Item -LiteralPath $Path).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddDays(-$AgeDays)
+    }
+    function Set-TreeAge {
+        param([string]$Path, [double]$AgeDays)
+        $when = (Get-Date).ToUniversalTime().AddDays(-$AgeDays)
+        Get-ChildItem -LiteralPath $Path -Recurse -Force | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+            if (-not $_.PSIsContainer -and $_.IsReadOnly) { $_.IsReadOnly = $false }   # git objects are read-only
+            $_.LastWriteTimeUtc = $when
+        }
+        (Get-Item -LiteralPath $Path -Force).LastWriteTimeUtc = $when
+    }
+    $worktree = Join-Path $temp 'worktree'
+    New-Item -ItemType Directory -Force -Path $worktree | Out-Null
+    [IO.File]::WriteAllText((Join-Path $worktree '.git'), 'gitdir: ../elsewhere/.git/worktrees/x')
+    Check 'checkout: a .git file points elsewhere' ([bool](Get-CheckoutWorkAtRisk -Path $worktree)) $true
+    Check 'checkout: no .git, no checkout' (Get-CheckoutWorkAtRisk -Path $temp) ''
+
+    $git = ''
+    $found = @(Get-Command git -CommandType Application -ErrorAction SilentlyContinue)
+    if ($found.Count) { $git = $found[0].Path } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\cmd\git.exe') { $git = 'C:\Program Files\Git\cmd\git.exe' }
+    $haveGit = [bool]$git
+    $marker = Join-Path $temp 'ran.txt'
+    if ($haveGit) {
+        # Native stderr must not count as an error here: git reports progress on it.
+        function Invoke-Git { $ErrorActionPreference = 'Continue'; & $git -c user.name=test -c user.email=test@example.invalid @args 2>&1 | Out-Null }
+        $origin = Join-Path $temp 'origin.git'
+        Invoke-Git init --quiet --bare $origin
+        function New-Checkout {
+            # A clone with a commit of its own, pushed to a branch named after the
+            # directory unless -Unpushed.
+            param([string]$Path, [switch]$Unpushed, [hashtable]$Files = @{ 'main.c' = 'int main;' })
+            Invoke-Git clone --quiet $origin $Path
+            foreach ($name in $Files.Keys) {
+                $file = [IO.Path]::Combine($Path, $name)
+                New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($file)) | Out-Null
+                [IO.File]::WriteAllText($file, $Files[$name])
+            }
+            Invoke-Git -C $Path add --all
+            Invoke-Git -C $Path commit --quiet -m (Split-Path -Leaf $Path)
+            if (-not $Unpushed) { Invoke-Git -C $Path push --quiet origin ('HEAD:refs/heads/' + (Split-Path -Leaf $Path)); Invoke-Git -C $Path fetch --quiet origin }
+        }
+        function Set-CheckoutAge {
+            # Ages a checkout as if it had been left alone: its files, then git's record
+            # of them, which git writes after the files.
+            param([string]$Path, [double]$AgeDays)
+            Set-TreeAge $Path $AgeDays
+            Invoke-Git -C $Path update-index -q --refresh
+            Set-TreeAge (Join-Path $Path '.git') ($AgeDays - 0.001)
+        }
+        function Add-RunnableSettings {
+            # A checkout's own settings that name programs for git to run. The file keeps its age.
+            param([string]$Path)
+            $config = Get-Item -LiteralPath ([IO.Path]::Combine($Path, '.git', 'config')) -Force
+            $written = $config.LastWriteTimeUtc
+            $command = 'echo ran >> \"' + ($marker -replace '\\', '/') + '\"'
+            [IO.File]::AppendAllText($config.FullName, "[core]`n`tfsmonitor = $command`n`tpager = $command`n")
+            $config.LastWriteTimeUtc = $written
+        }
+
+        $checkouts = Join-Path $temp 'checkouts'
+        $at = @{}
+        foreach ($name in 'pushed', 'unpushed', 'untracked', 'stash', 'staged', 'edited', 'racy', 'built', 'behind', 'detached', 'detached-commit', 'merging', 'split', 'settings') {
+            $at[$name] = Join-Path $checkouts $name
+            if ($name -eq 'unpushed') { New-Checkout $at[$name] -Unpushed }
+            elseif ($name -eq 'built') {
+                New-Checkout $at[$name] -Files @{ '.gitignore' = ".pio/`nsdkconfig.*`n!sdkconfig.defaults`n__pycache__/`n"
+                    'software/firmware/sdkconfig.defaults' = 'CONFIG_X=y'; 'software/firmware/src/main.c' = 'int main;'; 'software/scripts/hook.py' = 'pass' }
+            }
+            else { New-Checkout $at[$name] }
+        }
+        [IO.File]::WriteAllText((Join-Path $at.untracked 'notes.txt'), 'work')
+        [IO.File]::WriteAllText((Join-Path $at.stash 'main.c'), 'int main(void);')
+        Invoke-Git -C $at.stash stash --quiet
+        [IO.File]::WriteAllText((Join-Path $at.staged 'more.c'), 'int more;')
+        Invoke-Git -C $at.staged add more.c
+        Invoke-Git -C $at.built update-index --index-version 4
+        $other = Join-Path $temp 'other'
+        Invoke-Git clone --quiet --branch behind $origin $other
+        [IO.File]::WriteAllText((Join-Path $other 'next.c'), 'int next;')
+        Invoke-Git -C $other add next.c
+        Invoke-Git -C $other commit --quiet -m next
+        Invoke-Git -C $other push --quiet origin HEAD:refs/heads/behind
+        Invoke-Git -C $at.behind fetch --quiet origin
+        Invoke-Git -C $at.detached checkout --quiet --detach
+        Invoke-Git -C $at['detached-commit'] checkout --quiet --detach
+        [IO.File]::WriteAllText((Join-Path $at['detached-commit'] 'main.c'), 'int main(void);')
+        Invoke-Git -C $at['detached-commit'] commit --quiet -a -m detached
+        foreach ($path in $at.Values) { Set-CheckoutAge $path 100 }
+        # After git last looked: a same-size edit, an index older than its files, build output git ignores.
+        [IO.File]::WriteAllText((Join-Path $at.edited 'main.c'), 'int mian;')
+        (Get-Item -LiteralPath (Join-Path $at.edited 'main.c')).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddDays(-99)
+        (Get-Item -LiteralPath ([IO.Path]::Combine($at.racy, '.git', 'index')) -Force).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddDays(-100.5)
+        foreach ($output in '.pio/build/r8/firmware.bin', 'software/firmware/sdkconfig.staging-r8', 'software/scripts/__pycache__/hook.cpython-311.pyc') {
+            New-AgedFile ([IO.Path]::Combine($at.built, $output)) 99
+        }
+        [IO.File]::WriteAllText([IO.Path]::Combine($at.merging, '.git', 'MERGE_HEAD'), (Get-Content -LiteralPath ([IO.Path]::Combine($at.merging, '.git', 'HEAD'))))
+        Invoke-Git -C $at.split update-index --split-index   # an index format this does not read
+        Set-TreeAge (Join-Path $at.split '.git') 99.9
+        Add-RunnableSettings $at.settings
+
+        $why = @{}
+        foreach ($name in $at.Keys) { $why[$name] = Get-CheckoutWorkAtRisk -Path $at[$name] }
+        function Kept { param([string]$Name, [string]$Like) Check "checkout ${Name}: <$($why[$Name])>" ($why[$Name] -like $Like) $true }
+        Check 'checkout pushed: nothing at risk' $why.pushed ''
+        Check 'checkout behind its remote: nothing at risk' $why.behind ''
+        Check 'checkout detached at a pushed commit: nothing at risk' $why.detached ''
+        Check 'checkout with ignored build output: nothing at risk' $why.built ''
+        Check 'checkout with settings that name programs: nothing at risk' $why.settings ''
+        Check 'and none of them ran' (Test-Path -LiteralPath $marker) $false
+        Kept 'unpushed' 'branch * has commits on no remote'
+        Kept 'detached-commit' 'HEAD is at a commit on no remote'
+        Kept 'untracked' 'a file git does not track: notes.txt'
+        Kept 'stash' 'holds a stash'
+        Kept 'staged' 'the index shows staged changes'
+        Kept 'edited' 'a tracked file changed: main.c'
+        Kept 'racy' 'a tracked file was written after the index: *'
+        Kept 'merging' 'a git operation is unfinished (MERGE_HEAD)'
+        Kept 'split' 'cannot be read: *'
+        [IO.File]::WriteAllText((Join-Path $at.built 'notes.txt'), 'work')
+        Check 'checkout with build output and a note: kept' ((Get-CheckoutWorkAtRisk -Path $at.built) -like 'a file git does not track: notes.txt') $true
+    } else {
+        'note: git not found; the checkout checks were skipped'
+    }
 
     # busy: a live holder, a dead holder, a waiting pull-request run
     $locks = Join-Path $temp 'locks'; New-Item -ItemType Directory -Force -Path $locks | Out-Null
@@ -240,21 +400,6 @@ try {
     $janitor = Join-Path $PSScriptRoot 'Invoke-Janitor.ps1'
     $tree = Join-Path $temp 'tree'
     $outside = Join-Path $temp 'outside'
-    function New-AgedFile {
-        param([string]$Path, [double]$AgeDays)
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
-        [IO.File]::WriteAllText($Path, 'x')
-        (Get-Item -LiteralPath $Path).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddDays(-$AgeDays)
-    }
-    function Set-TreeAge {
-        param([string]$Path, [double]$AgeDays)
-        $when = (Get-Date).ToUniversalTime().AddDays(-$AgeDays)
-        Get-ChildItem -LiteralPath $Path -Recurse -Force | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
-            if (-not $_.PSIsContainer -and $_.IsReadOnly) { $_.IsReadOnly = $false }   # git objects are read-only
-            $_.LastWriteTimeUtc = $when
-        }
-        (Get-Item -LiteralPath $Path -Force).LastWriteTimeUtc = $when
-    }
     New-AgedFile (Join-Path $outside 'precious.txt') 400
     New-AgedFile (Join-Path $tree 'builds\old\a\firmware.bin') 10
     New-AgedFile (Join-Path $tree 'builds\fresh\firmware.bin') 1
@@ -276,23 +421,15 @@ try {
     New-AgedFile (Join-Path $tree 'dumps\other.dmp') 40
     New-AgedFile (Join-Path $tree 'dumps\deep\MEMORY.DMP') 40
 
-    $git = [string]$defaults.disk.gitExe
-    $haveGit = [bool]($git -and (Test-Path -LiteralPath $git))
     if ($haveGit) {
-        # Native stderr must not count as an error here: git reports progress on it.
-        function Invoke-Git { $ErrorActionPreference = 'Continue'; & $git @args 2>&1 | Out-Null }
-        $bare = Join-Path $temp 'origin.git'
-        Invoke-Git init --quiet --bare $bare
-        foreach ($name in 'repo-pushed', 'repo-unpushed', 'repo-dirty') {
+        foreach ($name in 'repo-pushed', 'repo-unpushed', 'repo-dirty', 'repo-stash', 'repo-settings') {
             $repo = Join-Path $tree "builds\$name"
-            Invoke-Git clone --quiet $bare $repo
-            [IO.File]::WriteAllText((Join-Path $repo 'main.c'), "int $($name -replace '-', '_');")
-            Invoke-Git -C $repo add main.c
-            Invoke-Git -C $repo -c user.name=test -c user.email=test@example.invalid commit --quiet -m $name
-            if ($name -ne 'repo-unpushed') { Invoke-Git -C $repo push --quiet origin "HEAD:refs/heads/$name"; Invoke-Git -C $repo fetch --quiet origin }
+            New-Checkout $repo -Unpushed:($name -eq 'repo-unpushed')
             if ($name -eq 'repo-dirty') { [IO.File]::WriteAllText((Join-Path $repo 'notes-not-committed.txt'), 'work') }
-            Set-TreeAge $repo 100
+            if ($name -eq 'repo-stash') { [IO.File]::WriteAllText((Join-Path $repo 'main.c'), 'int main(void);'); Invoke-Git -C $repo stash --quiet }
+            Set-CheckoutAge $repo 100
         }
+        Add-RunnableSettings (Join-Path $tree 'builds\repo-settings')
     }
 
     $settings = @{
@@ -357,9 +494,12 @@ try {
         Check 'pushed checkout removed' (Exists 'builds\repo-pushed') $false
         Check 'unpushed commits kept' (Exists 'builds\repo-unpushed\main.c') $true
         Check 'uncommitted work kept' (Exists 'builds\repo-dirty\notes-not-committed.txt') $true
+        Check 'a stash kept' (Exists 'builds\repo-stash\main.c') $true
+        Check 'a clean checkout with settings that name programs removed' (Exists 'builds\repo-settings') $false
+        Check 'and nothing it names ran' (Test-Path -LiteralPath $marker) $false
         Check 'kept work is listed' (((Get-Content -LiteralPath (Join-Path $temp 'state\janitor-last-daily.txt')) -join "`n") -match 'KEPT: holds uncommitted or unpushed work') $true
     } else {
-        'note: git not found at disk.gitExe; the unpushed-work checks were skipped'
+        'note: git not found; the unpushed-work checks were skipped'
     }
 
     # an emergency that the ordinary rules end leaves work alone; one that persists takes it too
