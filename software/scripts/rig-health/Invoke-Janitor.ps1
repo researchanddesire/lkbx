@@ -10,11 +10,13 @@
 # and older than the mode's minimum age. Age is the newest write anywhere inside
 # the item. Rules marked skipWhenBusy wait while a hardware job or fixture lock
 # is active (an emergency does not wait). Rules marked keepGitWork keep a
-# checkout that holds uncommitted or unpushed work, and rules marked
-# olderThanBoot keep what was written since Windows started; an emergency gives
-# those up only when everything else was not enough. -DryRun lists what would
-# go, and a mode named in disk.reportOnlyModes only ever lists. Every run leaves
-# its list in state\janitor-last-<mode>.txt.
+# checkout that may hold uncommitted or unpushed work, judged from its files by
+# Get-CheckoutWorkAtRisk: other accounts write to those folders, so nothing in
+# them is ever run, git included. Rules marked olderThanBoot keep what was
+# written since Windows started; an emergency gives those up only when
+# everything else was not enough. -DryRun lists what would go, and a mode named
+# in disk.reportOnlyModes only ever lists. Every run leaves its list in
+# state\janitor-last-<mode>.txt.
 param(
     [string]$Root = $PSScriptRoot,
     [ValidateSet('Auto', 'Daily', 'Pressure', 'Emergency')][string]$Mode = 'Auto',
@@ -60,23 +62,6 @@ function Get-TreeFacts {
         } catch { }
     }
     return $facts
-}
-
-function Test-GitWorkAtRisk {
-    # True when a checkout holds work that exists nowhere else: uncommitted or
-    # untracked files, commits on no remote, or a stash. True as well when that
-    # cannot be told, so doubt keeps the directory.
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath (Join-Path $Path '.git'))) { return $false }
-    $git = [string]$Config.disk.gitExe
-    if (-not $git -or -not (Test-Path -LiteralPath $git)) { return $true }
-    # --no-optional-locks: looking must not rewrite the index, or the tree would look freshly used.
-    $base = '--no-optional-locks -c safe.directory=* -C "{0}" ' -f $Path
-    foreach ($question in 'status --porcelain', 'log --branches --not --remotes --oneline -n 1', 'stash list') {
-        $answer = Invoke-RigExternal -File $git -Arguments ($base + $question) -TimeoutSec 120
-        if (-not $answer.ok -or $answer.out.Trim()) { return $true }
-    }
-    return $false
 }
 
 function Remove-Unit {
@@ -176,9 +161,12 @@ function Invoke-Rules {
                 $line = ('{0,10:N1} MB  {1,7:N1} d  [{2}] {3}' -f ($unit.bytes / 1MB), $ageDays, $rule.name, $unit.path)
                 if ($verdict.ok -and $Guarded) {
                     if ($rule.olderThanBoot -and $unit.newest -ge $bootUtc) { $verdict = @{ ok = $false; reason = 'written since Windows started' } }
-                    elseif ($rule.keepGitWork -and $unit.isDirectory -and (Test-GitWorkAtRisk -Path $unit.path)) {
-                        $verdict = @{ ok = $false; reason = 'holds uncommitted or unpushed work' }
-                        $script:Report.Add(@{ bytes = $unit.bytes; line = ($line + '  KEPT: holds uncommitted or unpushed work') })
+                    elseif ($rule.keepGitWork -and $unit.isDirectory) {
+                        $work = Get-CheckoutWorkAtRisk -Path $unit.path
+                        if ($work) {
+                            $verdict = @{ ok = $false; reason = "holds uncommitted or unpushed work: $work" }
+                            $script:Report.Add(@{ bytes = $unit.bytes; line = ($line + '  KEPT: holds uncommitted or unpushed work: ' + $work) })
+                        }
                     }
                 }
                 if (-not $verdict.ok) {
