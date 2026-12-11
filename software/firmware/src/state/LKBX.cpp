@@ -191,6 +191,8 @@ void LKBX::delayTask(void *pvParameters) {
         // And the deadline of a locked page whose countdown task could not
         // be created.
         plkbx->serviceCountdownWatch();
+        // The Bluetooth pairing pages draw what rad-ble reported.
+        plkbx->serviceBlePairing();
 
         vTaskDelay(100 / portTICK_PERIOD_MS);
     }

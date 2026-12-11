@@ -10,7 +10,6 @@
 #include <RadBleProtocol.generated.h>
 static bool allocationFails = false;
 // ACTUAL_NATIVE_STRING_PORT
-struct { template <typename... Args> void printf(const char*, Args...) {} } Serial;
 namespace radble {
 struct Result {
     bool ok;
@@ -19,12 +18,21 @@ struct Result {
     static Result failure(const char* code, const char* message);
 };
 // ACTUAL_RESULT
+}
+// ACTUAL_ENCODER
+namespace radble {
+// Server::sendStage sends what response::encode writes; this keeps only that.
 struct Server {
     String sent;
-    void sendStage(uint16_t, uint32_t, const char*, bool, const char*, const char*, const String&, const String&, const String&);
-    void sendSerialized(uint16_t, const String& value, bool) { sent = value; }
+    void sendStage(uint16_t, uint32_t id, const char* stage, bool ok, const char* code,
+                   const char* message, const std::string& result, const char* before,
+                   const char* after) {
+        response::Frame frame;
+        const char* wireError = response::encode(frame, {id, stage, ok, code, message, result, before, after});
+        assert(wireError == nullptr);
+        sent = String(frame.bytes, frame.size);
+    }
 };
-// ACTUAL_REPLY
 }
 #define ARDUINO_ARCH_ESP32 1
 #include <FirmwareProvenance.h>

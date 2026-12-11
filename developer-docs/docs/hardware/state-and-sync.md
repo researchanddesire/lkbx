@@ -30,11 +30,12 @@ Sync happens over MQTT for real-time responsiveness (subscribe/publish on the de
 
 ### Incoming (dashboard → device)
 
-- Lock commands
-- Unlock commands
-- Break schedule updates
-- Session setting changes
-- Time display preferences
+The device takes two MQTT commands and nothing else (`src/services/helpers/initMQTT.h`):
+
+- `sync`: the session the dashboard holds (lock state, start and end time, break settings, timer display, freeze and Chaster control). The device applies it through its state machine. While it holds a locked session, a sync that names another session, or none, is not applied: the device reads its state from the dashboard over HTTPS instead.
+- `reboot`: clears the pairing flag and restarts.
+
+The direct lock, unlock and timer commands were removed in firmware 1.21.70. A device that has been given a command key accepts only encrypted, signed commands.
 
 ## WiFi reconnection
 
