@@ -124,14 +124,13 @@ class LKBX {
     void serviceCountdownWatch();
     std::atomic<bool> countdownNeedsWatch{false};
     uint32_t countdownWatchedMs = 0;
-    // Bluetooth pairing (LKBX.blePairing.cpp): Settings > Bluetooth Pairing
+    // Bluetooth pairing (LKBX.BasicPages.cpp): Settings > Bluetooth Pairing
     // and Forget Bluetooth, and the welcome page during first setup. rad-ble
     // reports the pairing on the NimBLE host task (blePairingUi); the delay
     // task turns each change into a BlePairingChanged for the page on screen.
     void serviceBlePairing();
     void openBlePairingPage();
     void openWelcomeBlePairing();
-    void closeBlePairing();
     bool blePairingCanRetry() const;
     void forgetBlePairings();
     void drawBlePairingPage();
@@ -370,10 +369,9 @@ class LKBX {
 
             auto drawWelcomeQR = [](LKBX &o) { o.drawWelcomePage(); };
 
-            // Bluetooth pairing (LKBX.blePairing.cpp, BlePairingTransitions.inc).
+            // Bluetooth pairing (LKBX.BasicPages.cpp, BlePairingTransitions.inc).
             auto openBlePairingPage = [](LKBX &o) { o.openBlePairingPage(); };
             auto openWelcomeBlePairing = [](LKBX &o) { o.openWelcomeBlePairing(); };
-            auto closeBlePairing = [](LKBX &o) { o.closeBlePairing(); };
             auto blePairingCanRetry = [](LKBX &o) { return o.blePairingCanRetry(); };
             auto drawBlePairing = [](LKBX &o) { o.drawBlePairingPage(); };
             auto drawWelcomeBlePairing = [](LKBX &o) { o.drawWelcomeBlePairing(); };

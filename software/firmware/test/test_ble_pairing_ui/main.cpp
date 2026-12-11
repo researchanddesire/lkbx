@@ -39,7 +39,6 @@ struct Fixture {
     auto operator()() const {
         auto openBlePairingPage = [](Context& c) { c.open(); };
         auto openWelcomeBlePairing = [](Context& c) { c.open(); };
-        auto closeBlePairing = [](Context& c) { c.close(); };
         auto blePairingCanRetry = [](Context& c) {
             return !c.windowOpen && c.ui.phase() != Phase::paired;
         };
@@ -57,6 +56,15 @@ struct Fixture {
     }
 };
 using Machine = sml::sm<Fixture, sml::testing>;
+
+// The delay task's pass (LKBX::serviceBlePairing): a window that has outlived
+// the page that opened it is closed there, not by an exit action.
+static void service(Machine& machine, Context& c) {
+    if (blePairing::closesStrayWindow(
+            c.windowOpen, machine.is("blePairing"_s) ||
+                              machine.is("init.preflight.welcome"_s)))
+        c.close();
+}
 
 void setUp() {}
 void tearDown() {}
@@ -138,6 +146,13 @@ void test_the_welcome_page_reopens_until_something_paired() {
         TEST_ASSERT_FALSE(blePairing::welcomeReopensWindow(true, phase));
 }
 
+void test_a_window_is_closed_only_off_its_pages() {
+    TEST_ASSERT_TRUE(blePairing::closesStrayWindow(true, false));
+    TEST_ASSERT_FALSE(blePairing::closesStrayWindow(true, true));
+    TEST_ASSERT_FALSE(blePairing::closesStrayWindow(false, false));
+    TEST_ASSERT_FALSE(blePairing::closesStrayWindow(false, true));
+}
+
 void test_the_settings_page_opens_and_closes_the_window() {
     Context c;
     Machine machine{c};
@@ -148,14 +163,20 @@ void test_the_settings_page_opens_and_closes_the_window() {
     TEST_ASSERT_TRUE(machine.process_event(BlePairingChanged{}));
     TEST_ASSERT_EQUAL_INT(1, c.pageDraws);
     TEST_ASSERT_TRUE(machine.is("blePairing"_s));
-    // Leaving with either button closes the window.
+    // The delay task leaves the window of the page on screen alone.
+    service(machine, c);
+    TEST_ASSERT_TRUE(c.windowOpen);
+    TEST_ASSERT_EQUAL_INT(0, c.closes);
+    // Leaving with either button closes the window on its next pass.
     machine.process_event(BackPress{});
     TEST_ASSERT_TRUE(machine.is("home.settings"_s));
+    service(machine, c);
     TEST_ASSERT_FALSE(c.windowOpen);
     TEST_ASSERT_EQUAL_INT(1, c.closes);
     machine.process_event(Noop{});
     machine.process_event(ButtonPress{});
     TEST_ASSERT_TRUE(machine.is("home.settings"_s));
+    service(machine, c);
     TEST_ASSERT_EQUAL_INT(2, c.opens);
     TEST_ASSERT_EQUAL_INT(2, c.closes);
     // Off the page, a change draws nothing.
@@ -220,8 +241,11 @@ void test_the_welcome_page_shows_pairing_and_closes_it_on_leaving() {
     TEST_ASSERT_TRUE(machine.process_event(BlePairingReopen{}));
     TEST_ASSERT_TRUE(c.windowOpen);
     TEST_ASSERT_EQUAL_INT(2, c.opens);
+    service(machine, c);
+    TEST_ASSERT_TRUE(c.windowOpen);
     machine.process_event(ButtonPress{});
     TEST_ASSERT_TRUE(machine.is("init.preflight.wifiCheck"_s));
+    service(machine, c);
     TEST_ASSERT_FALSE(c.windowOpen);
     TEST_ASSERT_FALSE(machine.process_event(BlePairingReopen{}));
     TEST_ASSERT_EQUAL_INT(2, c.opens);
@@ -234,6 +258,7 @@ int main() {
     RUN_TEST(test_a_window_closing_after_a_pairing_keeps_it_paired);
     RUN_TEST(test_a_window_that_runs_out_closes_the_page);
     RUN_TEST(test_the_welcome_page_reopens_until_something_paired);
+    RUN_TEST(test_a_window_is_closed_only_off_its_pages);
     RUN_TEST(test_the_settings_page_opens_and_closes_the_window);
     RUN_TEST(test_retry_opens_a_new_window_once_one_ran_out);
     RUN_TEST(test_after_a_pairing_the_button_leaves);

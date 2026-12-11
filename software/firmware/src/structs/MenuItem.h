@@ -71,7 +71,7 @@ static const MenuItem settingsMenu[] = {
     {MenuItemE::PAIRING, Str::Menu::PAIRING, bitmap_link},
 #if LKBX_BLE_PAIRING
     // Phones and computers pair over Bluetooth by typing the code this page
-    // shows (BleControlPolicy.h, LKBX.blePairing.cpp).
+    // shows (BleControlPolicy.h, LKBX.BasicPages.cpp).
     {MenuItemE::BLUETOOTH_PAIRING, Str::Menu::BLUETOOTH_PAIRING,
      bitmap_ble_connect},
     {MenuItemE::FORGET_BLUETOOTH, Str::Menu::FORGET_BLUETOOTH, bitmap_ble_off},

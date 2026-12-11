@@ -80,7 +80,7 @@ class Pairing(unittest.TestCase):
         cls.rad_ble = (SOURCE / "rad_ble.cpp").read_text(encoding="utf-8")
         cls.header = (SOURCE / "rad_ble.h").read_text(encoding="utf-8")
         cls.nimble = (SOURCE / "nimble.h").read_text(encoding="utf-8")
-        cls.pages = (STATE / "LKBX.blePairing.cpp").read_text(encoding="utf-8")
+        cls.pages = (STATE / "LKBX.BasicPages.cpp").read_text(encoding="utf-8")
 
     def test_release_builds_require_pairing(self):
         self.assertRegex(self.header, r"kBleSecurity\s*=\s*lockbox::security::kBlePairingRequired")
@@ -105,7 +105,7 @@ class Pairing(unittest.TestCase):
             for path in (firmware / "src").rglob("*")
             if path.suffix in (".cpp", ".h", ".inc")
             and "openPairingWindow(" in path.read_text(encoding="utf-8"))
-        self.assertEqual(callers, ["src/state/LKBX.blePairing.cpp"])
+        self.assertEqual(callers, ["src/state/LKBX.BasicPages.cpp"])
         page = function_body(self.pages, "void LKBX::openBlePairingPage(")
         self.assertLess(page.index("pressedOnTheBox()"), page.index("openPairingWindow("))
         self.assertNotIn("openPairingWindow", function_body(self.rad_ble, "radble::Result handleCommand("))

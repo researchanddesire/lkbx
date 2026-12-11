@@ -102,4 +102,13 @@ inline bool welcomeReopensWindow(bool windowOpen, Phase phase) {
     return !windowOpen && phase != Phase::paired;
 }
 
+// A window stays open only while a page that opens one is on screen, whatever
+// event takes the box away from it. The delay task closes a window that has
+// outlived its page (LKBX::serviceBlePairing). An exit action would do the
+// same, but the first on_exit in the table makes the state machine keep a
+// name for on_exit with every event: about 2 KB of internal RAM.
+inline bool closesStrayWindow(bool windowOpen, bool onPairingPage) {
+    return windowOpen && !onPairingPage;
+}
+
 }  // namespace blePairing
