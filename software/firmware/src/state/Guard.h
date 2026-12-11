@@ -190,12 +190,11 @@ static auto isLockedTimer = []() {
 // table to route a locked session into the explicit "locked.frozen" state
 // instead of "locked.timer"/"locked.ready".
 //
-// With a hidden timer an unlock hold is not shown before the box's own
-// deadline, because it would say the end is near (holdShownOnScreen). Whether
-// a session may open never depends on this guard: isReadyToUnlock and
-// acceptExpiredTimer read the stored flag, so a held countdown never expires
-// and never reports ready-to-unlock, even after a reboot with a passed
-// deadline.
+// With a hidden timer an unlock hold is not shown at all, because it would say
+// where the end is (holdShownOnScreen). Whether a session may open never
+// depends on this guard: isReadyToUnlock and acceptExpiredTimer read the
+// stored flag, so a held countdown never expires and never reports
+// ready-to-unlock, even after a reboot with a passed deadline.
 static auto isFrozen = []() {
     bool frozen = false;
     bool isTimeDisp = true;
@@ -216,11 +215,8 @@ static auto isFrozen = []() {
     ESP_LOGD(GUARD_TAG, "isFrozen: %d", frozen);
     if (!freezeHoldsCountdown(frozen)) return false;
 
-    struct timeval tv{};
-    lockboxGetTimeOfDay(&tv, nullptr);
-    const uint64_t now = uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
     return holdShownOnScreen(true, isUnlockHoldReason(reason.c_str()),
-                             isTimeDisp, isTimeSynced, lockEnd, now);
+                             isTimeDisp, lockEnd);
 };
 
 // True while Chaster controls the session. Such a session asks the dashboard
@@ -306,6 +302,23 @@ static auto isReadyToUnlock = []() {
     lockboxGetTimeOfDay(&tv, nullptr);
     const uint64_t now = uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
     return end != 0 && end <= now && state != Str::Protocol::PENDING;
+};
+
+// True when the box is ready to unlock and says so on its Ready to unlock
+// page. A hidden timer the dashboard decides never shows that page: its end
+// stays hidden, and the wearer asks with Unlock in the lock menu
+// (utils/chasterAsk.h, endKeptFromWearer). Whether the box may open is
+// isReadyToUnlock's alone.
+static auto showsReadyToUnlock = []() {
+    if (!readyPageShown(isTimerDisplayed(), asksDashboardBeforeUnlock()))
+        return false;
+    return isReadyToUnlock();
+};
+
+// True while the lock menu offers Unlock (utils/chasterAsk.h).
+static auto lockMenuAsksToUnlock = []() {
+    return lockMenuOffersUnlock(isLockedTimer(), isTimerDisplayed(),
+                                asksDashboardBeforeUnlock());
 };
 
 static auto isCalibrated = []() {

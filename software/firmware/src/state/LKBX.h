@@ -694,6 +694,9 @@ class LKBX {
 
             // A Chaster session asks the dashboard before it opens.
             auto setAskUnlock = [](LKBX &o) { o.askAction = AskAction::UNLOCK; };
+            // Unlock in the lock menu, offered for a hidden timer the
+            // dashboard decides (lockMenuAsksToUnlock).
+            auto choseAskUnlock = isOption(MenuItemE::UNLOCK);
             auto setAskBreak = [](LKBX &o) { o.askAction = AskAction::BREAK; };
             auto drawAskingChaster = [](LKBX &o) {
                 // Chaster is asked for a Chaster session; for any other, the
@@ -933,7 +936,7 @@ class LKBX {
 #include "FrozenTransitions.inc"
 #include "TimerExpiryTransitions.inc"
 #include "ChasterAskTransitions.inc"
-                "locking.preflight"_s + done[isReadyToUnlock] / sendMessage(Str::Protocol::LOCKED) = "locked.ready"_s,
+                "locking.preflight"_s + done[showsReadyToUnlock] / sendMessage(Str::Protocol::LOCKED) = "locked.ready"_s,
                 "locking.preflight"_s + done[isLockedTimer] / sendMessage(Str::Protocol::LOCKED) = "locked.timer"_s,
                 "locking.preflight"_s + done[isLocked] / sendMessage(Str::Protocol::LOCKED) = "locked"_s,
                 "locking.preflight"_s + done / sendMessage(Str::Protocol::UNLOCKED) = "home"_s,
@@ -992,7 +995,7 @@ class LKBX {
                 // The Unlock button's rows are in ChasterAskTransitions.inc:
                 // a Chaster session asks first, any other unlocks.
                 "locked.ready"_s + backPress = "locked.ready.addTime"_s,
-                "locked.ready"_s + locktimer[!isReadyToUnlock] / switchToTimer = "locked.timer"_s,
+                "locked.ready"_s + locktimer[!showsReadyToUnlock] / switchToTimer = "locked.timer"_s,
                 "locked.ready"_s + lock / switchToLock = "locked"_s,
                 "locked.ready"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
                 "locked.ready"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
@@ -1000,7 +1003,7 @@ class LKBX {
 
                 "locked.ready.addTime"_s + on_entry<_> / drawAddTimeQR,
                 "locked.ready.addTime"_s + backPress = "locked.ready"_s,
-                "locked.ready.addTime"_s + locktimer[!isReadyToUnlock] / switchToTimer = "locked.timer"_s,
+                "locked.ready.addTime"_s + locktimer[!showsReadyToUnlock] / switchToTimer = "locked.timer"_s,
                 "locked.ready.addTime"_s + lock / switchToLock = "locked"_s,
                 "locked.ready.addTime"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
                 "locked.ready.addTime"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,

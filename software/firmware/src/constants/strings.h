@@ -305,6 +305,7 @@ namespace Str {
         constexpr char UPDATE_DEVICE[] PROGMEM = "Update Device";
         constexpr char ENROL_IN_ALPHA[] PROGMEM = "Enrol in Alpha";
         constexpr char VOTE_LINK[] PROGMEM = "Vote Link";
+        constexpr char UNLOCK[] PROGMEM = "Unlock";
         constexpr char MENU[] PROGMEM = "Menu";
     }  // namespace Menu
 

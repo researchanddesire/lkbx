@@ -130,6 +130,39 @@ void test_no_break_keeps_the_lock_timer_rules() {
     TEST_ASSERT_EQUAL_UINT64(60000, storedSleepDelayMs(e, kNow, 120000));
 }
 
+// Guess the timer: a hidden timer the dashboard decides wakes nothing, before
+// or after its deadline, so the box neither lights up nor stays up at the
+// end. The wearer wakes it to choose Unlock. A break the box is on keeps its
+// own wake, and the emergency lockout its own.
+void test_hidden_dashboard_timer_wakes_nothing() {
+    StoredSleepDeadlines s;
+    s.locked = true;
+    s.lockTimer = true;
+    s.timerDisplayed = false;
+    s.asksDashboard = true;
+    const uint64_t ends[] = {kNow + 5 * kHour, kNow + 180000, kNow + 1, kNow,
+                             kNow - kHour};
+    for (uint64_t end : ends) {
+        s.lockEnd = end;
+        TEST_ASSERT_EQUAL_UINT64(0, storedSleepDelayMs(s, kNow, 120000));
+    }
+    StoredSleepDeadlines b = onBreak(kNow, 2 * kHour);
+    b.lockTimer = true;
+    b.lockEnd = kNow + kHour;
+    b.timerDisplayed = false;
+    b.asksDashboard = true;
+    TEST_ASSERT_EQUAL_UINT64(2 * kHour - kBreakWakeMarginMs,
+                             storedSleepDelayMs(b, kNow, 120000));
+    StoredSleepDeadlines e = s;
+    e.emergency = true;
+    e.emergencyEnd = kNow + 180000;
+    TEST_ASSERT_EQUAL_UINT64(60000, storedSleepDelayMs(e, kNow, 120000));
+    // A visible timer of the dashboard wakes ahead of its end, as before.
+    s.timerDisplayed = true;
+    s.lockEnd = kNow + 180000;
+    TEST_ASSERT_EQUAL_UINT64(60000, storedSleepDelayMs(s, kNow, 120000));
+}
+
 // A break record beside a held lock, or on an unlocked box, is left over
 // (utils/heldLock.h) and wakes nothing.
 void test_left_over_break_record_wakes_nothing() {
@@ -167,6 +200,7 @@ int main() {
     RUN_TEST(test_break_long_over_or_without_a_start_sleeps_until_a_press);
     RUN_TEST(test_sooner_of_lock_timer_and_break_wakes_the_box);
     RUN_TEST(test_no_break_keeps_the_lock_timer_rules);
+    RUN_TEST(test_hidden_dashboard_timer_wakes_nothing);
     RUN_TEST(test_left_over_break_record_wakes_nothing);
     RUN_TEST(test_break_sleep_is_capped_at_a_day_and_never_wraps);
     return UNITY_END();

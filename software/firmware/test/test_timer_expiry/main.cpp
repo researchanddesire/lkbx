@@ -2,6 +2,7 @@
 #include <unity.h>
 
 #include "../../src/state/Events.h"
+#include "../../src/utils/chasterAsk.h"
 #include "../../src/utils/countdownWatch.h"
 #include "../../src/utils/lockMenuCountdown.h"
 
@@ -13,6 +14,8 @@ struct Context {
     bool acceptance = true;
     bool breakEnding = false;
     bool chaster = false;
+    // The session hides its timer from the wearer.
+    bool hidden = false;
     int unlocks = 0;
     int locks = 0;
     int clearedBreaks = 0;
@@ -20,7 +23,11 @@ struct Context {
 
 struct Fixture {
     auto operator()() const {
-        auto isReadyToUnlock = [](Context& c) { return c.ready; };
+        // As LKBX's guard: ready, and the page is shown (utils/chasterAsk.h).
+        auto showsReadyToUnlock = [](Context& c) {
+            return c.ready &&
+                   readyPageShown(!c.hidden, asksBeforeUnlock(c.chaster, !c.local));
+        };
         auto acceptLocalTimerUnlock = [](Context& c) {
             return c.local && c.ready && c.acceptance;
         };
@@ -148,6 +155,69 @@ void test_chaster_break_outlives_lock_window() {
     TEST_ASSERT_EQUAL_INT(0, c.clearedBreaks);
 }
 
+// Guess the timer (Gorgias ticket 289779418): a hidden timer the dashboard
+// decides gives nothing away at its deadline. No page changes, from the
+// locked page or any lock menu page, and the motor does not move.
+void test_hidden_managed_timer_stays_on_its_page_at_the_deadline() {
+    for (bool chaster : {false, true}) {
+        Context c;
+        c.local = false;
+        c.chaster = chaster;
+        c.hidden = true;
+        Machine machine{c};
+        machine.set_current_states("locked.timer"_s);
+        TEST_ASSERT_FALSE(machine.process_event(TimerExpired{}));
+        TEST_ASSERT_TRUE(machine.is("locked.timer"_s));
+        machine.set_current_states("lockMenu"_s);
+        TEST_ASSERT_FALSE(machine.process_event(TimerExpired{}));
+        TEST_ASSERT_TRUE(machine.is("lockMenu"_s));
+        machine.set_current_states("lockMenu.sleep"_s);
+        TEST_ASSERT_FALSE(machine.process_event(TimerExpired{}));
+        TEST_ASSERT_TRUE(machine.is("lockMenu.sleep"_s));
+        machine.set_current_states("lockMenu.vote"_s);
+        TEST_ASSERT_FALSE(machine.process_event(TimerExpired{}));
+        TEST_ASSERT_TRUE(machine.is("lockMenu.vote"_s));
+        TEST_ASSERT_EQUAL_INT(0, c.unlocks);
+        TEST_ASSERT_EQUAL_INT(0, c.locks);
+    }
+}
+
+// A break on a hidden timer does not end at the lock window: ending early
+// would say the time is up. It ends with the break.
+void test_hidden_managed_break_outlives_the_lock_window() {
+    Context c;
+    c.local = false;
+    c.hidden = true;
+    Machine machine{c};
+    machine.set_current_states("locked.break"_s);
+    TEST_ASSERT_FALSE(machine.process_event(TimerExpired{}));
+    TEST_ASSERT_TRUE(machine.is("locked.break"_s));
+    TEST_ASSERT_EQUAL_INT(0, c.locks);
+    TEST_ASSERT_EQUAL_INT(0, c.clearedBreaks);
+}
+
+// A hidden timer the wearer started on the box still releases itself.
+void test_hidden_local_timer_still_releases() {
+    Context c;
+    c.hidden = true;
+    Machine machine{c};
+    machine.set_current_states("locked.timer"_s);
+    machine.process_event(TimerExpired{});
+    TEST_ASSERT_TRUE(machine.is("locking"_s));
+    TEST_ASSERT_EQUAL_INT(1, c.unlocks);
+}
+
+// A visible managed timer shows Ready to unlock, as before.
+void test_visible_managed_timer_still_shows_ready() {
+    Context c;
+    c.local = false;
+    c.chaster = true;
+    Machine machine{c};
+    machine.set_current_states("locked.timer"_s);
+    machine.process_event(TimerExpired{});
+    TEST_ASSERT_TRUE(machine.is("locked.ready"_s));
+}
+
 void test_ineligible_timer_does_not_move_motor() {
     Context c;
     c.ready = false;
@@ -273,6 +343,10 @@ int main() {
     RUN_TEST(test_local_break_expiry_does_not_relock);
     RUN_TEST(test_managed_break_relocks_after_lock_window);
     RUN_TEST(test_chaster_break_outlives_lock_window);
+    RUN_TEST(test_hidden_managed_timer_stays_on_its_page_at_the_deadline);
+    RUN_TEST(test_hidden_managed_break_outlives_the_lock_window);
+    RUN_TEST(test_hidden_local_timer_still_releases);
+    RUN_TEST(test_visible_managed_timer_still_shows_ready);
     RUN_TEST(test_ineligible_timer_does_not_move_motor);
     RUN_TEST(test_session_change_before_acceptance_prevents_release);
     RUN_TEST(test_lock_menu_counts_down_a_timer_that_has_not_run_out);

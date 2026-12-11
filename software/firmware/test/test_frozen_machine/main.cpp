@@ -18,6 +18,8 @@ struct Context {
     bool expired = false;
     bool emergency = false;
     bool backOption = true;
+    // A hidden timer the dashboard decides: Ready to unlock is never shown.
+    bool endKept = false;
     int reports = 0;
     int draws = 0;
     int motors = 0;
@@ -29,8 +31,9 @@ struct Fixture {
         auto isLocked = [](Context& c) { return c.locked; };
         auto isFrozen = [](Context& c) { return c.frozen; };
         auto isLockedTimer = [](Context& c) { return c.locked && c.timed; };
-        auto isReadyToUnlock = [](Context& c) {
-            return c.locked && c.timed && c.expired && !c.frozen && !c.emergency;
+        auto showsReadyToUnlock = [](Context& c) {
+            return c.locked && c.timed && c.expired && !c.frozen &&
+                   !c.emergency && !c.endKept;
         };
         auto isEmergencyBlocked = [](Context& c) { return c.emergency; };
         auto sendMessage = [](const char*) {
@@ -207,6 +210,33 @@ void test_unfreeze_selects_timer_ready_or_permanent_without_motor() {
     TEST_ASSERT_EQUAL_INT(0, c.motors);
 }
 
+// Guess the timer: past the deadline of a hidden timer the dashboard decides,
+// every way back to the locked pages leads to the timer page, never to Ready
+// to unlock, and a Ready to unlock page left from before goes back to it.
+void test_hidden_end_never_routes_to_ready() {
+    Context c;
+    c.expired = true;
+    c.endKept = true;
+    Machine machine{c};
+    machine.set_current_states("lockMenu"_s);
+    machine.process_event(ButtonPress{});
+    machine.process_event(Done{});
+    TEST_ASSERT_TRUE(machine.is("locked.timer"_s));
+    machine.process_event(FreezeChange{});
+    TEST_ASSERT_TRUE(machine.is("locked.timer"_s));
+    machine.set_current_states("locked.frozen"_s);
+    machine.process_event(FreezeChange{});
+    TEST_ASSERT_TRUE(machine.is("locked.timer"_s));
+    machine.set_current_states("locked.ready"_s);
+    machine.process_event(FreezeChange{});
+    TEST_ASSERT_TRUE(machine.is("locked.timer"_s));
+    machine.set_current_states("locked.ready.addTime"_s);
+    machine.process_event(FreezeChange{});
+    TEST_ASSERT_TRUE(machine.is("locked.timer"_s));
+    TEST_ASSERT_EQUAL_INT(0, c.reports);
+    TEST_ASSERT_EQUAL_INT(0, c.motors);
+}
+
 void test_explicit_unlock_break_and_new_offer_keep_their_routes() {
     Context c;
     c.frozen = true;
@@ -259,6 +289,7 @@ int main() {
     RUN_TEST(test_back_option_selects_current_timer_ready_or_permanent_state);
     RUN_TEST(test_sleep_break_and_emergency_ignore_freeze_updates);
     RUN_TEST(test_unfreeze_selects_timer_ready_or_permanent_without_motor);
+    RUN_TEST(test_hidden_end_never_routes_to_ready);
     RUN_TEST(test_explicit_unlock_break_and_new_offer_keep_their_routes);
     RUN_TEST(test_metadata_reconciles_timer_modes_without_motor);
     RUN_TEST(test_runtime_dispatch_suppresses_duplicates_but_preserves_relock);
