@@ -4,8 +4,9 @@
 #include <cstdint>
 
 // RGB565 colours the menus (home, Settings and the lock menu, src/ui/menuUI.cpp
-// and src/structs/MenuItem.h) draw with. Kept free of display headers so the
-// native test test_menu_contrast can check their contrast.
+// and src/structs/MenuItem.h) draw with, and the button hints at the bottom of
+// every other page. Kept free of display headers so the native test
+// test_menu_contrast can check their contrast.
 namespace MenuPalette {
     // The page behind every menu.
     constexpr uint16_t page = 0x0000;
@@ -28,6 +29,13 @@ namespace MenuPalette {
     // Was Colors::dimRed, rgb(132 0 0), 2.0:1 (rad-app#3396).
     constexpr uint16_t emergencyFocused = 0xfb2c;
     constexpr uint16_t emergencyUnfocused = 0xf800;
+
+    // The button hints at the bottom of a page (drawButtons in
+    // src/state/LKBX.BasicPages.cpp: label, arrow and outline, such as
+    // "< Back" and "Lock >") and the LOCAL PLAY label under a local session's
+    // locked page (src/state/LKBX.animation.cpp): the unselected item's grey,
+    // 6.0:1 on the page. Was Colors::bgGray600, 2.8:1 (rad-app#3401).
+    constexpr uint16_t hint = unfocusedText;
 }
 
 #endif  // LOCKBOX_MENU_PALETTE_H

@@ -10,6 +10,7 @@
 #include <pages/TextPages.h>
 
 #include "BleControlPolicy.h"
+#include "constants/menuPalette.h"
 #include "qrcode.h"
 #include "services/rad_ble.h"
 #include "structs/Action.h"
@@ -106,7 +107,7 @@ static void drawButtons(Adafruit_GFX& gfx, const Action right,
     int16_t x1, y1;
     uint16_t w1, h1, w2, h2;
     gfx.setFont(&FreeSans9pt7b);
-    gfx.setTextColor(Colors::bgGray600);
+    gfx.setTextColor(MenuPalette::hint);
 
     gfx.getTextBounds(left.name, 0, 0, &x1, &y1, &w1, &h1);
     gfx.getTextBounds(right.name, 0, 0, &x1, &y1, &w2, &h2);
@@ -121,15 +122,15 @@ static void drawButtons(Adafruit_GFX& gfx, const Action right,
 
     if (left.visible) {
         gfx.drawRoundRect(Display::Padding::P2, Display::HEIGHT - 24, leftWidth,
-                          24, 3, Colors::bgGray600);
+                          24, 3, MenuPalette::hint);
 
         gfx.drawBitmap(Display::Padding::P2,
                        Display::HEIGHT - 24 + (24 - iconWidth) / 2, bitmap_left,
-                       iconWidth, iconWidth, Colors::bgGray600);
+                       iconWidth, iconWidth, MenuPalette::hint);
 
         gfx.drawRoundRect(Display::WIDTH - Display::Padding::P2 - rightWidth,
                           Display::HEIGHT - 24, rightWidth, 24, 3,
-                          Colors::bgGray600);
+                          MenuPalette::hint);
 
         gfx.setCursor(Display::Padding::P2 + iconWidth + iconPadding +
                           (leftWidth - iconWidth - iconPadding - w1) / 2,
@@ -140,7 +141,7 @@ static void drawButtons(Adafruit_GFX& gfx, const Action right,
     if (right.visible) {
         gfx.drawBitmap(Display::WIDTH - Display::Padding::P2 - iconWidth,
                        Display::HEIGHT - 24 + (24 - iconWidth) / 2,
-                       bitmap_right, iconWidth, iconWidth, Colors::bgGray600);
+                       bitmap_right, iconWidth, iconWidth, MenuPalette::hint);
 
         gfx.setCursor(Display::WIDTH - Display::Padding::P2 - rightWidth +
                           (rightWidth - iconWidth - iconPadding - w2) / 2,
