@@ -16,6 +16,7 @@
 #include "structs/Action.h"
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
+#include "ui/hintOutlines.h"
 #include "ui/loadingSpinner.h"
 #include "utils/blePairingUi.h"
 #include "utils/clearDisplay.h"
@@ -112,28 +113,27 @@ static void drawButtons(Adafruit_GFX& gfx, const Action right,
     gfx.getTextBounds(left.name, 0, 0, &x1, &y1, &w1, &h1);
     gfx.getTextBounds(right.name, 0, 0, &x1, &y1, &w2, &h2);
 
-    // Calculate button widths (use text width + padding + icon width)
-    uint16_t iconWidth = 24;
-    uint16_t iconPadding = 0;
-    uint16_t leftWidth =
-        w1 + 20 + iconWidth +
-        iconPadding;  // 10px padding on each side, plus icon and its padding
-    uint16_t rightWidth = w2 + 20 + iconWidth + iconPadding;
+    const int16_t iconWidth = hintOutlines::ICON;
+    const int16_t leftWidth = hintOutlines::width(w1);
+    const int16_t rightWidth = hintOutlines::width(w2);
+
+    // One outline per hint shown, each with its own hint (rad-app#3402).
+    const hintOutlines::Outlines outlines = hintOutlines::forHints(
+        left.visible, w1, right.visible, w2, Display::WIDTH, Display::HEIGHT,
+        Display::Padding::P2);
+    for (uint8_t i = 0; i < outlines.count; i++) {
+        const hintOutlines::Box& box = outlines.boxes[i];
+        gfx.drawRoundRect(box.x, box.y, box.w, box.h, hintOutlines::RADIUS,
+                          MenuPalette::hint);
+    }
 
     if (left.visible) {
-        gfx.drawRoundRect(Display::Padding::P2, Display::HEIGHT - 24, leftWidth,
-                          24, 3, MenuPalette::hint);
-
         gfx.drawBitmap(Display::Padding::P2,
                        Display::HEIGHT - 24 + (24 - iconWidth) / 2, bitmap_left,
                        iconWidth, iconWidth, MenuPalette::hint);
 
-        gfx.drawRoundRect(Display::WIDTH - Display::Padding::P2 - rightWidth,
-                          Display::HEIGHT - 24, rightWidth, 24, 3,
-                          MenuPalette::hint);
-
-        gfx.setCursor(Display::Padding::P2 + iconWidth + iconPadding +
-                          (leftWidth - iconWidth - iconPadding - w1) / 2,
+        gfx.setCursor(Display::Padding::P2 + iconWidth +
+                          (leftWidth - iconWidth - w1) / 2,
                       Display::HEIGHT - 6);
         gfx.print(left.name);
     }
@@ -144,7 +144,7 @@ static void drawButtons(Adafruit_GFX& gfx, const Action right,
                        bitmap_right, iconWidth, iconWidth, MenuPalette::hint);
 
         gfx.setCursor(Display::WIDTH - Display::Padding::P2 - rightWidth +
-                          (rightWidth - iconWidth - iconPadding - w2) / 2,
+                          (rightWidth - iconWidth - w2) / 2,
                       Display::HEIGHT - 6);
         gfx.print(right.name);
     }
