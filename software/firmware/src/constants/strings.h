@@ -158,6 +158,20 @@ namespace Str {
         constexpr char CALIBRATION_DESC[] PROGMEM =
             "Let's calibrate your motor. Hold 'Enter' to continue. ";
 
+        // Settings > Update Device when the check could not tell whether an
+        // update is due (rad-app#3398). One description per reason.
+        constexpr char UPDATE_CHECK_FAILED_TITLE[] PROGMEM =
+            "Update Check Failed";
+        constexpr char UPDATE_NO_ANSWER_DESC[] PROGMEM =
+            "We could not reach the update server, so we don't know if an "
+            "update is due. Check your connection and try again.";
+        constexpr char UPDATE_NOT_VERIFIED_DESC[] PROGMEM =
+            "An update was offered but could not be verified, so it was not "
+            "installed. Try again later or contact support.";
+        constexpr char UPDATE_NOT_STARTED_DESC[] PROGMEM =
+            "The update could not be started. Try again in a moment, or "
+            "restart the device.";
+
         constexpr char NO_UPDATE_TITLE[] PROGMEM = "You're up to date!";
         constexpr char NO_UPDATE_DESC[] PROGMEM =
             "Press any button to return home, or scan the QR code see our "

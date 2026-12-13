@@ -789,12 +789,14 @@ void LKBX::startUpdate() {
                             &TaskHandles::update)) {
         // The Updating page has no buttons, and a locked box can be sent here
         // (forceUpdate), so it must not wait for a task that does not exist.
-        // Leave through the "no update" page: any button returns home, which
-        // restores a lock. Restarting instead (as a failed install does) could
-        // loop on a forced update while memory stays short.
+        // Leave through the "could not start" page: Back returns home, which
+        // restores a lock, and Retry tries again. Restarting instead (as a
+        // failed install does) could loop on a forced update while memory
+        // stays short. It is not "up to date": nothing was checked.
         TaskHandles::update = nullptr;
         ESP_LOGE(OTA_TAG, "Could not start the update; carrying on without it");
-        sm->process_event(Error{.error = ErrorT::NO_UPDATE_AVAILABLE});
+        updateCheck::record(updateCheck::Outcome::NOT_STARTED);
+        sm->process_event(Error{.error = ErrorT::UPDATE_CHECK_FAILED});
     }
 }
 
@@ -805,9 +807,16 @@ void LKBX::updateTask(void *pvParameters) {
     // the install fails, the next boot can skip this exact automatic retry and
     // finish startup; a manual retry or a different release remains available.
     if (!prepareSoftwareUpdate()) {
-        ESP_LOGW(OTA_TAG, "No safe firmware update is ready to install");
+        // "You're up to date!" only for the dashboard's answer that no update
+        // is due; no answer, a refused offer or an update that could not start
+        // get the page that says the box could not check (rad-app#3398).
+        const updateCheck::Outcome outcome = updateCheck::last();
+        const bool upToDate = updateCheck::showsUpToDate(outcome);
+        ESP_LOGW(OTA_TAG, "No safe firmware update is ready to install (%s)",
+                 upToDate ? "none is due" : "the check failed");
         plkbx->sm->process_event(
-            Error{.error = ErrorT::NO_UPDATE_AVAILABLE});
+            Error{.error = upToDate ? ErrorT::NO_UPDATE_AVAILABLE
+                                    : ErrorT::UPDATE_CHECK_FAILED});
         vTaskDelete(nullptr);
         return;
     }
