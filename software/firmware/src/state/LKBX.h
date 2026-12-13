@@ -513,6 +513,14 @@ class LKBX {
                              Str::Url::DOCS_UPDATES);
             };
 
+            // The update check could not tell whether an update is due
+            // (UpdateResultTransitions.inc). One out-of-line call: the page
+            // picks its text from the recorded outcome.
+            auto drawUpdateCheckFailed = [](LKBX &o) {
+                o.drawUpdateCheckFailed();
+            };
+            auto markBootHttpDone = [](LKBX &) { bootHttpDone = true; };
+
             auto drawPairingQR = [](LKBX &o) {
                 o.drawPairingCode(false);
             };
@@ -1167,16 +1175,14 @@ class LKBX {
                 "update"_s + done[isOnline] = "update.idle"_s,
                 "update"_s + done[isOffline] = "wmConfig.error"_s,
                 "update"_s + error[isError(ErrorT::WIFI_ERROR)] = "wmConfig.error"_s,
-                "update"_s + error[isError(ErrorT::NO_UPDATE_AVAILABLE)] = "update.none"_s,
+                // NO_UPDATE_AVAILABLE and UPDATE_CHECK_FAILED are in
+                // UpdateResultTransitions.inc, below.
                 "update"_s + error[isError(ErrorT::OTA_FAILED)] = "update.failed"_s,
 
                 "update.failed"_s + on_entry<_> / (drawPage(&otaFailedPage), [](LKBX &) { delayTimeout = 5000; }),
                 "update.failed"_s + done / restart = X,
 
-                "update.none"_s + on_entry<_> / ([](LKBX &) { bootHttpDone = true; }, drawNoUpdateQR),
-                "update.none"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "update.none"_s + buttonPress = "home"_s,
-                "update.none"_s + backPress = "home"_s,
+#include "UpdateResultTransitions.inc"
 
                 // Wait for restart.
                 "update.idle"_s  = X,
@@ -1288,6 +1294,8 @@ class LKBX {
                     bool descriptionOnly = false);
     void drawBreakEndRequest(const String &requestedBy);
     void drawVoteQR();
+    // Settings > Update Device could not tell whether an update is due.
+    void drawUpdateCheckFailed();
 
     void sendMessage(const String &message, const String &sessionId = "") {
         // Only LOCKED is tracked until the broker acknowledges it. Any other

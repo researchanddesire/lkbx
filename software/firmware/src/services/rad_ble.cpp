@@ -698,7 +698,8 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
         } else if (path == "target.update") {
             const String state = stateName();
             handled = (state == "home.idle" || state == "home.settings" ||
-                       state == "pairing" || state == "update.none") &&
+                       state == "pairing" || state == "update.none" ||
+                       state == "update.checkFailed") &&
                       lkbx->sm->process_event(ForceUpdate{});
         } else return radble::Result::failure("unknown_path", "Unknown target path");
         if (!handled)

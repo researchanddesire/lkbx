@@ -18,6 +18,7 @@
 #include "ui/loadingSpinner.h"
 #include "utils/blePairingUi.h"
 #include "utils/clearDisplay.h"
+#include "utils/updateCheck.h"
 #include "utils/psram.h"
 #include "utils/getPairingCode.h"
 #include "utils/pairingDashboard.h"
@@ -268,6 +269,26 @@ void LKBX::drawQRCode(const String& title, const String& description,
 
         xSemaphoreGive(displayMutex);
     }
+}
+
+// The update check got no answer, refused the offer or could not start the
+// update (utils/updateCheck.h), so the box cannot say it is up to date. The
+// text says which; Retry checks again and Back returns home (rad-app#3398).
+void LKBX::drawUpdateCheckFailed() {
+    const char* description = Str::Screen::UPDATE_NO_ANSWER_DESC;
+    switch (updateCheck::last()) {
+        case updateCheck::Outcome::NOT_VERIFIED:
+            description = Str::Screen::UPDATE_NOT_VERIFIED_DESC;
+            break;
+        case updateCheck::Outcome::NOT_STARTED:
+            description = Str::Screen::UPDATE_NOT_STARTED_DESC;
+            break;
+        default:
+            break;
+    }
+    drawQRCode(Str::Screen::UPDATE_CHECK_FAILED_TITLE, description,
+               Str::Url::DOCS_UPDATES, Str::Label::HELP, {Str::Action::RETRY},
+               backAction);
 }
 
 void LKBX::drawBreakEndRequest(const String& requestedBy) {
