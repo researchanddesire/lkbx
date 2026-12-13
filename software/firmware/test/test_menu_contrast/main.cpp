@@ -10,6 +10,10 @@
 // Emergency Unlock in Colors::dimRed, 2.0:1. These checks hold the menu
 // palette to the WCAG 2.x contrast ratio body text of this size needs (4.5:1)
 // and keep the selected row brighter than the rest.
+//
+// rad-app#3401: the button hints at the bottom of the other pages ("< Back",
+// "Lock >") and the LOCAL PLAY label used the same 2.8:1 grey; they now use
+// MenuPalette::hint, held to the same ratio.
 
 void setUp() {}
 void tearDown() {}
@@ -124,6 +128,18 @@ void test_emergency_unlock_stays_red() {
     }
 }
 
+void test_button_hints_are_readable() {
+    // Label, arrow and outline of every hint, and the LOCAL PLAY label, sit
+    // on the black page.
+    TEST_ASSERT_TRUE(contrast(MenuPalette::hint, MenuPalette::page) >=
+                     BODY_TEXT);
+    TEST_ASSERT_DOUBLE_WITHIN(0.05, 6.04,
+                              contrast(MenuPalette::hint, MenuPalette::page));
+    // The grey they used before (captures A09, A17-A20) did not reach it.
+    TEST_ASSERT_TRUE(contrast(OLD_UNFOCUSED, MenuPalette::page) < BODY_TEXT);
+    TEST_ASSERT_TRUE(MenuPalette::hint != OLD_UNFOCUSED);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_contrast_matches_known_values);
@@ -132,5 +148,6 @@ int main(int, char**) {
     RUN_TEST(test_selected_item_stands_out);
     RUN_TEST(test_emergency_unlock_is_readable_in_both_states);
     RUN_TEST(test_emergency_unlock_stays_red);
+    RUN_TEST(test_button_hints_are_readable);
     return UNITY_END();
 }

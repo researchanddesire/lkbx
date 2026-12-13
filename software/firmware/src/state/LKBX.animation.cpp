@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "Fonts/FreeSans9pt7b.h"
+#include "constants/menuPalette.h"
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
 #include "ui/loadingSpinner.h"
@@ -26,7 +27,7 @@ namespace {
         uint16_t w = 0;
         uint16_t h = 0;
         display.getTextBounds(word, 0, 0, &x1, &y1, &w, &h);
-        display.setTextColor(Colors::bgGray600);
+        display.setTextColor(MenuPalette::hint);
         display.setCursor((Display::WIDTH - w) / 2, Display::HEIGHT - 12);
         display.print(word);
     }
