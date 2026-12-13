@@ -163,8 +163,8 @@ namespace Str {
         constexpr char UPDATE_CHECK_FAILED_TITLE[] PROGMEM =
             "Update Check Failed";
         constexpr char UPDATE_NO_ANSWER_DESC[] PROGMEM =
-            "We could not reach the update server, so we don't know if an "
-            "update is due. Check your connection and try again.";
+            "We could not reach the update server. Check your connection and "
+            "try again.";
         constexpr char UPDATE_NOT_VERIFIED_DESC[] PROGMEM =
             "An update was offered but could not be verified, so it was not "
             "installed. Try again later or contact support.";
