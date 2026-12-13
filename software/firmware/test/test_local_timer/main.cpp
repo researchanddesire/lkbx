@@ -45,7 +45,6 @@ struct Fixture {
         return make_transition_table(
             *"fixture"_s + event<Done> = "fixture"_s,
 #include "../../src/state/LocalTimerTransitions.inc"
-            "timer"_s + backPress = "home.idle"_s,
             "locking"_s + event<Done> = "home"_s
         );
     }
@@ -147,6 +146,27 @@ void test_back_still_leaves_the_refused_page() {
     TEST_ASSERT_EQUAL_INT(0, c.locks);
 }
 
+// rad-app#3399: the page's hints read "< Back" and "Lock >". Back leaves a
+// page that shows a duration without locking or saving a deadline, and the
+// press the hint names still locks.
+void test_back_leaves_a_shown_duration_without_locking() {
+    Context c;
+    c.duration = kTenMinutes;
+    Machine machine{c};
+    machine.set_current_states("timer"_s);
+    TEST_ASSERT_TRUE(machine.process_event(BackPress{}));
+    TEST_ASSERT_TRUE(machine.is("home.idle"_s));
+    TEST_ASSERT_EQUAL_INT(0, c.locks);
+    TEST_ASSERT_EQUAL_INT(0, c.saves);
+    TEST_ASSERT_EQUAL_INT(0, c.notices);
+    TEST_ASSERT_TRUE(c.savedDeadline == 0);
+
+    machine.set_current_states("timer"_s);
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.is("locking"_s));
+    TEST_ASSERT_EQUAL_INT(1, c.locks);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_a_shown_duration_locks_with_its_deadline_saved);
@@ -156,5 +176,6 @@ int main() {
     RUN_TEST(test_a_refused_press_can_be_repeated_without_locking);
     RUN_TEST(test_the_press_locks_once_the_page_has_a_duration);
     RUN_TEST(test_back_still_leaves_the_refused_page);
+    RUN_TEST(test_back_leaves_a_shown_duration_without_locking);
     return UNITY_END();
 }

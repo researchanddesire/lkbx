@@ -278,6 +278,9 @@ namespace Str {
 
         // Timer unit defaults
         constexpr char TIMER_DEFAULT[] PROGMEM = "10 minutes";
+        // The Lock Timer page (home > Lock): its title, over the dial. Its
+        // hints are the shared Back and Lock labels (rad-app#3399).
+        constexpr char TIMER_TITLE[] PROGMEM = "Lock Timer";
 
         // The Wi-Fi setup page when its setup network could not be started.
         constexpr char WIFI_SETUP_UNAVAILABLE_TITLE[] PROGMEM =

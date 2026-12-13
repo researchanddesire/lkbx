@@ -7,7 +7,6 @@
 
 #include "Fonts/FreeSans9pt7b.h"
 #include "ui/Animation.h"
-#include "utils/clearDisplay.h"
 #include "utils/memory.h"
 #include "utils/timerDialLabel.h"
 
@@ -56,9 +55,14 @@ GFXcanvas16 *timerCanvas = nullptr;
 void drawTimerConfigTask(void *pvParameters) {
     auto *lkbx = static_cast<LKBX *>(pvParameters);
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(lkbx->display);
-        xSemaphoreGive(displayMutex);
+    // The title and hints at once, the dial once its canvas is there. The
+    // page this visit asked for (TimerPage::REDRAW) is then up, and the loop
+    // below only adds the dial to it. If the display was busy, the loop
+    // draws the whole page instead.
+    if (lkbx->drawTimerFrame()) {
+        LKBX::TimerPage expected = LKBX::TimerPage::REDRAW;
+        lkbx->timerPage.compare_exchange_strong(expected,
+                                                LKBX::TimerPage::DIAL);
     }
 
     auto isInCorrectState = [](LKBX *lkbx) { return lkbx->sm->is("timer"_s); };
@@ -107,15 +111,18 @@ void drawTimerConfigTask(void *pvParameters) {
             constrain(maxYears - lkbx->encoder.readEncoder(), 30, maxYears);
 
         // The page was entered again while this task was still running, or
-        // a notice was drawn over the dial: paint the whole page again. A
-        // notice stays up until the dial is turned.
+        // a notice was drawn over the dial: paint the whole page again, its
+        // title and hints included. A notice stays up until the dial is
+        // turned.
         const LKBX::TimerPage shown = lkbx->timerPage.load();
         const bool turned = encoderValue != lastEncoderValue;
         if (shown == LKBX::TimerPage::REDRAW ||
             (shown == LKBX::TimerPage::NOTICE && turned)) {
-            if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-                clearScreen(lkbx->display);
-                xSemaphoreGive(displayMutex);
+            if (!lkbx->drawTimerFrame()) {
+                // The display was busy: try again rather than leave the
+                // page without its title and hints.
+                vTaskDelay(100 / portTICK_PERIOD_MS);
+                continue;
             }
             lkbx->timerPage.store(LKBX::TimerPage::DIAL);
             isFirstRun = true;
