@@ -6,6 +6,7 @@
 #include "BleControlPolicy.h"
 #include "constants/Colors.h"
 #include "constants/PerferenceKeys.h"
+#include "constants/menuPalette.h"
 #include "constants/strings.h"
 #include "ui/iconsSmall.h"
 
@@ -60,8 +61,9 @@ static const MenuItem lockedMenu[] = {
     {MenuItemE::WIFI_SETTINGS, Str::Menu::WIFI_SETTINGS, bitmap_wifi},
     {MenuItemE::BREAK, Str::Menu::TAKE_A_BREAK, bitmap_coffee,
      .setting = Keys::Session::isBreak},
-    {MenuItemE::EMERGENCY, Str::Menu::EMERGENCY_UNLOCK, bitmap_emergency, Colors::red,
-     Colors::dimRed, .setting = Keys::Session::isEUnlock},
+    {MenuItemE::EMERGENCY, Str::Menu::EMERGENCY_UNLOCK, bitmap_emergency,
+     MenuPalette::emergencyFocused, MenuPalette::emergencyUnfocused,
+     .setting = Keys::Session::isEUnlock},
     {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},
 };
 
@@ -99,8 +101,9 @@ static const MenuItem lockedMenuNoBreak[] = {
     {MenuItemE::WIFI_SETTINGS, Str::Menu::WIFI_SETTINGS, bitmap_wifi},
     {MenuItemE::BREAK, Str::Menu::TAKE_A_BREAK, bitmap_coffee,
      .setting = Keys::Session::isBreak},
-    {MenuItemE::EMERGENCY, Str::Menu::EMERGENCY_UNLOCK, bitmap_emergency, Colors::red,
-     Colors::dimRed, .setting = Keys::Session::isEUnlock},
+    {MenuItemE::EMERGENCY, Str::Menu::EMERGENCY_UNLOCK, bitmap_emergency,
+     MenuPalette::emergencyFocused, MenuPalette::emergencyUnfocused,
+     .setting = Keys::Session::isEUnlock},
     {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},
 };
 
