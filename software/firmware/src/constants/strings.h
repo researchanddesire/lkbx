@@ -68,10 +68,10 @@ namespace Str {
         constexpr char WIFI_SETUP_QR[] PROGMEM =
             "WIFI:S:Lockbox Setup;T:nopass;;";
 
-        constexpr char WIFI_ERROR_TITLE[] PROGMEM = "Could Not Connect to WiFi";
+        constexpr char WIFI_ERROR_TITLE[] PROGMEM = "Could Not Connect to Wi-Fi";
         constexpr char WIFI_ERROR_DESC[] PROGMEM =
             "We couldn't connect to your saved network. You can try a "
-            "different network or skip WiFi setup for now.";
+            "different network or skip Wi-Fi setup for now.";
 
         constexpr char WIFI_ERROR_NETWORK_TITLE[] PROGMEM =
             "E-LOCK-10: Network Unreachable";
@@ -151,7 +151,7 @@ namespace Str {
         constexpr char COULD_NOT_CONNECT_TITLE[] PROGMEM =
             "E-LOCK-10: Could Not Connect";
         constexpr char COULD_NOT_CONNECT_DESC[] PROGMEM =
-            "We could not connect to the WiFi network. Please check your "
+            "We could not connect to the Wi-Fi network. Please check your "
             "credentials.";
 
         constexpr char CALIBRATION_TITLE[] PROGMEM = "Calibrating";
@@ -174,7 +174,7 @@ namespace Str {
 
         constexpr char NO_UPDATE_TITLE[] PROGMEM = "You're up to date!";
         constexpr char NO_UPDATE_DESC[] PROGMEM =
-            "Press any button to return home, or scan the QR code see our "
+            "Press any button to return home, or scan the QR code to see our "
             "update log.";
 
         constexpr char PAIRING_PREFIX[] PROGMEM = "Pairing: ";
@@ -349,7 +349,7 @@ namespace Str {
         constexpr char SETTINGS[] PROGMEM = "Settings";
         constexpr char SLEEP[] PROGMEM = "Sleep";
         constexpr char GO_BACK[] PROGMEM = "Go Back";
-        constexpr char WIFI_SETTINGS[] PROGMEM = "WiFi Settings";
+        constexpr char WIFI_SETTINGS[] PROGMEM = "Wi-Fi Settings";
         constexpr char TAKE_A_BREAK[] PROGMEM = "Take A Break";
         constexpr char EMERGENCY_UNLOCK[] PROGMEM = "Emergency Unlock";
         constexpr char RESTART_DEVICE[] PROGMEM = "Restart Device";
@@ -366,14 +366,21 @@ namespace Str {
     // ───────────────────────────────────────────────────────
     namespace Time {
         constexpr char NOW[] PROGMEM = "Now!";
-        constexpr char SECOND[] PROGMEM = " second";
-        constexpr char SECONDS_SUFFIX[] PROGMEM = "s";
+        // Lock Timer dial units: singular for a count of one ("1 minute"),
+        // plural otherwise (utils/timerDialLabel.h).
+        constexpr char SUFFIX_SECOND[] PROGMEM = " second";
         constexpr char SUFFIX_SECONDS[] PROGMEM = " seconds";
+        constexpr char SUFFIX_MINUTE[] PROGMEM = " minute";
         constexpr char SUFFIX_MINUTES[] PROGMEM = " minutes";
+        constexpr char SUFFIX_HOUR[] PROGMEM = " hour";
         constexpr char SUFFIX_HOURS[] PROGMEM = " hours";
+        constexpr char SUFFIX_DAY[] PROGMEM = " day";
         constexpr char SUFFIX_DAYS[] PROGMEM = " days";
+        constexpr char SUFFIX_WEEK[] PROGMEM = " week";
         constexpr char SUFFIX_WEEKS[] PROGMEM = " weeks";
+        constexpr char SUFFIX_MONTH[] PROGMEM = " month";
         constexpr char SUFFIX_MONTHS[] PROGMEM = " months";
+        constexpr char SUFFIX_YEAR[] PROGMEM = " year";
         constexpr char SUFFIX_YEARS[] PROGMEM = " years";
         constexpr char YEAR_ABBR[] PROGMEM = "y ";
         constexpr char DAY_ABBR[] PROGMEM = "d ";
