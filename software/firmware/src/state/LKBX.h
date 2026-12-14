@@ -956,7 +956,6 @@ class LKBX {
                 // timer state to let the user set the lock duration.
                 "timer"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "timer"_s + on_entry<_> / (drawTimerConfig),
-                "timer"_s + backPress = "home.idle"_s,
                 "timer"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "timer"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
 #include "LocalTimerTransitions.inc"
@@ -1279,6 +1278,10 @@ class LKBX {
     // Shown when the timer page cannot be drawn or the timer's end cannot be
     // saved. The box does not lock.
     void drawTimerUnavailable();
+    // Clears the timer page and draws its title and button hints ("< Back",
+    // "Lock >"); the dial task draws the dial and the duration between them.
+    // False when the display was busy and nothing was drawn.
+    bool drawTimerFrame();
     // Set by the phase-1 pairing check; routes preflight to the pairing prompt.
     bool initNeedsPairing = false;
     bool initPairingStatusKnown = false;

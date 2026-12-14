@@ -443,6 +443,21 @@ void LKBX::drawNotice(const char* title, const String& body,
     xSemaphoreGive(displayMutex);
 }
 
+// The Lock Timer page (home > Lock) around its dial: the title, and the hints
+// every other page has, because a press here locks the box at once for the
+// time shown and Back leaves without locking (rad-app#3399). The dial and its
+// duration are drawn by the dial task (LKBX.timer.cpp) in a 128 x 128 canvas
+// that sits below the title's rule and above the hints, whatever the
+// duration's length.
+bool LKBX::drawTimerFrame() {
+    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return false;
+    clearScreen(display);
+    drawHeading(display, Str::Screen::TIMER_TITLE);
+    drawButtons(display, {Str::Action::LOCK}, backAction);
+    xSemaphoreGive(displayMutex);
+    return true;
+}
+
 // The six-digit code a phone or computer types to pair over Bluetooth,
 // large and centred under its heading (the pairing pages below).
 void LKBX::drawBlePairingCode(uint32_t code, const Action& right,

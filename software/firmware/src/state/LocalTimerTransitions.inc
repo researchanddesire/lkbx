@@ -13,3 +13,6 @@
 // blank, and Lock then locked the box with no deadline at all.
 "timer"_s + buttonPress[saveLocalTimer] / lockTimerAction = "locking"_s,
 "timer"_s + buttonPress / showTimerUnavailable,
+// The page's hints say so: a press locks ("Lock >") and Back leaves without
+// locking ("< Back"), whatever the dial shows (rad-app#3399).
+"timer"_s + backPress = "home.idle"_s,
