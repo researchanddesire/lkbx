@@ -12,6 +12,7 @@ namespace Str {
         constexpr char BACK[] PROGMEM = "Back";
         constexpr char SKIP[] PROGMEM = "Skip";
         constexpr char RETRY[] PROGMEM = "Retry";
+        constexpr char START_OVER[] PROGMEM = "Start Over";
         constexpr char NEXT[] PROGMEM = "Next";
         constexpr char SLEEP[] PROGMEM = "Sleep";
         constexpr char BREAK[] PROGMEM = "Break";
