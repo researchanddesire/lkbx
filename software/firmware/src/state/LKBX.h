@@ -473,24 +473,7 @@ class LKBX {
             };
 
             auto drawAcceptLockQR = [](LKBX &o) {
-                String name;
-                String requestedBy;
-                if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-                    preferences.begin(Keys::session);
-                    name = preferences.getString(Keys::Session::lockName, "");
-                    requestedBy = preferences.getString(Keys::Session::requestedBy, "");
-                    preferences.end();
-                    xSemaphoreGive(preferencesMutex);
-                }
-                if (name.isEmpty()) name = "Lock session";
-                if (requestedBy.isEmpty()) requestedBy = "Your keyholder";
-                const String description = requestedBy +
-                    " wants to start lock session \"" + name +
-                    "\". No response in 5 min cancels.";
-                o.drawQRCode(Str::Screen::ACCEPT_LOCK_TITLE,
-                             description,
-                             Str::Url::DOCS_QUICK_START, Str::Label::INFO,
-                             {Str::Action::ACCEPT}, {Str::Action::DECLINE});
+                o.drawAcceptLock();
             };
             auto declineLockAction = [](LKBX &o) {
                 const String id = declineOfferedLockSession();
@@ -1324,6 +1307,7 @@ class LKBX {
                     const Action &left = backAction,
                     bool descriptionOnly = false);
     void drawBreakEndRequest(const String &requestedBy);
+    void drawAcceptLock();
     void drawVoteQR();
     // Settings > Update Device could not tell whether an update is due.
     void drawUpdateCheckFailed();
