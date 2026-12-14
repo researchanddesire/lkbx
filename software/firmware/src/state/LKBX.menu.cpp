@@ -163,20 +163,9 @@ void LKBX::drawEmergencyMenu() {
         xSemaphoreGive(preferencesMutex);
     }
 
-    if (isEUnlock && isBreak) {
-        activeMenu = lockedMenu;
-        menuSize = sizeof(lockedMenu) / sizeof(lockedMenu[0]);
-    } else if (isEUnlock) {
-        activeMenu = lockedMenuNoBreak;
-        menuSize = sizeof(lockedMenuNoBreak) / sizeof(lockedMenuNoBreak[0]);
-    } else if (isBreak) {
-        activeMenu = lockedMenuNoEUnlock;
-        menuSize = sizeof(lockedMenuNoEUnlock) / sizeof(lockedMenuNoEUnlock[0]);
-    } else {
-        activeMenu = lockedMenuNoBreakNoEUnlock;
-        menuSize = sizeof(lockedMenuNoBreakNoEUnlock) /
-                   sizeof(lockedMenuNoBreakNoEUnlock[0]);
-    }
+    const MenuList menu = lockedMenuFor(isEUnlock, isBreak);
+    activeMenu = menu.items;
+    menuSize = menu.size;
 
     // With a voting link the menu offers it right after Go Back.
     static MenuItem lockedMenuWithVote[maxLockedMenuItems];
