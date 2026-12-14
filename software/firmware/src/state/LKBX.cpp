@@ -13,6 +13,7 @@
 #include "services/hardwareHealth.h"
 #include "services/ntp.h"
 #include "structs/Version.h"
+#include "ui/lockoutTimeLine.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
 #include "utils/stringFormat.h"
@@ -426,6 +427,8 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
 
     // Define the height for the time canvas
     const int TIME_CANVAS_HEIGHT = 48;
+    static_assert(lockoutTimeLine::HEIGHT <= TIME_CANVAS_HEIGHT,
+                  "the lockout page's band is drawn from the time canvas");
     GFXcanvas1 timeRemainingCanvas(Display::WIDTH, TIME_CANVAS_HEIGHT);
     // Without its buffer the canvas draws nothing and has nothing to show.
     // The loop still runs: it is what acts at the deadline.
@@ -560,8 +563,14 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
 
         int x = 0;
         int y = Display::StatusbarHeight + 24;
+        // The rows of the canvas put on the screen, from its top.
+        int shownHeight = TIME_CANVAS_HEIGHT;
         if (isEmergencyBlocked) {
-            y = Display::HEIGHT - 24;
+            // The lockout page is a QR page with a "Wi-Fi >" hint. Its line
+            // gets the band between the QR code and the hint row, and only
+            // that band is drawn (ui/lockoutTimeLine.h, rad-app#3407).
+            y = lockoutTimeLine::TOP;
+            shownHeight = lockoutTimeLine::HEIGHT;
         }
 
         if (freezeShown) {
@@ -633,8 +642,11 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             }
 
             // The smaller face is for a long visible countdown only: a hidden
-            // timer's page must look the same however much time is left.
-            if (isTimeDisp && remainingTimeMs > 365 * 24 * 60 * 60 * 1000ULL) {
+            // timer's page must look the same however much time is left. The
+            // lockout page always uses it: its line sits under the
+            // description, in a band the larger face's digits would fill.
+            if (isEmergencyBlocked ||
+                (isTimeDisp && remainingTimeMs > 365 * 24 * 60 * 60 * 1000ULL)) {
                 timeRemainingCanvas.setFont(
                     &Workbench_Regular_VariableFont_BLED_SCAN16pt7b);
             } else {
@@ -648,10 +660,23 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
                 timeRemainingCanvas.setFont(&FreeSans9pt7b);
                 timeRemainingCanvas.getTextBounds(timeStr, 0, 0, &x1, &y1, &w,
                                                   &h);
+            } else if (isEmergencyBlocked &&
+                       !lockoutTimeLine::fitsColumn(x1, w)) {
+                // Every lockout countdown fits beside the QR code; a longer
+                // time (the ended session's elapsed time, in days) takes the
+                // text face so that it does too.
+                timeRemainingCanvas.setFont(&FreeSans9pt7b);
+                timeRemainingCanvas.getTextBounds(timeStr, 0, 0, &x1, &y1, &w,
+                                                  &h);
             }
 
-            x = (Display::WIDTH - w) / 2;
-            timeRemainingCanvas.setCursor(x, 14 + 20);
+            if (isEmergencyBlocked) {
+                timeRemainingCanvas.setCursor(lockoutTimeLine::LEFT,
+                                              lockoutTimeLine::baseline(y1, h));
+            } else {
+                x = (Display::WIDTH - w) / 2;
+                timeRemainingCanvas.setCursor(x, 14 + 20);
+            }
             timeRemainingCanvas.println(timeStr);
         }
 
@@ -690,8 +715,10 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
         if (canvasReady && shouldDrawCountdown(plkbx) &&
             !frozenFrameUnchanged &&
             xSemaphoreTake(displayMutex, 100) == pdTRUE) {
+            // The canvas's top shownHeight rows: a bitmap of the canvas's
+            // width has the canvas's row stride.
             plkbx->display.drawBitmap(0, y, timeRemainingCanvas.getBuffer(),
-                                      Display::WIDTH, TIME_CANVAS_HEIGHT,
+                                      Display::WIDTH, shownHeight,
                                       Colors::white, Colors::black);
             xSemaphoreGive(displayMutex);
             lastFrozenDisplay = nextDisplay;

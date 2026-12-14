@@ -24,7 +24,7 @@ namespace Str {
         constexpr char ACCEPT[] PROGMEM = "Accept";
         constexpr char DECLINE[] PROGMEM = "Decline";
         constexpr char DONT_SHOW_AGAIN[] PROGMEM = "Don't show again";
-        constexpr char WIFI_SETUP[] PROGMEM = "Wi-Fi Setup";
+        constexpr char WIFI[] PROGMEM = "Wi-Fi";
         constexpr char DONE[] PROGMEM = "Done";
         constexpr char CANCEL[] PROGMEM = "Cancel";
         constexpr char FORGET[] PROGMEM = "Forget";

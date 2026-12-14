@@ -486,11 +486,14 @@ class LKBX {
                              {Str::Action::UNLOCK});
             };
 
+            // Enter opens Wi-Fi setup ("Wi-Fi >") and Back does nothing, so
+            // there is no "< Back". The countdown task draws the time line
+            // between the QR code and the hint (ui/lockoutTimeLine.h).
             auto drawEBlockedQR = [](LKBX &o) {
                 o.drawQRCode(Str::Screen::EBLOCKED_TITLE,
                              Str::Screen::EBLOCKED_DESC,
                              Str::Url::DOCS_EBLOCK_ERROR, Str::Label::INFO,
-                             {Str::Action::WIFI_SETUP});
+                             {Str::Action::WIFI}, Action{.visible = false});
             };
 
             auto drawCouldNotConnectQR = [](LKBX &o) {
