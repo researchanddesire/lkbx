@@ -4,7 +4,6 @@
 #include <Arduino.h>
 
 #include "BleControlPolicy.h"
-#include "constants/Colors.h"
 #include "constants/PerferenceKeys.h"
 #include "constants/menuPalette.h"
 #include "constants/strings.h"
@@ -95,12 +94,12 @@ static const MenuItem lockedMenuNoEUnlock[] = {
     {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},
 };
 
+// rad-app#3406: this list used to offer Take A Break too, so a session with
+// breaks off showed it and then answered "Breaks Not Enabled".
 static const MenuItem lockedMenuNoBreak[] = {
     {MenuItemE::BACK, Str::Menu::GO_BACK, bitmap_back},
     {MenuItemE::SLEEP, Str::Menu::SLEEP, bitmap_sleep},
     {MenuItemE::WIFI_SETTINGS, Str::Menu::WIFI_SETTINGS, bitmap_wifi},
-    {MenuItemE::BREAK, Str::Menu::TAKE_A_BREAK, bitmap_coffee,
-     .setting = Keys::Session::isBreak},
     {MenuItemE::EMERGENCY, Str::Menu::EMERGENCY_UNLOCK, bitmap_emergency,
      MenuPalette::emergencyFocused, MenuPalette::emergencyUnfocused,
      .setting = Keys::Session::isEUnlock},
@@ -113,6 +112,29 @@ static const MenuItem lockedMenuNoBreakNoEUnlock[] = {
     {MenuItemE::WIFI_SETTINGS, Str::Menu::WIFI_SETTINGS, bitmap_wifi},
     {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},
 };
+
+// One of the lock menus above, with its length.
+struct MenuList {
+    const MenuItem* items;
+    int size;
+};
+
+// The lock menu for a session's settings: Take A Break only when breaks are
+// allowed, Emergency Unlock only when emergency unlock is allowed
+// (LKBX::drawEmergencyMenu; test_lock_menu pins every combination).
+inline MenuList lockedMenuFor(bool emergencyUnlockAllowed, bool breakAllowed) {
+    if (emergencyUnlockAllowed && breakAllowed)
+        return {lockedMenu, sizeof(lockedMenu) / sizeof(lockedMenu[0])};
+    if (emergencyUnlockAllowed)
+        return {lockedMenuNoBreak,
+                sizeof(lockedMenuNoBreak) / sizeof(lockedMenuNoBreak[0])};
+    if (breakAllowed)
+        return {lockedMenuNoEUnlock,
+                sizeof(lockedMenuNoEUnlock) / sizeof(lockedMenuNoEUnlock[0])};
+    return {lockedMenuNoBreakNoEUnlock,
+            sizeof(lockedMenuNoBreakNoEUnlock) /
+                sizeof(lockedMenuNoBreakNoEUnlock[0])};
+}
 
 // Added to the lock menu, right after Go Back, while the session has a voting
 // link (Chaster Share links). It opens the link as a QR code.
