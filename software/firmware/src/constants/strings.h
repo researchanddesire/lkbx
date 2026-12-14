@@ -77,7 +77,7 @@ namespace Str {
             "E-LOCK-10: Network Unreachable";
         constexpr char WIFI_ERROR_NETWORK_DESC[] PROGMEM =
             "Your saved Wi-Fi network was not found or is out of range. Move "
-            "closer to your router or choose a different network.";
+            "closer to your router or choose another network.";
 
         constexpr char WIFI_ERROR_AUTH_TITLE[] PROGMEM =
             "E-LOCK-10: Wi-Fi Login Failed";
@@ -98,29 +98,28 @@ namespace Str {
             "your internet connection or try again later.";
 
         constexpr char MQTT_ERROR_TITLE[] PROGMEM =
-            "E-LOCK-11: Server Connection Failed";
+            "E-LOCK-11: No Server Connection";
         constexpr char MQTT_ERROR_DESC[] PROGMEM =
             "Could not connect to the messaging server within 30 seconds. You "
-            "can retry or skip for now.";
+            "can try again.";
 
         constexpr char AUTH_RATE_LIMITED_TITLE[] PROGMEM =
             "E-LOCK-13: Too Many Requests";
         constexpr char AUTH_RATE_LIMITED_DESC[] PROGMEM =
             "The dashboard is receiving too many requests from your network. "
-            "Wait a minute, then retry, or skip for now.";
+            "Wait a minute, then try again.";
 
         constexpr char SIGN_IN_FAILED_TITLE[] PROGMEM =
-            "E-LOCK-14: Dashboard Sign-In Failed";
+            "E-LOCK-14: Sign-In Failed";
         constexpr char SIGN_IN_FAILED_DESC[] PROGMEM =
             "The Lockbox could not finish signing in to the dashboard. Check "
-            "your internet connection, then retry, or skip for now.";
+            "your internet connection, then try again.";
 
         constexpr char DEVICE_KEY_FAILED_TITLE[] PROGMEM =
             "E-LOCK-999: Secure ID Not Saved";
         constexpr char DEVICE_KEY_FAILED_DESC[] PROGMEM =
-            "The Lockbox could not store its secure ID. It still works and "
-            "signs in as before. Press to continue, and contact support if "
-            "this keeps appearing.";
+            "The Lockbox could not store its secure ID, but it still works "
+            "and signs in as before. Contact support if this repeats.";
 
         constexpr char WELCOME_TITLE[] PROGMEM = "Welcome to your new Lockbox!";
         constexpr char WELCOME_DESC[] PROGMEM =
