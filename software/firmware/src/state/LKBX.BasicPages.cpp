@@ -17,6 +17,7 @@
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
 #include "ui/hintOutlines.h"
+#include "ui/setupHints.h"
 #include "ui/loadingSpinner.h"
 #include "utils/blePairingUi.h"
 #include "utils/clearDisplay.h"
@@ -484,8 +485,17 @@ void LKBX::drawBlePairingCode(uint32_t code, const Action& right,
 
 // The Wi-Fi setup page without its setup network: the portal could not be
 // opened. Drawn by the activity log task over the QR code, with the buttons
-// the page had, which leave it as they did.
+// the page had, which leave it as they did. First setup's page has no Back
+// (ui/setupHints.h, rad-app#3408).
 void LKBX::drawWifiSetupUnavailable() {
+    if (sm->is("init.preflight.wifiSetup"_s)) {
+        const setupHints::Hints hints =
+            setupHints::forPage(setupHints::Page::WIFI_SETUP);
+        drawNotice(Str::Screen::WIFI_SETUP_UNAVAILABLE_TITLE,
+                   Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, hints.right,
+                   hints.left);
+        return;
+    }
     drawNotice(Str::Screen::WIFI_SETUP_UNAVAILABLE_TITLE,
                Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, continueAction,
                backAction);

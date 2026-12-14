@@ -32,6 +32,7 @@
 #include "structs/Action.h"
 #include "structs/MenuItem.h"
 #include "tasks/TaskStart.h"
+#include "ui/setupHints.h"
 #include "utils/breakTiming.h"
 #include "utils/chasterAsk.h"
 #include "utils/countdownWatch.h"
@@ -307,64 +308,88 @@ class LKBX {
                 requestWifiPortal();
             };
 
+            // First setup's Wi-Fi Setup: the same page and portal, without the
+            // Back hint, because Back has no transition there (rad-app#3408).
+            auto openFirstSetupWifi = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_SETUP);
+                o.drawQRCode(Str::Screen::WIFI_SETUP_TITLE,
+                             Str::Screen::WIFI_SETUP_DESC,
+                             Str::Screen::WIFI_SETUP_QR, Str::Label::WIFI,
+                             hints.right, hints.left);
+                requestWifiPortal();
+            };
+
             auto drawWifiErrorNetworkQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_NETWORK_TITLE,
                              Str::Screen::WIFI_ERROR_NETWORK_DESC,
                              Str::Url::DOCS_WIFI_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawWifiErrorAuthQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_AUTH_TITLE,
                              Str::Screen::WIFI_ERROR_AUTH_DESC,
                              Str::Url::DOCS_WIFI_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawWifiErrorNoIpQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_NO_IP_TITLE,
                              Str::Screen::WIFI_ERROR_NO_IP_DESC,
                              Str::Url::DOCS_WIFI_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawWifiErrorServerQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_SERVER_TITLE,
                              Str::Screen::WIFI_ERROR_SERVER_DESC,
                              Str::Url::DOCS_SERVER_HEALTH_ERROR,
-                             Str::Label::HELP, {Str::Action::SKIP},
-                             {Str::Action::RETRY});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawMqttErrorQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::SIGN_IN_ERROR);
                 o.drawQRCode(Str::Screen::MQTT_ERROR_TITLE,
                              Str::Screen::MQTT_ERROR_DESC,
                              Str::Url::DOCS_MQTT_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawAuthRateLimitedQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::SIGN_IN_ERROR);
                 o.drawQRCode(Str::Screen::AUTH_RATE_LIMITED_TITLE,
                              Str::Screen::AUTH_RATE_LIMITED_DESC,
                              Str::Url::DOCS_RATE_LIMITED_ERROR,
-                             Str::Label::HELP, {Str::Action::SKIP},
-                             {Str::Action::RETRY});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawSignInFailedQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::SIGN_IN_ERROR);
                 o.drawQRCode(Str::Screen::SIGN_IN_FAILED_TITLE,
                              Str::Screen::SIGN_IN_FAILED_DESC,
                              Str::Url::DOCS_SIGN_IN_FAILED_ERROR,
-                             Str::Label::HELP, {Str::Action::SKIP},
-                             {Str::Action::RETRY});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawDeviceKeyFailedQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::DEVICE_KEY_FAILED);
                 o.drawQRCode(Str::Screen::DEVICE_KEY_FAILED_TITLE,
                              Str::Screen::DEVICE_KEY_FAILED_DESC,
                              Str::Url::DOCS_DEVICE_KEY_ERROR,
-                             Str::Label::HELP, {Str::Action::BACK},
-                             {Str::Action::CONTINUE});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawWelcomeQR = [](LKBX &o) { o.drawWelcomePage(); };
@@ -815,7 +840,7 @@ class LKBX {
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NO_IP)] = "init.preflight.wifiErrorNoIp"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::SERVER_UNREACHABLE)] = "init.preflight.wifiErrorServer"_s,
 
-                "init.preflight.wifiSetup"_s + on_entry<_> / (pauseLoadingAnimation, openWifiSetup),
+                "init.preflight.wifiSetup"_s + on_entry<_> / (pauseLoadingAnimation, openFirstSetupWifi),
                 "init.preflight.wifiSetup"_s + wifiConnected = "init.preflight.wifiConnecting"_s,
                 "init.preflight.wifiSetup"_s + buttonPress = "init.preflight.updateCheck"_s,
 
