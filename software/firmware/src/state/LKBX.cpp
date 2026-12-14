@@ -14,6 +14,7 @@
 #include "services/ntp.h"
 #include "structs/Version.h"
 #include "ui/lockoutTimeLine.h"
+#include "ui/timeLine.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
 #include "utils/stringFormat.h"
@@ -633,13 +634,13 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             const uint64_t displayTimeMs =
                 displayElapsedTime ? elapsedTimeMs : remainingTimeMs;
 
-            // convert to pretty time string
-            const char *timeStr;
-            if (isTimeDisp) {
-                timeStr = formatTimeString(displayTimeMs);
-            } else {
-                timeStr = Str::Screen::TIME_HIDDEN;
-            }
+            // A hidden timer reads "Time Hidden" whatever the clock; an
+            // unverified clock asks for Wi-Fi only while Wi-Fi is down
+            // (ui/timeLine.h, rad-app#3414).
+            const timeLine::Shows shows = timeLine::choose(
+                isTimeDisp, isTimeSynced, WiFiClass::status() == WL_CONNECTED);
+            const char *timeStr = timeLine::fixedText(shows);
+            if (timeStr == nullptr) timeStr = formatTimeString(displayTimeMs);
 
             // The smaller face is for a long visible countdown only: a hidden
             // timer's page must look the same however much time is left. The
@@ -655,8 +656,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             }
             timeRemainingCanvas.getTextBounds(timeStr, 0, 0, &x1, &y1, &w, &h);
 
-            if (!isTimeSynced) {
-                timeStr = Str::Screen::WIFI_FOR_TIME;
+            if (timeLine::isNotice(shows)) {
                 timeRemainingCanvas.setFont(&FreeSans9pt7b);
                 timeRemainingCanvas.getTextBounds(timeStr, 0, 0, &x1, &y1, &w,
                                                   &h);

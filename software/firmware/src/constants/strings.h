@@ -231,6 +231,10 @@ namespace Str {
         constexpr char TIME_HIDDEN[] PROGMEM = "Time Hidden";
         constexpr char WIFI_FOR_TIME[] PROGMEM =
             "Connect Wi-Fi to see time remaining";
+        // Wi-Fi is up but the dashboard has not set the clock yet
+        // (ui/timeLine.h).
+        constexpr char CLOCK_FOR_TIME[] PROGMEM =
+            "Time shows once the clock is set";
         // Shown instead of the countdown while a Chaster freeze holds the
         // session. The optional reason is drawn beneath it.
         constexpr char FROZEN_BY_CHASTER[] PROGMEM = "Frozen by Chaster";
