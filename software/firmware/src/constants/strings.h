@@ -136,6 +136,11 @@ namespace Str {
             "This will lock your device permanently. Are you sure?";
 
         constexpr char ACCEPT_LOCK_TITLE[] PROGMEM = "New Lock Session";
+        // "<keyholder> wants to start "<name>". Cancels in 5 min if not
+        // answered." (ui/offerText.h shortens long names to fit).
+        constexpr char ACCEPT_LOCK_WANTS[] PROGMEM = " wants to start \"";
+        constexpr char ACCEPT_LOCK_CANCELS[] PROGMEM =
+            "\". Cancels in 5 min if not answered.";
 
         constexpr char EUNLOCK_TITLE[] PROGMEM = "Emergency Unlock";
         constexpr char EUNLOCK_DESC[] PROGMEM =

@@ -17,6 +17,7 @@
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
 #include "ui/hintOutlines.h"
+#include "ui/offerText.h"
 #include "ui/setupHints.h"
 #include "ui/loadingSpinner.h"
 #include "utils/blePairingUi.h"
@@ -304,6 +305,33 @@ void LKBX::drawBreakEndRequest(const String& requestedBy) {
              Display::WIDTH - Display::Padding::P4);
     drawButtons(display, {Str::Action::ACCEPT}, Action{.visible = false});
     xSemaphoreGive(displayMutex);
+}
+
+// The New Lock Session page: the dashboard offered a session and the box
+// waits for Accept or Decline. The keyholder's username and the session's
+// name come from the offer; offerText shortens them until the text fits the
+// five lines above the hints (rad-app#3413).
+void LKBX::drawAcceptLock() {
+    String name;
+    String requestedBy;
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::session);
+        name = preferences.getString(Keys::Session::lockName, "");
+        requestedBy = preferences.getString(Keys::Session::requestedBy, "");
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+    }
+    const GFXfont& font = FreeSans9pt7b;  // drawQRCode's description font
+    const auto glyphOf = [&font](char c) -> const GFXglyph* {
+        const auto u = static_cast<uint8_t>(c);
+        if (u < font.first || u > font.last) return nullptr;
+        return &font.glyph[u - font.first];
+    };
+    const std::string description =
+        offerText::describe(glyphOf, requestedBy.c_str(), name.c_str());
+    drawQRCode(Str::Screen::ACCEPT_LOCK_TITLE, description.c_str(),
+               Str::Url::DOCS_QUICK_START, Str::Label::INFO,
+               {Str::Action::ACCEPT}, {Str::Action::DECLINE});
 }
 
 void LKBX::drawVoteQR() {

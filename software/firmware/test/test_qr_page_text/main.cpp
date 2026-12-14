@@ -9,6 +9,7 @@
 #include "../../src/constants/strings.h"
 #include "../../src/ui/hintOutlines.h"
 #include "../../src/ui/lockoutTimeLine.h"
+#include "../../src/ui/offerText.h"
 #include "fontMetrics.h"
 
 // rad-app#3409: two first-setup error titles were wider than the screen, so
@@ -52,6 +53,13 @@ const Glyph& glyph(const Font& font, char c) {
     return font.glyphs[static_cast<unsigned char>(c) - ' '];
 }
 
+// Adafruit_GFX skips a character outside the font's ' ' to '~' (the bytes of
+// a UTF-8 sequence): no ink, no advance.
+bool inFont(char c) {
+    const auto u = static_cast<unsigned char>(c);
+    return u >= ' ' && u <= '~';
+}
+
 // Adafruit_GFX::getTextBounds(text, 0, 0, ...): the width of the ink, where a
 // glyph without a bitmap (a space) still counts up to its origin.
 int16_t inkWidth(const Font& font, const std::string& text) {
@@ -59,6 +67,7 @@ int16_t inkWidth(const Font& font, const std::string& text) {
     int16_t minX = Display::WIDTH;
     int16_t maxX = -1;
     for (const char c : text) {
+        if (!inFont(c)) continue;
         const Glyph& g = glyph(font, c);
         const int16_t x1 = x + g.xOffset;
         const int16_t x2 = x1 + g.width - 1;
@@ -71,7 +80,8 @@ int16_t inkWidth(const Font& font, const std::string& text) {
 
 int16_t advance(const Font& font, const std::string& text) {
     int16_t x = 0;
-    for (const char c : text) x += glyph(font, c).xAdvance;
+    for (const char c : text)
+        if (inFont(c)) x += glyph(font, c).xAdvance;
     return x;
 }
 
@@ -104,6 +114,58 @@ std::vector<std::string> wrapLines(const char* text, int16_t x,
 
 std::vector<std::string> descriptionLines(const char* description) {
     return wrapLines(description, MARGIN, DESCRIPTION_RIGHT);
+}
+
+// True when wrapText draws a word of the description past maxWidth: a word at
+// the start of a line that is wider than the column.
+bool descriptionOverflows(const std::string& description) {
+    std::string word;
+    for (size_t i = 0; i <= description.size(); i++) {
+        const char c = i < description.size() ? description[i] : '\0';
+        if (c != ' ' && c != '\0') {
+            word += c;
+            continue;
+        }
+        if (c == ' ') word += ' ';
+        if (!word.empty() && MARGIN + inkWidth(BODY, word) > DESCRIPTION_RIGHT)
+            return true;
+        word.clear();
+    }
+    return false;
+}
+
+// The firmware measures with Adafruit_GFX's FreeSans9pt7b table; the test
+// with the same metrics (fontMetrics.h). Characters outside ' ' to '~' are
+// not in the font.
+const Glyph* bodyGlyph(char c) {
+    return inFont(c) ? &glyph(BODY, c) : nullptr;
+}
+
+std::string offerDescription(const std::string& keyholder,
+                             const std::string& name) {
+    return offerText::describe(bodyGlyph, keyholder, name);
+}
+
+// The text the New Lock Session page drew before rad-app#3413.
+std::string oldOfferText(const std::string& keyholder,
+                         const std::string& name) {
+    return keyholder + " wants to start lock session \"" + name +
+           "\". No response in 5 min cancels.";
+}
+
+// The printable character with the widest ink, and with the widest advance.
+char widestInk() {
+    char widest = 'A';
+    for (char c = '!'; c <= '~'; c++)
+        if (glyph(BODY, c).width > glyph(BODY, widest).width) widest = c;
+    return widest;
+}
+
+char widestAdvance() {
+    char widest = 'A';
+    for (char c = '!'; c <= '~'; c++)
+        if (glyph(BODY, c).xAdvance > glyph(BODY, widest).xAdvance) widest = c;
+    return widest;
 }
 
 // Where Adafruit_GFX::write wraps the heading: the first glyph whose ink would
@@ -159,9 +221,9 @@ struct QrPage {
     const char* description;
 };
 
-// Every QR page whose title and description are fixed strings. The pairing,
-// break-too-soon and new-session pages put a code, a time or a name into their
-// text and are left out.
+// Every QR page whose title and description are fixed strings. The pairing
+// and break-too-soon pages put a code or a time into their text and are left
+// out; the new-session page has its own tests below.
 const QrPage QR_PAGES[] = {
     {"Wi-Fi setup", Str::Screen::WIFI_SETUP_TITLE,
      Str::Screen::WIFI_SETUP_DESC},
@@ -285,6 +347,168 @@ void test_the_lockout_description_ends_above_the_time_line() {
     TEST_ASSERT_LESS_THAN_INT(lockoutTimeLine::TOP, lastInk);
 }
 
+
+// rad-app#3413: the New Lock Session page names the keyholder and the
+// session, so its text is not fixed. The layout reproduces the Test Rig
+// captures of the old text (development build of lkbx staging b5d3fe7, 14 Dec
+// 2026): O01 and O02 took six lines, O03 started with an empty line, drew the
+// username into the QR code and took seven, S02 took four.
+void test_the_layout_matches_the_bench_captures_of_the_old_offer_text() {
+    const std::vector<std::string> o01 = descriptionLines(
+        oldOfferText("keyholder_jo", "Denial month December").c_str());
+    TEST_ASSERT_EQUAL_size_t(6, o01.size());
+    TEST_ASSERT_EQUAL_STRING("cancels.", o01.back().c_str());
+
+    const std::vector<std::string> o02 = descriptionLines(
+        oldOfferText("Sir_Edward_Blackwood", "Holiday lock with breaks")
+            .c_str());
+    TEST_ASSERT_EQUAL_size_t(6, o02.size());
+
+    const std::string o03 =
+        oldOfferText("Lady_Katherine_Ashford", "Weekend chastity session");
+    const std::vector<std::string> o03Lines = descriptionLines(o03.c_str());
+    TEST_ASSERT_EQUAL_size_t(7, o03Lines.size());
+    TEST_ASSERT_EQUAL_STRING("", o03Lines.front().c_str());
+    TEST_ASSERT_TRUE(descriptionOverflows(o03));
+
+    TEST_ASSERT_EQUAL_size_t(
+        4, descriptionLines(
+               oldOfferText("Keyholder", "UI review session").c_str())
+               .size());
+}
+
+// offerText measures the way this test's model of wrapText does, for every
+// fixed QR page and for offer texts.
+void test_offer_text_counts_lines_like_wrap_text() {
+    for (const QrPage& page : QR_PAGES) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(
+            static_cast<int>(descriptionLines(page.description).size()),
+            offerText::lineCount(bodyGlyph, page.description), page.name);
+    }
+    const std::string o01 = oldOfferText("keyholder_jo", "Denial month December");
+    TEST_ASSERT_EQUAL_INT(6, offerText::lineCount(bodyGlyph, o01));
+    const std::string o03 =
+        oldOfferText("Lady_Katherine_Ashford", "Weekend chastity session");
+    TEST_ASSERT_EQUAL_INT(-1, offerText::lineCount(bodyGlyph, o03));
+    TEST_ASSERT_EQUAL_INT16(MARGIN, offerText::LEFT);
+    TEST_ASSERT_EQUAL_INT16(DESCRIPTION_RIGHT, offerText::RIGHT);
+    TEST_ASSERT_EQUAL_INT(maxDescriptionLines(), offerText::MAX_LINES);
+}
+
+void assertOfferFits(const std::string& keyholder, const std::string& name) {
+    const std::string text = offerDescription(keyholder, name);
+    const std::vector<std::string> lines = descriptionLines(text.c_str());
+    TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(maxDescriptionLines(),
+                                          static_cast<int>(lines.size()),
+                                          text.c_str());
+    TEST_ASSERT_FALSE_MESSAGE(descriptionOverflows(text), text.c_str());
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(0, lines.front().size(), text.c_str());
+}
+
+// Ordinary names are shown in full and fit.
+void test_the_captured_offers_fit_with_their_names_in_full() {
+    const char* offers[][2] = {
+        {"keyholder_jo", "Denial month December"},
+        {"Sir_Edward_Blackwood", "Holiday lock with breaks"},
+        {"Keyholder", "UI review session"},
+    };
+    for (const auto& offer : offers) {
+        const std::string text = offerDescription(offer[0], offer[1]);
+        TEST_ASSERT_EQUAL_STRING(
+            (std::string(offer[0]) + " wants to start \"" + offer[1] +
+             "\". Cancels in 5 min if not answered.")
+                .c_str(),
+            text.c_str());
+        assertOfferFits(offer[0], offer[1]);
+    }
+}
+
+// A username wider than the column is shortened, with "...", instead of
+// running into the QR code; the session name stays whole.
+void test_a_username_wider_than_the_column_is_shortened() {
+    const std::string text =
+        offerDescription("Lady_Katherine_Ashford", "Weekend chastity session");
+    TEST_ASSERT_EQUAL_STRING(
+        "Lady_Katherine_Ashf...", text.substr(0, text.find(' ')).c_str());
+    TEST_ASSERT_NOT_EQUAL(std::string::npos,
+                          text.find("\"Weekend chastity session\""));
+    assertOfferFits("Lady_Katherine_Ashford", "Weekend chastity session");
+}
+
+// The longest names the dashboard sends, in the widest characters the font
+// has: 24-character usernames without spaces and 24-character session names,
+// with and without spaces.
+void test_the_widest_names_the_dashboard_can_send_fit() {
+    const char chars[] = {widestInk(), widestAdvance(), 'W', 'M', 'm', '_'};
+    for (const char c : chars) {
+        const std::string username(24, c);
+        std::string spaced(24, c);
+        for (size_t i = 4; i < spaced.size(); i += 5) spaced[i] = ' ';
+        const std::string names[] = {std::string(24, c), spaced, "a", "Lock"};
+        for (const std::string& name : names) {
+            assertOfferFits(username, name);
+            assertOfferFits("jo_k", name);
+            const std::string text = offerDescription(username, name);
+            TEST_ASSERT_EQUAL_STRING_MESSAGE(
+                "\". Cancels in 5 min if not answered.",
+                text.substr(text.rfind('"')).c_str(), text.c_str());
+        }
+    }
+}
+
+// Every shortened name keeps its start and ends in "...".
+void test_a_shortened_name_keeps_its_start() {
+    const std::string username(24, 'W');
+    const std::string name = "Weekend chastity session";
+    const std::string text = offerDescription(username, name);
+    const std::string shownUser = text.substr(0, text.find(' '));
+    TEST_ASSERT_EQUAL_STRING("...", shownUser.substr(shownUser.size() - 3).c_str());
+    TEST_ASSERT_EQUAL(0, username.find(shownUser.substr(0, shownUser.size() - 3)));
+    const size_t open = text.find('"');
+    const std::string shownName =
+        text.substr(open + 1, text.rfind('"') - open - 1);
+    if (shownName != name) {
+        TEST_ASSERT_EQUAL_STRING(
+            "...", shownName.substr(shownName.size() - 3).c_str());
+        TEST_ASSERT_EQUAL(0, name.find(shownName.substr(0, shownName.size() - 3)));
+    }
+}
+
+// A stored name longer than the dashboard sends is cut before the search.
+void test_a_very_long_stored_name_is_cut() {
+    const std::string longName(4000, 'i');
+    const std::string text = offerDescription(longName, longName);
+    assertOfferFits(longName, longName);
+    TEST_ASSERT_LESS_OR_EQUAL_size_t(offerText::LONGEST + 3,
+                                     text.find(' '));
+}
+
+// Names the font cannot draw, control characters and empty names.
+void test_odd_names_fall_back_or_are_cleaned() {
+    TEST_ASSERT_EQUAL_STRING(
+        "Your keyholder wants to start \"Lock session\". Cancels in 5 min if "
+        "not answered.",
+        offerDescription("", "").c_str());
+    // Emoji only: nothing the font can draw.
+    TEST_ASSERT_EQUAL_STRING(
+        "Your keyholder wants to start \"Lock session\". Cancels in 5 min if "
+        "not answered.",
+        offerDescription("   ", "\xF0\x9F\x94\x92\xF0\x9F\x94\x92").c_str());
+    // A newline would send the cursor to x 0.
+    TEST_ASSERT_EQUAL_STRING(
+        "jo wants to start \"Two  lines\". Cancels in 5 min if not answered.",
+        offerDescription("jo", "\nTwo\r\nlines\t").c_str());
+    // Shortening never splits a UTF-8 sequence.
+    std::string accented;
+    for (int i = 0; i < 12; i++) accented += "W\xC3\xA9";  // "Wé" x 12
+    const std::string text = offerDescription(accented, accented);
+    assertOfferFits(accented, accented);
+    const std::string shownUser = text.substr(0, text.find(' '));
+    const std::string kept = shownUser.substr(0, shownUser.size() - 3);
+    TEST_ASSERT_EQUAL(0, accented.find(kept));
+    TEST_ASSERT_NOT_EQUAL(0xC3, static_cast<unsigned char>(kept.back()));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_a_qr_page_has_room_for_five_description_lines);
@@ -293,5 +517,13 @@ int main(int, char**) {
     RUN_TEST(test_every_qr_page_description_fits_above_the_hints);
     RUN_TEST(test_the_sign_in_pages_do_not_offer_a_skip);
     RUN_TEST(test_the_lockout_description_ends_above_the_time_line);
+    RUN_TEST(test_the_layout_matches_the_bench_captures_of_the_old_offer_text);
+    RUN_TEST(test_offer_text_counts_lines_like_wrap_text);
+    RUN_TEST(test_the_captured_offers_fit_with_their_names_in_full);
+    RUN_TEST(test_a_username_wider_than_the_column_is_shortened);
+    RUN_TEST(test_the_widest_names_the_dashboard_can_send_fit);
+    RUN_TEST(test_a_shortened_name_keeps_its_start);
+    RUN_TEST(test_odd_names_fall_back_or_are_cleaned);
+    RUN_TEST(test_a_very_long_stored_name_is_cut);
     return UNITY_END();
 }
