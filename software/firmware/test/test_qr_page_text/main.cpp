@@ -8,6 +8,7 @@
 #include "../../src/constants/Sizes.h"
 #include "../../src/constants/strings.h"
 #include "../../src/ui/hintOutlines.h"
+#include "../../src/ui/lockoutTimeLine.h"
 #include "fontMetrics.h"
 
 // rad-app#3409: two first-setup error titles were wider than the screen, so
@@ -132,15 +133,21 @@ int16_t headingInkRight(const char* title) {
     return right;
 }
 
-// How many description baselines fit above the hints, counting the deepest
-// descender of the font.
-int maxDescriptionLines() {
+// The rows the body font's deepest descender reaches below a baseline.
+int8_t bodyDescent() {
     int8_t descent = 0;
     for (char c = ' '; c <= '~'; c++) {
         const Glyph& g = glyph(BODY, c);
         const int8_t bottom = g.yOffset + g.height - 1;
         if (g.height > 0 && bottom > descent) descent = bottom;
     }
+    return descent;
+}
+
+// How many description baselines fit above the hints, counting the deepest
+// descender of the font.
+int maxDescriptionLines() {
+    const int8_t descent = bodyDescent();
     int lines = 0;
     while (FIRST_BASELINE + lines * BODY.yAdvance + descent < HINT_TOP) lines++;
     return lines;
@@ -265,6 +272,19 @@ void test_the_sign_in_pages_do_not_offer_a_skip() {
     }
 }
 
+// The E-LOCK-20 lockout page draws its time line in the band between the QR
+// code and the hint row (ui/lockoutTimeLine.h, rad-app#3407), so its
+// description has to end above that band, not only above the hints.
+void test_the_lockout_description_ends_above_the_time_line() {
+    const std::vector<std::string> lines =
+        descriptionLines(Str::Screen::EBLOCKED_DESC);
+    TEST_ASSERT_EQUAL_size_t(4, lines.size());
+    const int lastInk = FIRST_BASELINE +
+                        static_cast<int>(lines.size() - 1) * BODY.yAdvance +
+                        bodyDescent();
+    TEST_ASSERT_LESS_THAN_INT(lockoutTimeLine::TOP, lastInk);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_a_qr_page_has_room_for_five_description_lines);
@@ -272,5 +292,6 @@ int main(int, char**) {
     RUN_TEST(test_every_qr_page_title_fits_on_one_line);
     RUN_TEST(test_every_qr_page_description_fits_above_the_hints);
     RUN_TEST(test_the_sign_in_pages_do_not_offer_a_skip);
+    RUN_TEST(test_the_lockout_description_ends_above_the_time_line);
     return UNITY_END();
 }
