@@ -3,17 +3,24 @@
 // test/test_natural_unlock.
 //
 // The check after an unlock found the paddle still closed (E-LOCK-2). The
-// motor presses the paddle home again and the page offers Retry, which
-// restarts the box, and Calibrate.
+// motor presses the paddle home again and the page offers Retry and
+// Calibrate.
 //
 // The page stands over two different boxes. After a clear from the dashboard
-// the stored lock has ended and nothing is held. After the unlock at the end
-// of a session's timer nothing was stored (utils/naturalUnlock.h): the
-// session is still running, the lock is stored and held, and a restart
-// returns to Ready to unlock, where Unlock tries again.
+// (or an emergency unlock) the stored lock has ended and nothing is held:
+// Retry runs the unlock again, as a repeated Unlock from the dashboard does,
+// and the check shows this page again if the paddle stays closed. A restart
+// would not help that box: it boots with no lock to restore and goes to the
+// home menu with the key still locked in (rad-app#3415). After the unlock at
+// the end of a session's timer nothing was stored (utils/naturalUnlock.h):
+// the session is still running, the lock is stored and held, and Retry
+// restarts the box into Ready to unlock, where Unlock tries again (and asks
+// Chaster again where it must). A stored lock that cannot be read counts as
+// running: Retry then restarts, as before.
 "locking.preflight"_s + error[isError(ErrorT::CANNOT_UNLOCK)] / (movePaddleToLock) = "locking.errorUnlock"_s,
 "locking.errorUnlock"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "locking.errorUnlock"_s + on_entry<_> / (drawErrorUnlock),
+"locking.errorUnlock"_s + buttonPress[isStoredLockEnded] / (clearLocalPlay, unlockAction) = "locking"_s,
 "locking.errorUnlock"_s + buttonPress = "restart"_s,
 "locking.errorUnlock"_s + backPress / clearCalibration = "calibrate"_s,
 "locking.errorUnlock"_s + forceUpdate = "update"_s,

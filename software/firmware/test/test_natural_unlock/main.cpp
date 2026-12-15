@@ -193,7 +193,8 @@ void failUnlock(Box& box) {
 // They are the exact fragment LKBX::InnerStateMachine includes, not a copy of
 // its behaviour.
 struct Page {
-    bool locked = true;  // the stored lock
+    bool locked = true;    // the stored lock
+    bool readable = true;  // whether that could be read (isStoredLockEnded)
     bool ready = true;   // the session is at its end and nothing holds it
     int pressedHome = 0;
     int paddleOpens = 0;
@@ -208,6 +209,9 @@ struct Fixture {
             return [expected](const auto& e) { return e.error == expected; };
         };
         auto isLocked = [](Page& p) { return p.locked; };
+        auto isStoredLockEnded = [](Page& p) {
+            return p.readable && !p.locked;
+        };
         auto isReadyToUnlock = [](Page& p) { return p.locked && p.ready; };
         auto movePaddleToLock = [](Page& p) { ++p.pressedHome; };
         auto movePaddleToUnlock = [](Page& p) { ++p.paddleOpens; };
@@ -540,6 +544,120 @@ void test_the_error_page_keeps_its_buttons() {
     TEST_ASSERT_EQUAL_INT(1, page.paddleOpens);
 }
 
+// --- Retry on the error page ------------------------------------------------------
+
+// rad-app#3415, the Test Rig's R8 unit on 2026-12-14: the keyholder unlocked,
+// the paddle stayed closed, and Retry restarted the box. The stored lock had
+// ended, so the box booted to the home menu with the key still locked in and
+// nothing on screen but the status-bar padlock.
+void test_a_restart_does_not_open_a_lock_that_has_ended() {
+    Box box;
+    holdSession(box);
+    box.dashboardClear();
+    TEST_ASSERT_TRUE(box.check(true, true) == Preflight::CANNOT_UNLOCK);
+    const int opensBefore = box.paddleToldToOpen;
+
+    box.restart();
+    TEST_ASSERT_FALSE(box.locked);
+    TEST_ASSERT_EQUAL_INT(opensBefore, box.paddleToldToOpen);
+}
+
+// So Retry on that page runs the unlock again, as a repeated Unlock from the
+// dashboard does, and the check decides again.
+void test_retry_after_an_ended_lock_runs_the_unlock_again() {
+    Page page;
+    page.locked = false;
+    page.ready = false;
+    Machine machine{page};
+    machine.set_current_states("locking.preflight"_s);
+    TEST_ASSERT_TRUE(machine.process_event(kCannotUnlock));
+    TEST_ASSERT_TRUE(machine.is("locking.errorUnlock"_s));
+    TEST_ASSERT_EQUAL_INT(1, page.pressedHome);
+
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.is("locking"_s));
+    TEST_ASSERT_EQUAL_INT(1, page.unlocks);
+    TEST_ASSERT_TRUE(machine.process_event(Done{}));
+    TEST_ASSERT_TRUE(machine.is("locking.preflight"_s));
+
+    // The paddle opens this time: the box reports it and goes home.
+    Box box;
+    holdSession(box);
+    box.dashboardClear();
+    TEST_ASSERT_TRUE(box.check(true, true) == Preflight::CANNOT_UNLOCK);
+    const int opensBefore = box.paddleToldToOpen;
+    box.clearLocalPlay();
+    box.unlockAction();
+    TEST_ASSERT_EQUAL_INT(opensBefore + 1, box.paddleToldToOpen);
+    TEST_ASSERT_TRUE(box.check(false, true) == Preflight::PADDLE_OPEN);
+    TEST_ASSERT_FALSE(box.locked);
+    TEST_ASSERT_FALSE(box.lockHeld);
+    TEST_ASSERT_EQUAL_INT(1, box.unlockedReports);
+}
+
+// Still blocked: the same page again, with its Retry, and no restart.
+void test_retry_on_a_paddle_that_stays_closed_shows_the_page_again() {
+    Page page;
+    page.locked = false;
+    page.ready = false;
+    Machine machine{page};
+    machine.set_current_states("locking.errorUnlock"_s);
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+        TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+        TEST_ASSERT_TRUE(machine.process_event(Done{}));
+        TEST_ASSERT_TRUE(machine.process_event(kCannotUnlock));
+        TEST_ASSERT_TRUE(machine.is("locking.errorUnlock"_s));
+        TEST_ASSERT_EQUAL_INT(attempt, page.unlocks);
+        TEST_ASSERT_EQUAL_INT(attempt, page.pressedHome);
+    }
+
+    Box box;
+    holdSession(box);
+    box.dashboardClear();
+    TEST_ASSERT_TRUE(box.check(true, true) == Preflight::CANNOT_UNLOCK);
+    box.clearLocalPlay();
+    box.unlockAction();
+    TEST_ASSERT_TRUE(box.check(true, true) == Preflight::CANNOT_UNLOCK);
+    TEST_ASSERT_FALSE(box.locked);
+    TEST_ASSERT_EQUAL_INT(0, box.unlockedReports);
+}
+
+// After the unlock at the end of a timer the session runs on: Retry
+// restarts into Ready to unlock, where Unlock tries again (and asks Chaster
+// where it must). It never ends the stored lock from this page.
+void test_retry_at_the_end_of_a_timer_still_restarts() {
+    Page page;
+    Machine machine{page};
+    machine.set_current_states("locking.preflight"_s);
+    TEST_ASSERT_TRUE(machine.process_event(kCannotUnlock));
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.is("restart"_s));
+    TEST_ASSERT_EQUAL_INT(0, page.unlocks);
+    TEST_ASSERT_EQUAL_INT(0, page.paddleOpens);
+
+    // A session held by a freeze, still on the page, the same.
+    Page held;
+    held.ready = false;
+    Machine heldMachine{held};
+    heldMachine.set_current_states("locking.errorUnlock"_s);
+    TEST_ASSERT_TRUE(heldMachine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(heldMachine.is("restart"_s));
+    TEST_ASSERT_EQUAL_INT(0, held.unlocks);
+}
+
+// A stored lock that cannot be read counts as running: Retry restarts, as it
+// always has, rather than end a session on an answer nobody read.
+void test_retry_restarts_when_the_stored_lock_cannot_be_read() {
+    Page page;
+    page.locked = false;
+    page.readable = false;
+    Machine machine{page};
+    machine.set_current_states("locking.errorUnlock"_s);
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.is("restart"_s));
+    TEST_ASSERT_EQUAL_INT(0, page.unlocks);
+}
+
 // --- A restart after a failed unlock ---------------------------------------------
 
 void test_a_restart_after_a_failed_unlock_restores_the_running_session() {
@@ -739,6 +857,11 @@ int runUnityTests() {
     RUN_TEST(test_the_error_page_of_an_ended_lock_does_not_return_to_a_locked_page);
     RUN_TEST(test_a_clear_on_the_error_page_tries_the_unlock_again);
     RUN_TEST(test_the_error_page_keeps_its_buttons);
+    RUN_TEST(test_a_restart_does_not_open_a_lock_that_has_ended);
+    RUN_TEST(test_retry_after_an_ended_lock_runs_the_unlock_again);
+    RUN_TEST(test_retry_on_a_paddle_that_stays_closed_shows_the_page_again);
+    RUN_TEST(test_retry_at_the_end_of_a_timer_still_restarts);
+    RUN_TEST(test_retry_restarts_when_the_stored_lock_cannot_be_read);
     RUN_TEST(test_a_restart_after_a_failed_unlock_restores_the_running_session);
     RUN_TEST(test_a_restart_after_a_failed_unlock_never_opens_on_a_bad_reading);
     RUN_TEST(test_a_restart_before_the_check_does_not_finish_the_session);
