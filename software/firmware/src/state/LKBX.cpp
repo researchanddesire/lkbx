@@ -507,11 +507,19 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
              (!freezeShown && plkbx->sm->is("locked.frozen"_s)))) {
             plkbx->sm->process_event(FreezeChange{});
         }
-        // A freeze can turn into an unlock hold, or back, without leaving the
-        // page: repaint its heading. The repaint also redraws the band below.
-        if (freezeShown && plkbx->sm->is("locked.frozen"_s) &&
-            plkbx->heldPageShowsWaiting != isUnlockHold) {
-            plkbx->drawLockedActions();
+        // Draw the page again when the screen does not show the one this
+        // state wants: an entry from another task that found the display
+        // busy with the band below drew nothing, and a freeze can turn into
+        // an unlock hold, or back, without leaving the page
+        // (ui/lockedPage.h, rad-app#3417). The repaint also redraws the band.
+        if (!isEmergencyBlocked &&
+            lockedPage::needsRepaint(
+                lockedPage::wanted(plkbx->sm->is("locked.timer"_s),
+                                   freezeShown &&
+                                       plkbx->sm->is("locked.frozen"_s),
+                                   isUnlockHold),
+                plkbx->lockedPageOnScreen.load())) {
+            plkbx->repaintLockedPage();
         }
         if (!shouldDrawCountdown(plkbx)) lastFrozenDisplay.valid = false;
 
@@ -715,13 +723,25 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
         if (canvasReady && shouldDrawCountdown(plkbx) &&
             !frozenFrameUnchanged &&
             xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            // The canvas's top shownHeight rows: a bitmap of the canvas's
-            // width has the canvas's row stride.
-            plkbx->display.drawBitmap(0, y, timeRemainingCanvas.getBuffer(),
-                                      Display::WIDTH, shownHeight,
-                                      Colors::white, Colors::black);
+            // Checked again with the display held: another task may have
+            // moved the box to another page since this band was worked out,
+            // and a band for the old page must not land on the new one
+            // (ui/lockedPage.h bandFits, rad-app#3417). The next pass reads
+            // the settings again and draws the band that fits.
+            const bool bandFits =
+                shouldDrawCountdown(plkbx) &&
+                (isEmergencyBlocked ||
+                 lockedPage::bandFits(freezeShown,
+                                      plkbx->lockedPageOnScreen.load()));
+            if (bandFits) {
+                // The canvas's top shownHeight rows: a bitmap of the
+                // canvas's width has the canvas's row stride.
+                plkbx->display.drawBitmap(0, y, timeRemainingCanvas.getBuffer(),
+                                          Display::WIDTH, shownHeight,
+                                          Colors::white, Colors::black);
+            }
             xSemaphoreGive(displayMutex);
-            lastFrozenDisplay = nextDisplay;
+            if (bandFits) lastFrozenDisplay = nextDisplay;
         }
 
         ESP_LOGV(UNLOCK_TIMER_TAG, "Staying locked for %llu ms",
