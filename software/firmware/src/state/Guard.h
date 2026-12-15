@@ -86,6 +86,27 @@ static auto isPaddleUnlocked = []() { return !isPaddleLocked(); };
 
 static auto isLocked = []() { return !isUnlocked(); };
 
+// True only when the stored lock could be read and has ended. isUnlocked
+// counts a read that fails as unlocked; a path that would end the stored lock
+// on the strength of that answer uses this instead, so a failed read keeps
+// the lock (rad-app#3415).
+static auto isStoredLockEnded = []() {
+    bool read = false;
+    bool lockState = true;
+
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::base);
+        lockState = preferences.getBool(Keys::Base::isLocked, false);
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+        read = true;
+    }
+
+    ESP_LOGD(GUARD_TAG, "isStoredLockEnded: read %d, locked %d", read,
+             lockState);
+    return read && !lockState;
+};
+
 // True while the box holds a lock whose check has passed and whose paddle has
 // not been told to open since (utils/heldLock.h). When the mark cannot be
 // read the lock counts as held: a failed check then keeps the paddle closed.
