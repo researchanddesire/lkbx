@@ -6,6 +6,7 @@
 #include "Fonts/FreeSans9pt7b.h"
 #include "services/serverOnline.h"
 #include "ui/Animation.h"
+#include "ui/breakEndText.h"
 #include "utils/breakTiming.h"
 #include "utils/chasterAsk.h"
 #include "utils/psram.h"
@@ -229,7 +230,8 @@ static void runBreakTimer(LKBX *plkbx) {
         }
 
         if (canvasAvailable && isInCorrectState(plkbx) && xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            ui::fastBlit(plkbx->display, Display::Padding::P2, endRequested ? 160 : 92,
+            ui::fastBlit(plkbx->display, Display::Padding::P2,
+                         endRequested ? breakEndText::COUNTDOWN_ROW : 92,
                          breakCanvas->getBuffer(), kBreakCanvasWidth,
                          endRequested ? 48 : kBreakCanvasHeight);
             xSemaphoreGive(displayMutex);

@@ -208,6 +208,12 @@ namespace Str {
         constexpr char ON_BREAK_TITLE[] PROGMEM = "On Break";
         constexpr char BREAK_LATE_PREFIX[] PROGMEM = "YOU ARE LATE! ";
         constexpr char BREAK_ENDS_PREFIX[] PROGMEM = "Break ends in: ";
+        // The break page once the dashboard asks to end the break:
+        // "<requester> asked you to end your break now. Accept locks the
+        // device again." (ui/breakEndText.h shortens a long name to fit).
+        constexpr char BREAK_END_REQUEST_TITLE[] PROGMEM = "End Break Requested";
+        constexpr char BREAK_END_REQUEST_ASKED[] PROGMEM =
+            " asked you to end your break now. Accept locks the device again.";
         constexpr char BREAK_NOT_ENABLED_TITLE[] PROGMEM =
             "Breaks Not Enabled.";
         constexpr char BREAK_NOT_ENABLED_DESC[] PROGMEM =

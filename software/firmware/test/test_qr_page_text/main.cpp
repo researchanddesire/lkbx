@@ -7,6 +7,7 @@
 
 #include "../../src/constants/Sizes.h"
 #include "../../src/constants/strings.h"
+#include "../../src/ui/breakEndText.h"
 #include "../../src/ui/hintOutlines.h"
 #include "../../src/ui/lockoutTimeLine.h"
 #include "../../src/ui/offerText.h"
@@ -509,6 +510,156 @@ void test_odd_names_fall_back_or_are_cleaned() {
     TEST_ASSERT_NOT_EQUAL(0xC3, static_cast<unsigned char>(kept.back()));
 }
 
+// rad-app#3419: the End Break Requested page (drawBreakEndRequest) names who
+// asked, then the break task draws the countdown at breakEndText::COUNTDOWN_ROW.
+// Its text wraps across the screen, not beside a QR code.
+std::vector<std::string> breakEndLines(const std::string& text) {
+    return wrapLines(text.c_str(), MARGIN, breakEndText::RIGHT);
+}
+
+bool breakEndOverflows(const std::string& text) {
+    std::string word;
+    for (size_t i = 0; i <= text.size(); i++) {
+        const char c = i < text.size() ? text[i] : '\0';
+        if (c != ' ' && c != '\0') {
+            word += c;
+            continue;
+        }
+        if (c == ' ') word += ' ';
+        if (!word.empty() && MARGIN + inkWidth(BODY, word) > breakEndText::RIGHT)
+            return true;
+        word.clear();
+    }
+    return false;
+}
+
+std::string breakEndDescription(const std::string& requester) {
+    return breakEndText::describe(bodyGlyph, requester);
+}
+
+// The text the page drew before rad-app#3419.
+std::string oldBreakEndText(const std::string& requester) {
+    return requester + " is asking you to end your break now. Accept?";
+}
+
+int lastBreakEndInk(size_t lines) {
+    return FIRST_BASELINE + static_cast<int>(lines - 1) * BODY.yAdvance +
+           bodyDescent();
+}
+
+void assertBreakEndFits(const std::string& requester) {
+    const std::string text = breakEndDescription(requester);
+    const std::vector<std::string> lines = breakEndLines(text);
+    TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(breakEndText::MAX_LINES,
+                                          static_cast<int>(lines.size()),
+                                          text.c_str());
+    TEST_ASSERT_LESS_THAN_INT_MESSAGE(breakEndText::COUNTDOWN_ROW,
+                                      lastBreakEndInk(lines.size()),
+                                      text.c_str());
+    TEST_ASSERT_FALSE_MESSAGE(breakEndOverflows(text), text.c_str());
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(0, lines.front().size(), text.c_str());
+    TEST_ASSERT_EQUAL_INT_MESSAGE(
+        static_cast<int>(lines.size()),
+        offerText::lineCount(bodyGlyph, text, breakEndText::LEFT,
+                             breakEndText::RIGHT),
+        text.c_str());
+}
+
+// The Test Rig capture of the old page (V09, part B6 of the Lockbox screen
+// review, 15 Dec 2026) took two lines; an all-capitals 24-character username
+// started with an empty line, ran past the right edge and put its last line
+// under the countdown.
+void test_the_break_end_layout_matches_the_bench_capture_of_the_old_text() {
+    const std::vector<std::string> v09 = breakEndLines(oldBreakEndText("Keyholder"));
+    TEST_ASSERT_EQUAL_size_t(2, v09.size());
+    TEST_ASSERT_EQUAL_STRING("Keyholder is asking you to end ", v09[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("your break now. Accept?", v09[1].c_str());
+
+    const std::string wide = oldBreakEndText("MISTRESS_WHIPLASH_MAMMON");
+    const std::vector<std::string> wideLines = breakEndLines(wide);
+    TEST_ASSERT_EQUAL_size_t(4, wideLines.size());
+    TEST_ASSERT_EQUAL_STRING("", wideLines.front().c_str());
+    TEST_ASSERT_TRUE(breakEndOverflows(wide));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(breakEndText::COUNTDOWN_ROW,
+                                     lastBreakEndInk(wideLines.size()));
+}
+
+// Three lines end above the countdown and a fourth would not; the countdown
+// ends above the hints.
+void test_the_break_end_page_has_room_for_three_lines() {
+    TEST_ASSERT_LESS_THAN_INT(breakEndText::COUNTDOWN_ROW,
+                              lastBreakEndInk(breakEndText::MAX_LINES));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(
+        breakEndText::COUNTDOWN_ROW,
+        lastBreakEndInk(breakEndText::MAX_LINES + 1));
+    TEST_ASSERT_LESS_OR_EQUAL_INT(HINT_TOP, breakEndText::COUNTDOWN_ROW + 48);
+}
+
+void test_the_break_end_title_fits_on_one_line() {
+    const char* title = Str::Screen::BREAK_END_REQUEST_TITLE;
+    TEST_ASSERT_EQUAL_STRING("End Break Requested", title);
+    TEST_ASSERT_EQUAL_INT(-1, headingBreak(title));
+    TEST_ASSERT_LESS_THAN_INT16(Display::WIDTH - MARGIN, headingInkRight(title));
+}
+
+// Accept is the page's only answer, so the text says what it does and asks
+// nothing.
+void test_the_break_end_text_says_what_accept_does() {
+    const char* requesters[] = {"Keyholder", "Your dashboard", "Chaster",
+                                "keyholder_jo", "Sir_Edward_Blackwood",
+                                "TheMightyKeyholderOfDoom"};
+    for (const char* requester : requesters) {
+        const std::string text = breakEndDescription(requester);
+        TEST_ASSERT_EQUAL_STRING(
+            (std::string(requester) +
+             " asked you to end your break now. Accept locks the device "
+             "again.")
+                .c_str(),
+            text.c_str());
+        TEST_ASSERT_EQUAL(std::string::npos, text.find('?'));
+        assertBreakEndFits(requester);
+    }
+}
+
+// The widest usernames the dashboard sends (24 characters without spaces) are
+// shortened with "..." and keep their start; the rest of the text stays whole.
+void test_the_widest_requester_names_fit() {
+    const char chars[] = {widestInk(), widestAdvance(), 'W', 'M', 'm', '_'};
+    std::vector<std::string> names = {"MISTRESS_WHIPLASH_MAMMON"};
+    for (const char c : chars) names.emplace_back(24, c);
+    for (const std::string& name : names) {
+        assertBreakEndFits(name);
+        const std::string text = breakEndDescription(name);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(
+            Str::Screen::BREAK_END_REQUEST_ASKED,
+            text.substr(text.find(' ')).c_str(), text.c_str());
+        const std::string shown = text.substr(0, text.find(' '));
+        if (shown == name) continue;
+        TEST_ASSERT_EQUAL_STRING("...", shown.substr(shown.size() - 3).c_str());
+        TEST_ASSERT_EQUAL(0, name.find(shown.substr(0, shown.size() - 3)));
+    }
+    const std::string cut = breakEndDescription("MISTRESS_WHIPLASH_MAMMON");
+    TEST_ASSERT_EQUAL_STRING("MISTRESS_WHIPLASH_MAMM...",
+                             cut.substr(0, cut.find(' ')).c_str());
+}
+
+// Empty, unprintable, multi-line and very long names.
+void test_odd_requester_names_fall_back_or_are_cleaned() {
+    const std::string fallback =
+        "Your dashboard asked you to end your break now. Accept locks the "
+        "device again.";
+    TEST_ASSERT_EQUAL_STRING(fallback.c_str(), breakEndDescription("").c_str());
+    TEST_ASSERT_EQUAL_STRING(fallback.c_str(),
+                             breakEndDescription("\xF0\x9F\x94\x92 ").c_str());
+    TEST_ASSERT_EQUAL_STRING(
+        "jo k asked you to end your break now. Accept locks the device again.",
+        breakEndDescription("\njo\tk\r\n").c_str());
+    const std::string longName(4000, 'i');
+    assertBreakEndFits(longName);
+    TEST_ASSERT_LESS_OR_EQUAL_size_t(breakEndText::LONGEST + 3,
+                                     breakEndDescription(longName).find(' '));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_a_qr_page_has_room_for_five_description_lines);
@@ -525,5 +676,11 @@ int main(int, char**) {
     RUN_TEST(test_a_shortened_name_keeps_its_start);
     RUN_TEST(test_odd_names_fall_back_or_are_cleaned);
     RUN_TEST(test_a_very_long_stored_name_is_cut);
+    RUN_TEST(test_the_break_end_layout_matches_the_bench_capture_of_the_old_text);
+    RUN_TEST(test_the_break_end_page_has_room_for_three_lines);
+    RUN_TEST(test_the_break_end_title_fits_on_one_line);
+    RUN_TEST(test_the_break_end_text_says_what_accept_does);
+    RUN_TEST(test_the_widest_requester_names_fit);
+    RUN_TEST(test_odd_requester_names_fall_back_or_are_cleaned);
     return UNITY_END();
 }

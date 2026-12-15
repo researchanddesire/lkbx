@@ -16,6 +16,7 @@
 #include "structs/Action.h"
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
+#include "ui/breakEndText.h"
 #include "ui/hintOutlines.h"
 #include "ui/offerText.h"
 #include "ui/setupHints.h"
@@ -84,6 +85,16 @@ void loadingSpinnerTask(void* pvParameters) {
 }
 
 }  // namespace
+
+// A glyph of the description font (FreeSans 9 pt) for the text-fitting
+// helpers (ui/offerText.h, ui/breakEndText.h), or nullptr for a character the
+// font lacks, which Adafruit_GFX neither draws nor advances over.
+static const GFXglyph* freeSans9Glyph(char c) {
+    const GFXfont& font = FreeSans9pt7b;
+    const auto u = static_cast<uint8_t>(c);
+    if (u < font.first || u > font.last) return nullptr;
+    return &font.glyph[u - font.first];
+}
 
 static int drawHeading(Adafruit_GFX& gfx, const String& title) {
     int yOffset = Display::StatusbarHeight + Display::Padding::P4;
@@ -294,15 +305,20 @@ void LKBX::drawUpdateCheckFailed() {
                backAction);
 }
 
+// The break page once the dashboard asks the wearer to end the break. Accept
+// is the only answer (there is no refused state), so the text says what it
+// does; breakEndText shortens a long requester name until the text fits the
+// three lines above the countdown (rad-app#3419).
 void LKBX::drawBreakEndRequest(const String& requestedBy) {
+    const std::string description =
+        breakEndText::describe(freeSans9Glyph, requestedBy.c_str());
     if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
     clearScreen(display);
-    const int top = drawHeading(display, "End break requested");
+    const int top = drawHeading(display, Str::Screen::BREAK_END_REQUEST_TITLE);
     display.setFont(&FreeSans9pt7b);
     display.setTextColor(Colors::white);
-    const String description = requestedBy + " is asking you to end your break now. Accept?";
-    wrapText(display, description.c_str(), Display::Padding::P2, top + 14,
-             Display::WIDTH - Display::Padding::P4);
+    wrapText(display, description.c_str(), breakEndText::LEFT, top + 14,
+             breakEndText::RIGHT);
     drawButtons(display, {Str::Action::ACCEPT}, Action{.visible = false});
     xSemaphoreGive(displayMutex);
 }
@@ -321,14 +337,8 @@ void LKBX::drawAcceptLock() {
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
-    const GFXfont& font = FreeSans9pt7b;  // drawQRCode's description font
-    const auto glyphOf = [&font](char c) -> const GFXglyph* {
-        const auto u = static_cast<uint8_t>(c);
-        if (u < font.first || u > font.last) return nullptr;
-        return &font.glyph[u - font.first];
-    };
     const std::string description =
-        offerText::describe(glyphOf, requestedBy.c_str(), name.c_str());
+        offerText::describe(freeSans9Glyph, requestedBy.c_str(), name.c_str());
     drawQRCode(Str::Screen::ACCEPT_LOCK_TITLE, description.c_str(),
                Str::Url::DOCS_QUICK_START, Str::Label::INFO,
                {Str::Action::ACCEPT}, {Str::Action::DECLINE});
