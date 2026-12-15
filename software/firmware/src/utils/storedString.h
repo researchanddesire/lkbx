@@ -11,11 +11,13 @@
 // Generic over the store so the rule can be checked on the host
 // (software/scripts/test_settings_cache.py). The key's namespace must be
 // open, and the caller holds preferencesMutex.
+// The return type is deduced in the body: the device compiler (GCC 8) does
+// not take a string literal in a function template's signature.
 template <typename Store>
-auto storedStringOrEmpty(Store& store, const char* key)
-    -> decltype(store.getString(key, "")) {
+auto storedStringOrEmpty(Store& store, const char* key) {
     using Text = decltype(store.getString(key, ""));
-    return store.isKey(key) ? store.getString(key, "") : Text();
+    if (!store.isKey(key)) return Text();
+    return store.getString(key, "");
 }
 
 #endif  // LOCKBOX_STORED_STRING_H
