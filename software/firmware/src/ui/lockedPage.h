@@ -57,6 +57,22 @@ constexpr bool needsRepaint(Page wantedPage, Page onScreen) {
     return wantedPage != Page::NONE && wantedPage != onScreen;
 }
 
+// Whether the countdown's band belongs on the page that is on the screen.
+// The countdown works out its band (the held time at y 96 under a held
+// page's heading, or the live time at the top of the padlock page) from the
+// settings it last read, then waits for the display. A sync applied on
+// another task meanwhile changes the page, and a band worked out for the old
+// page landed on the new one: after an unfreeze the held time and its reason
+// stayed across the padlock's shackle (Test Rig, 15 Dec 2026). With the
+// display held, the band is put on the screen only when the page it was
+// worked out for is the one drawn; otherwise the next pass reads the
+// settings again. The lockout page is not one of these pages and is not
+// checked.
+constexpr bool bandFits(bool heldBand, Page onScreen) {
+    return heldBand ? (onScreen == Page::FROZEN || onScreen == Page::WAITING)
+                    : onScreen == Page::LOCKED;
+}
+
 // What a draw does once it holds the display. An entry action (repaint
 // false) always draws its state's page. The countdown task's repaint draws
 // only while the box is still on one of these two pages, so it never covers

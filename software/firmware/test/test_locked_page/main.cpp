@@ -10,7 +10,9 @@
 // the sync, whose entry action waits 100 ms for the display, and the
 // countdown task held the display for about that long while it drew the band
 // the same sync had just started. The entry drew nothing and nothing drew it
-// later: the countdown only repainted when the hold changed kind.
+// later: the countdown only repainted when the hold changed kind. And a band
+// the countdown had worked out for the old page could land on the new one
+// (the held time across the padlock after an unfreeze).
 
 void setUp() {}
 void tearDown() {}
@@ -54,6 +56,18 @@ struct Box {
     void enter(State next) {
         state = next;
         if (next != State::LOCK_MENU) paint(false);
+    }
+
+    // The band the countdown put on the glass last: none, the held time
+    // (under a held page's heading) or the live time (above the padlock).
+    enum class Band { NONE, HELD, LIVE } band = Band::NONE;
+
+    // The end of a countdown pass: the band was worked out from settings read
+    // earlier (heldBand) and is put on the screen only if it fits the page.
+    bool blit(bool heldBand) {
+        if (!lockedPage::bandFits(heldBand, recorded)) return false;
+        band = heldBand ? Band::HELD : Band::LIVE;
+        return true;
     }
 
     // One pass of LKBX::runUnlockTimer, with the display free again.
@@ -183,6 +197,61 @@ void test_an_entry_that_gets_the_display_draws_once() {
     TEST_ASSERT_EQUAL(1, box.draws);
 }
 
+void test_a_band_fits_only_the_page_it_was_worked_out_for() {
+    TEST_ASSERT_TRUE(lockedPage::bandFits(true, Page::FROZEN));
+    TEST_ASSERT_TRUE(lockedPage::bandFits(true, Page::WAITING));
+    TEST_ASSERT_FALSE(lockedPage::bandFits(true, Page::LOCKED));
+    TEST_ASSERT_FALSE(lockedPage::bandFits(true, Page::NONE));
+    TEST_ASSERT_TRUE(lockedPage::bandFits(false, Page::LOCKED));
+    TEST_ASSERT_FALSE(lockedPage::bandFits(false, Page::FROZEN));
+    TEST_ASSERT_FALSE(lockedPage::bandFits(false, Page::WAITING));
+    TEST_ASSERT_FALSE(lockedPage::bandFits(false, Page::NONE));
+}
+
+void test_an_unfreeze_does_not_keep_the_held_time_over_the_padlock() {
+    // The held page is up and the countdown has worked out its held band
+    // from the settings it read before the sync.
+    Box box;
+    box.state = State::FROZEN;
+    box.freezeShown = true;
+    box.recorded = box.screen = Page::FROZEN;
+    const bool staleHeldBand = box.freezeShown;
+
+    // The unfreeze lands on another task, whose entry gets the display.
+    box.freezeShown = false;
+    box.enter(State::TIMER);
+    TEST_ASSERT_TRUE(Page::LOCKED == box.screen);
+
+    // The stale held band is not put across the padlock's shackle...
+    TEST_ASSERT_FALSE(box.blit(staleHeldBand));
+    TEST_ASSERT_TRUE(Box::Band::NONE == box.band);
+    // ...and the next pass, with the settings read again, draws the time.
+    box.countdownPass();
+    TEST_ASSERT_TRUE(box.blit(box.freezeShown));
+    TEST_ASSERT_TRUE(Box::Band::LIVE == box.band);
+}
+
+void test_a_freeze_does_not_put_the_live_time_over_the_heading() {
+    Box box;  // the countdown page with its live band worked out
+    const bool staleHeldBand = box.freezeShown;
+    box.freezeShown = true;
+    box.enter(State::FROZEN);
+    TEST_ASSERT_FALSE(box.blit(staleHeldBand));
+    box.countdownPass();
+    TEST_ASSERT_TRUE(box.blit(box.freezeShown));
+    TEST_ASSERT_TRUE(Box::Band::HELD == box.band);
+}
+
+void test_no_band_before_the_page_is_drawn() {
+    Box box;
+    box.freezeShown = true;
+    box.displayBusy = true;
+    box.enter(State::FROZEN);  // the entry missed the display
+    TEST_ASSERT_FALSE(box.blit(true));
+    box.countdownPass();  // the repaint comes first in the pass
+    TEST_ASSERT_TRUE(box.blit(true));
+}
+
 void test_the_lock_menu_is_never_covered() {
     Box box;
     box.state = State::FROZEN;
@@ -209,5 +278,9 @@ int main() {
     RUN_TEST(test_an_unfreeze_that_lands_while_the_band_is_drawn_still_shows_the_padlock);
     RUN_TEST(test_an_entry_that_gets_the_display_draws_once);
     RUN_TEST(test_the_lock_menu_is_never_covered);
+    RUN_TEST(test_a_band_fits_only_the_page_it_was_worked_out_for);
+    RUN_TEST(test_an_unfreeze_does_not_keep_the_held_time_over_the_padlock);
+    RUN_TEST(test_a_freeze_does_not_put_the_live_time_over_the_heading);
+    RUN_TEST(test_no_band_before_the_page_is_drawn);
     return UNITY_END();
 }
