@@ -374,7 +374,7 @@ radble::Result storedValue(const String& path) {
             // though the persisted copy may be longer.
             char reason[kFreezeReasonWireBytes];
             boundedFreezeReason(
-                preferences.getString(Keys::Session::freezeReason, "")
+                preferences.getStoredString(Keys::Session::freezeReason)
                     .c_str(),
                 reason, sizeof(reason), kFreezeReasonWireChars);
             document["value"] = reason;
@@ -411,7 +411,7 @@ radble::Result storedValue(const String& path) {
             document["frozenAt"] =
                 preferences.getULong64(Keys::Session::frozenAt, 0);
             const String freezeReason =
-                preferences.getString(Keys::Session::freezeReason, "");
+                preferences.getStoredString(Keys::Session::freezeReason);
             char boundedReason[kFreezeReasonWireBytes];
             boundedFreezeReason(freezeReason.c_str(), boundedReason,
                                 sizeof(boundedReason), kFreezeReasonWireChars);

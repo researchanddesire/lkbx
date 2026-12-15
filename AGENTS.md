@@ -329,7 +329,7 @@ Every boot of an online, paired box asks the dashboard for its session (`syncLoc
 
 ### NVS Preferences
 
-Persistent storage with mutex protection. Namespaces: `lockbox`, `session`, `mqtt`, `identity`, `events` (the Bluetooth event log). Keys defined in `PerferenceKeys.h`. Reading a string key that does not exist logs an error in the Arduino core; look for it with `isKey` first (`emergencyStringLocked`). `identity` also records the dashboard's final answer to the one-time key request (`v2Refused`, `v2RetryAt`) and the last E-LOCK-999 code (`v2Failure`); erasing NVS lets a unit without a key ask once more.
+Persistent storage with mutex protection. Namespaces: `lockbox`, `session`, `mqtt`, `identity`, `events` (the Bluetooth event log). Keys defined in `PerferenceKeys.h`. Reading a string key that does not exist logs an error in the Arduino core; look for it with `isKey` first (`emergencyStringLocked`), or read it with `preferences.getStoredString` (`utils/storedString.h`), which does. The freeze reason is stored only for sessions that have been frozen and the countdown reads it once a second, so every reader uses `getStoredString` (rad-app#3418: about 37 error lines a minute on a locked box before); `software/scripts/test_settings_cache.py` holds it. `identity` also records the dashboard's final answer to the one-time key request (`v2Refused`, `v2RetryAt`) and the last E-LOCK-999 code (`v2Failure`); erasing NVS lets a unit without a key ask once more.
 
 ### Error Codes
 

@@ -228,7 +228,7 @@ static auto isFrozen = []() {
         if (frozen) {
             isTimeDisp = preferences.getBool(Keys::Session::isTimeDisp, true);
             lockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
-            reason = preferences.getString(Keys::Session::freezeReason, "");
+            reason = preferences.getStoredString(Keys::Session::freezeReason);
         }
         preferences.end();
         xSemaphoreGive(preferencesMutex);
