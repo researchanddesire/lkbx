@@ -351,9 +351,19 @@ void LKBX::drawVoteQR() {
                Str::Label::VOTE, Action{.visible = false}, backAction);
 }
 
-void LKBX::drawLockedActions() {
-    // A new page clears the timer framebuffer even when its value is unchanged.
-    bumpFreezeDisplayVersion();
+bool LKBX::drawLockedActions() { return paintLockedPage(false); }
+
+bool LKBX::repaintLockedPage() { return paintLockedPage(true); }
+
+// The locked page of the current state: the padlock, or in "locked.frozen" the
+// held page. An entry action draws it (repaint false); the countdown task
+// draws it again when the screen does not show it (repaint true,
+// ui/lockedPage.h). Returns whether it drew.
+bool LKBX::paintLockedPage(bool repaint) {
+    using lockedPage::Page;
+    // A page being entered replaces whatever is on the screen. Until it has
+    // been drawn, the countdown task sees that it is missing.
+    if (!repaint) lockedPageOnScreen.store(Page::NONE);
 
     // The locking animation tints every frame with the user's hue shift, so the
     // static locked page must apply the same tint or the lock snaps back to the
@@ -363,6 +373,7 @@ void LKBX::drawLockedActions() {
     // A session Chaster would refuse to unlock is held through the freeze
     // fields. It is waiting for Chaster, not frozen, and says so.
     bool waitingForChaster = false;
+    bool settingsRead = false;
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::base);
         hueShiftAmount = preferences.getInt(Keys::Base::hueShift, 0);
@@ -372,88 +383,108 @@ void LKBX::drawLockedActions() {
             preferences.getString(Keys::Session::freezeReason, "").c_str());
         preferences.end();
         xSemaphoreGive(preferencesMutex);
+        settingsRead = true;
     }
+    // A repaint without the hold's reason could draw the other heading; the
+    // countdown task tries again on its next pass.
+    if (repaint && !settingsRead) return false;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(display);
-        if (sm->is("locked.frozen"_s)) {
-            heldPageShowsWaiting = waitingForChaster;
-            constexpr uint16_t ice = 0x5EFF;
-            constexpr uint16_t amber = 0xFD20;
-            auto centered = [&](const char* text, const GFXfont* font,
-                                int baseline, uint16_t color) {
-                int16_t x, y;
-                uint16_t w, h;
-                display.setFont(font);
-                display.setTextColor(color);
-                display.getTextBounds(text, 0, 0, &x, &y, &w, &h);
-                display.setCursor((Display::WIDTH - w) / 2 - x, baseline);
-                display.print(text);
-            };
-            constexpr int cx = Display::WIDTH / 2;
-            constexpr int cy = 178;
-            if (waitingForChaster) {
-                centered(Str::Screen::HELD_WAITING, &FreeSansBold18pt7b, 62,
-                         amber);
-                centered(Str::Screen::HELD_WAITING_FOR, &FreeSans9pt7b, 84,
-                         Colors::white);
-                // An hourglass: the timer is done and Chaster is not.
-                for (int inset = 0; inset < 2; inset++) {
-                    display.drawTriangle(cx - 18 + inset, cy - 24, cx + 18 - inset,
-                                         cy - 24, cx, cy - inset, amber);
-                    display.drawTriangle(cx - 18 + inset, cy + 24, cx + 18 - inset,
-                                         cy + 24, cx, cy + inset, amber);
-                }
-                display.fillRect(cx - 22, cy - 28, 44, 3, amber);
-                display.fillRect(cx - 22, cy + 25, 44, 3, amber);
-                drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
-                xSemaphoreGive(displayMutex);
-                return;
-            }
-            centered(Str::Screen::HELD_FROZEN, &FreeSansBold18pt7b, 62, ice);
-            centered(Str::Screen::HELD_FROZEN_BY, &FreeSans9pt7b, 84,
-                     Colors::white);
-
-            // A snowflake identifies the held session at a glance. The status
-            // bar still shows the physical lock; avoid the ordinary red icon.
-            const int rays[][2] = {{0, -26}, {23, -13}, {23, 13},
-                                  {0, 26}, {-23, 13}, {-23, -13}};
-            auto stroke = [&](int x1, int y1, int x2, int y2) {
-                display.drawLine(x1, y1, x2, y2, ice);
-                display.drawLine(x1 + 1, y1, x2 + 1, y2, ice);
-            };
-            for (const auto& ray : rays) {
-                const int dx = ray[0], dy = ray[1];
-                const int jx = cx + dx * 2 / 3;
-                const int jy = cy + dy * 2 / 3;
-                stroke(cx, cy, cx + dx, cy + dy);
-                stroke(jx, jy, jx + dx / 4 - dy / 4,
-                       jy + dy / 4 + dx / 4);
-                stroke(jx, jy, jx + dx / 4 + dy / 4,
-                       jy + dy / 4 - dx / 4);
-            }
-            drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
-            xSemaphoreGive(displayMutex);
-            return;
-        }
-        constexpr int lockIconSize = 120;
-        const int lockX = Display::WIDTH / 2 - lockIconSize / 2;
-        const int lockY =
-            Display::HEIGHT / 2 - lockIconSize / 2 + Display::StatusbarHeight;
-        const uint16_t* lockFrame = lock_icons[lock_icons_length - 1];
-        ui::RGB565Canvas tinted;
-        if (hueShiftAmount != 0 &&
-            tinted.allocate(lockIconSize, lockIconSize)) {
-            memcpy(tinted.buffer(), lockFrame, tinted.byteSize());
-            ui::applyHueShift(tinted.buffer(), lockIconSize * lockIconSize,
-                              hueShiftAmount);
-            lockFrame = tinted.buffer();
-        }
-        ui::fastBlit(display, lockX, lockY, lockFrame, lockIconSize,
-                     lockIconSize);
-        drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
+    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return false;
+    // The state is read with the display held: a task that moves the box to
+    // another page draws that page after this one, never under it.
+    const bool inFrozenState = sm->is("locked.frozen"_s);
+    const lockedPage::Paint paint = lockedPage::paint(
+        repaint, sm->is("locked.timer"_s), inFrozenState, waitingForChaster,
+        lockedPageOnScreen.load());
+    if (!paint.draw) {
         xSemaphoreGive(displayMutex);
+        return false;
     }
+    // Recorded before the display is given back, so the countdown task never
+    // sees the page drawn and still missing.
+    auto finish = [&]() {
+        lockedPageOnScreen.store(paint.page);
+        // A new page clears the timer band even when its value is
+        // unchanged: the countdown draws it again.
+        bumpFreezeDisplayVersion();
+        xSemaphoreGive(displayMutex);
+        return true;
+    };
+    clearScreen(display);
+    if (inFrozenState) {
+        constexpr uint16_t ice = 0x5EFF;
+        constexpr uint16_t amber = 0xFD20;
+        auto centered = [&](const char* text, const GFXfont* font,
+                            int baseline, uint16_t color) {
+            int16_t x, y;
+            uint16_t w, h;
+            display.setFont(font);
+            display.setTextColor(color);
+            display.getTextBounds(text, 0, 0, &x, &y, &w, &h);
+            display.setCursor((Display::WIDTH - w) / 2 - x, baseline);
+            display.print(text);
+        };
+        constexpr int cx = Display::WIDTH / 2;
+        constexpr int cy = 178;
+        if (waitingForChaster) {
+            centered(Str::Screen::HELD_WAITING, &FreeSansBold18pt7b, 62,
+                     amber);
+            centered(Str::Screen::HELD_WAITING_FOR, &FreeSans9pt7b, 84,
+                     Colors::white);
+            // An hourglass: the timer is done and Chaster is not.
+            for (int inset = 0; inset < 2; inset++) {
+                display.drawTriangle(cx - 18 + inset, cy - 24, cx + 18 - inset,
+                                     cy - 24, cx, cy - inset, amber);
+                display.drawTriangle(cx - 18 + inset, cy + 24, cx + 18 - inset,
+                                     cy + 24, cx, cy + inset, amber);
+            }
+            display.fillRect(cx - 22, cy - 28, 44, 3, amber);
+            display.fillRect(cx - 22, cy + 25, 44, 3, amber);
+            drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
+            return finish();
+        }
+        centered(Str::Screen::HELD_FROZEN, &FreeSansBold18pt7b, 62, ice);
+        centered(Str::Screen::HELD_FROZEN_BY, &FreeSans9pt7b, 84,
+                 Colors::white);
+
+        // A snowflake identifies the held session at a glance. The status
+        // bar still shows the physical lock; avoid the ordinary red icon.
+        const int rays[][2] = {{0, -26}, {23, -13}, {23, 13},
+                              {0, 26}, {-23, 13}, {-23, -13}};
+        auto stroke = [&](int x1, int y1, int x2, int y2) {
+            display.drawLine(x1, y1, x2, y2, ice);
+            display.drawLine(x1 + 1, y1, x2 + 1, y2, ice);
+        };
+        for (const auto& ray : rays) {
+            const int dx = ray[0], dy = ray[1];
+            const int jx = cx + dx * 2 / 3;
+            const int jy = cy + dy * 2 / 3;
+            stroke(cx, cy, cx + dx, cy + dy);
+            stroke(jx, jy, jx + dx / 4 - dy / 4,
+                   jy + dy / 4 + dx / 4);
+            stroke(jx, jy, jx + dx / 4 + dy / 4,
+                   jy + dy / 4 - dx / 4);
+        }
+        drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
+        return finish();
+    }
+    constexpr int lockIconSize = 120;
+    const int lockX = Display::WIDTH / 2 - lockIconSize / 2;
+    const int lockY =
+        Display::HEIGHT / 2 - lockIconSize / 2 + Display::StatusbarHeight;
+    const uint16_t* lockFrame = lock_icons[lock_icons_length - 1];
+    ui::RGB565Canvas tinted;
+    if (hueShiftAmount != 0 &&
+        tinted.allocate(lockIconSize, lockIconSize)) {
+        memcpy(tinted.buffer(), lockFrame, tinted.byteSize());
+        ui::applyHueShift(tinted.buffer(), lockIconSize * lockIconSize,
+                          hueShiftAmount);
+        lockFrame = tinted.buffer();
+    }
+    ui::fastBlit(display, lockX, lockY, lockFrame, lockIconSize,
+                 lockIconSize);
+    drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
+    return finish();
 }
 
 // A plain page: a heading, a few lines and its buttons. The Chaster questions

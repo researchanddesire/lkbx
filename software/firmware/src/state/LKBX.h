@@ -32,6 +32,7 @@
 #include "structs/Action.h"
 #include "structs/MenuItem.h"
 #include "tasks/TaskStart.h"
+#include "ui/lockedPage.h"
 #include "ui/setupHints.h"
 #include "utils/breakTiming.h"
 #include "utils/chasterAsk.h"
@@ -103,9 +104,14 @@ class LKBX {
     // it leads to.
     AskOutcome askOutcome = AskOutcome::UNANSWERED;
     char askReason[kAskReasonBytes] = "";
-    // Which heading the held-session page was last drawn with, so a freeze
-    // that turns into an unlock hold (or back) repaints it.
-    volatile bool heldPageShowsWaiting = false;
+    // Which locked page drawLockedActions last put on the screen. The
+    // countdown task draws the page again while it is not the one its state
+    // wants: an entry that could not get the display, or a freeze that turned
+    // into an unlock hold (or back) (ui/lockedPage.h, rad-app#3417).
+    std::atomic<lockedPage::Page> lockedPageOnScreen{lockedPage::Page::NONE};
+    // The countdown task's repaint (see lockedPageOnScreen). Returns whether
+    // it drew.
+    bool repaintLockedPage();
     // The state read from the dashboard runs on the delay task too, one step
     // per pass (LKBX.wifi.cpp, utils/stateRead.h). confirmServerClear asks
     // for it.
@@ -1223,7 +1229,9 @@ class LKBX {
     void drawHello();
     void drawTimerConfig();
     void drawLockAnimation();
-    void drawLockedActions();
+    // Draws the locked page of the current state; returns whether it did.
+    bool drawLockedActions();
+    bool paintLockedPage(bool repaint);
     void drawReadyToUnlock();
     void drawMenu();
     void drawEmergencyMenu();

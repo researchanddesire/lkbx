@@ -507,11 +507,19 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
              (!freezeShown && plkbx->sm->is("locked.frozen"_s)))) {
             plkbx->sm->process_event(FreezeChange{});
         }
-        // A freeze can turn into an unlock hold, or back, without leaving the
-        // page: repaint its heading. The repaint also redraws the band below.
-        if (freezeShown && plkbx->sm->is("locked.frozen"_s) &&
-            plkbx->heldPageShowsWaiting != isUnlockHold) {
-            plkbx->drawLockedActions();
+        // Draw the page again when the screen does not show the one this
+        // state wants: an entry from another task that found the display
+        // busy with the band below drew nothing, and a freeze can turn into
+        // an unlock hold, or back, without leaving the page
+        // (ui/lockedPage.h, rad-app#3417). The repaint also redraws the band.
+        if (!isEmergencyBlocked &&
+            lockedPage::needsRepaint(
+                lockedPage::wanted(plkbx->sm->is("locked.timer"_s),
+                                   freezeShown &&
+                                       plkbx->sm->is("locked.frozen"_s),
+                                   isUnlockHold),
+                plkbx->lockedPageOnScreen.load())) {
+            plkbx->repaintLockedPage();
         }
         if (!shouldDrawCountdown(plkbx)) lastFrozenDisplay.valid = false;
 
