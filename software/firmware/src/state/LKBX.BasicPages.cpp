@@ -380,7 +380,7 @@ bool LKBX::paintLockedPage(bool repaint) {
         preferences.end();
         preferences.begin(Keys::session);
         waitingForChaster = isUnlockHoldReason(
-            preferences.getString(Keys::Session::freezeReason, "").c_str());
+            preferences.getStoredString(Keys::Session::freezeReason).c_str());
         preferences.end();
         xSemaphoreGive(preferencesMutex);
         settingsRead = true;

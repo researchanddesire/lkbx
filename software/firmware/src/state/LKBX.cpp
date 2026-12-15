@@ -371,8 +371,9 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     // shows only the detail.
     bool isUnlockHold = false;
     auto readHeldReason = [&]() {
+        // Read once a second; most sessions have no reason stored.
         const String stored =
-            preferences.getString(Keys::Session::freezeReason, "");
+            preferences.getStoredString(Keys::Session::freezeReason);
         isUnlockHold = isUnlockHoldReason(stored.c_str());
         boundedFreezeReason(heldReasonLine(stored.c_str()), freezeReason,
                             sizeof(freezeReason));

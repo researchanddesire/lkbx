@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compile the real preferences wrapper against a counting in-memory NVS fake."""
+import re
 import subprocess
 import tempfile
 import unittest
@@ -17,7 +18,9 @@ using SemaphoreHandle_t = void*;
 inline void* xSemaphoreCreateMutex() { return nullptr; }
 class Preferences {
  public:
-  int opens = 0, reads = 0;
+  // missingStrings counts reads of string keys that are not stored: the
+  // Arduino core logs an error for each one (rad-app#3418).
+  int opens = 0, reads = 0, missingStrings = 0;
   bool failOpen = false, failWrite = false;
   std::string ns;
   std::map<std::string, std::string> values;
@@ -28,7 +31,9 @@ class Preferences {
   void end() {}
   bool isKey(const char* key) { return values.count(name(key)); }
   String getString(const char* key, const char* fallback = "") {
-    ++reads; return isKey(key) ? values[name(key)] : fallback;
+    ++reads;
+    if (!isKey(key)) { ++missingStrings; return fallback; }
+    return values[name(key)];
   }
   bool getBool(const char* key, bool fallback = false) {
     ++reads; return isKey(key) ? values[name(key)] == "1" : fallback;
@@ -66,6 +71,8 @@ int main() {
   assert(p.getSessionTiming(timing));
   assert(timing.lockEnd == 0 && !timing.breakActive);
   assert(!timing.frozen && timing.frozenAt == 0 && timing.freezeReason.empty());
+  // A session that was never frozen has no reason stored: no error line.
+  assert(p.missingStrings == 0);
   const int reads = p.reads, opens = p.opens;
   for (int i = 0; i < 1000; ++i) {
     assert(!p.getLockedState());
@@ -98,6 +105,19 @@ int main() {
   assert(p.getSessionTiming(timing) && !timing.frozen);
   p.begin(Keys::session); p.remove(Keys::Session::freezeReason); p.end();
   assert(p.getSessionTiming(timing) && timing.freezeReason.empty());
+  assert(p.missingStrings == 0);
+
+  // getStoredString: a missing key is empty and never read; a stored one,
+  // empty or not, is read as it is.
+  p.begin(Keys::session);
+  assert(p.getStoredString(Keys::Session::freezeReason).empty());
+  p.putString(Keys::Session::freezeReason, "");
+  assert(p.getStoredString(Keys::Session::freezeReason).empty());
+  p.putString(Keys::Session::freezeReason, "Waiting for Chaster: Tasks pending");
+  assert(p.getStoredString(Keys::Session::freezeReason) ==
+         "Waiting for Chaster: Tasks pending");
+  p.end();
+  assert(p.missingStrings == 0);
 
   p.begin(Keys::base); p.putBool(Keys::Base::isLocked, false); p.end();
   assert(!p.getLockedState());
@@ -138,6 +158,28 @@ class SettingsCacheTests(unittest.TestCase):
                 str(ROOT / "src/services/settings.cpp"), "-o", str(temp / "test"),
             ], check=True)
             subprocess.run([str(temp / "test")], check=True)
+
+    def test_freeze_reason_is_looked_for_before_it_is_read(self):
+        # The freeze reason is stored only for sessions that have been frozen,
+        # and the countdown reads it once a second: every reader goes through
+        # getStoredString (rad-app#3418).
+        direct = re.compile(r"getString\s*\(\s*Keys::Session::freezeReason\b")
+        offenders = [
+            f"{path.relative_to(ROOT)}:{number}"
+            for path in sorted((ROOT / "src").rglob("*"))
+            if path.suffix in {".h", ".hpp", ".cpp", ".inc"}
+            for number, line in enumerate(
+                path.read_text(errors="replace").splitlines(), 1)
+            if direct.search(line)
+        ]
+        self.assertEqual(offenders, [])
+        readers = [
+            path for path in (ROOT / "src").rglob("*")
+            if path.suffix in {".h", ".hpp", ".cpp", ".inc"}
+            and "getStoredString(Keys::Session::freezeReason)" in path.read_text(
+                errors="replace")
+        ]
+        self.assertGreaterEqual(len(readers), 5)
 
 
 if __name__ == "__main__":
