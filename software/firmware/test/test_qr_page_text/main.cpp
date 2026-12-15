@@ -584,15 +584,33 @@ void test_the_break_end_layout_matches_the_bench_capture_of_the_old_text() {
                                      lastBreakEndInk(wideLines.size()));
 }
 
-// Three lines end above the countdown and a fourth would not; the countdown
-// ends above the hints.
+// Three lines end above the countdown and a fourth would not. The countdown
+// starts at least a line's spacing below the third line (on the bench it read
+// as a fourth line of the text at row 160), and its band, which holds two
+// lines ("Break ends in: 57" / "seconds" in the 170-column canvas), ends at
+// the hints.
 void test_the_break_end_page_has_room_for_three_lines() {
     TEST_ASSERT_LESS_THAN_INT(breakEndText::COUNTDOWN_ROW,
                               lastBreakEndInk(breakEndText::MAX_LINES));
     TEST_ASSERT_GREATER_OR_EQUAL_INT(
         breakEndText::COUNTDOWN_ROW,
         lastBreakEndInk(breakEndText::MAX_LINES + 1));
-    TEST_ASSERT_LESS_OR_EQUAL_INT(HINT_TOP, breakEndText::COUNTDOWN_ROW + 48);
+    // The empty rows between two lines of the text, and between the text's
+    // last line and the countdown's first (its canvas puts that baseline at
+    // row 12).
+    int ascent = 0;
+    for (char c = ' '; c <= '~'; c++)
+        if (-glyph(BODY, c).yOffset > ascent) ascent = -glyph(BODY, c).yOffset;
+    const int lineGap = BODY.yAdvance - ascent - bodyDescent() - 1;
+    const int countdownGap = breakEndText::COUNTDOWN_ROW + 12 - ascent -
+                             lastBreakEndInk(breakEndText::MAX_LINES) - 1;
+    TEST_ASSERT_GREATER_THAN_INT(2 * lineGap, countdownGap);
+    TEST_ASSERT_EQUAL_INT(HINT_TOP, breakEndText::COUNTDOWN_ROW +
+                                        breakEndText::COUNTDOWN_HEIGHT);
+    // runBreakTimer's canvas starts its first baseline at row 12.
+    const int countdownInk = breakEndText::COUNTDOWN_ROW + 12 + BODY.yAdvance +
+                             bodyDescent();
+    TEST_ASSERT_LESS_THAN_INT(HINT_TOP, countdownInk);
 }
 
 void test_the_break_end_title_fits_on_one_line() {

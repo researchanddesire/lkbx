@@ -7,6 +7,7 @@
 
 #include "constants/Sizes.h"
 #include "constants/strings.h"
+#include "ui/hintOutlines.h"
 #include "ui/offerText.h"
 
 // The text of the End Break Requested page (drawBreakEndRequest): the
@@ -21,7 +22,7 @@
 // The requester is a dashboard username (4 to 24 characters without spaces),
 // "Chaster" or "Your dashboard". The text wraps (wrapText) across the screen
 // and has room for three lines above the countdown, which the break task
-// draws at COUNTDOWN_ROW every 250 ms. An all-capitals 24-character username
+// draws from COUNTDOWN_ROW every 250 ms. An all-capitals 24-character username
 // is wider than the column: wrapText then started with an empty line, drew the
 // name past the right edge and put the last line under the countdown. So a
 // name is shortened, ending in "...", by as few characters as it takes for
@@ -34,9 +35,12 @@ namespace breakEndText {
 constexpr int16_t LEFT = Display::Padding::P2;
 constexpr int16_t RIGHT = Display::WIDTH - Display::Padding::P4;  // maxWidth
 constexpr int MAX_LINES = 3;
-// The row the break task draws the countdown ("Break ends in", "YOU ARE
-// LATE!") at while the request is shown (runBreakTimer).
-constexpr int16_t COUNTDOWN_ROW = 160;
+// The band the break task draws the countdown ("Break ends in", "YOU ARE
+// LATE!", two lines at most) in while the request is shown (runBreakTimer):
+// a line's height below the text's third line, down to the hints.
+constexpr int16_t COUNTDOWN_ROW = 170;
+constexpr int16_t COUNTDOWN_HEIGHT =
+    Display::HEIGHT - hintOutlines::HEIGHT - COUNTDOWN_ROW;
 constexpr size_t LONGEST = 48;  // characters of a name tried at most
 
 constexpr char DEFAULT_REQUESTER[] = "Your dashboard";

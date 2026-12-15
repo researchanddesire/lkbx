@@ -233,7 +233,8 @@ static void runBreakTimer(LKBX *plkbx) {
             ui::fastBlit(plkbx->display, Display::Padding::P2,
                          endRequested ? breakEndText::COUNTDOWN_ROW : 92,
                          breakCanvas->getBuffer(), kBreakCanvasWidth,
-                         endRequested ? 48 : kBreakCanvasHeight);
+                         endRequested ? breakEndText::COUNTDOWN_HEIGHT
+                                      : kBreakCanvasHeight);
             xSemaphoreGive(displayMutex);
         }
 
