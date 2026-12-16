@@ -7,6 +7,7 @@
 
 #include "breakTiming.h"
 #include "freezeState.h"
+#include "printableText.h"
 
 // While Chaster controls a session, Chaster decides when the box may open. The
 // box therefore asks the dashboard before it opens for a break or unlocks at
@@ -172,11 +173,14 @@ inline AskAnswer classifyAskAnswer(int httpStatus, const TJsonObject& body,
         return answer;
     }
 
+    // The page fonts draw only printable ASCII: the dashboard's "…" at the
+    // end of a cut reason becomes "...", before the reason is bounded, so a
+    // reason the dashboard cut to 90 characters fits whole.
     const auto reason = body[chasterAsk::kReason];
-    copyBoundedString(answer.reason, sizeof(answer.reason),
-                      reason.template is<const char*>()
-                          ? reason.template as<const char*>()
-                          : nullptr);
+    printableText::copy(answer.reason, sizeof(answer.reason),
+                        reason.template is<const char*>()
+                            ? reason.template as<const char*>()
+                            : nullptr);
 
     if (allowed.template as<bool>()) {
         answer.outcome = AskOutcome::GRANTED;

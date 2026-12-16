@@ -7,6 +7,7 @@
 
 #include "constants/Sizes.h"
 #include "constants/strings.h"
+#include "utils/printableText.h"
 
 // The description of the New Lock Session page (drawAcceptLockQR), which
 // names the keyholder and the session the dashboard offers (rad-app#3413).
@@ -112,13 +113,16 @@ bool fits(GlyphOf glyphOf, const std::string& text) {
 }
 
 // Control characters would move the cursor (a newline goes to x 0), so they
-// become spaces; spaces at either end are dropped.
+// become spaces. The rest is made printable (utils/printableText.h): the font
+// has only ASCII, so "é" is drawn as "e" and a "’" as "'", and an emoji is
+// left out. Spaces at either end are dropped.
 inline std::string clean(const std::string& name) {
-    std::string out;
+    std::string spaced;
     for (const char c : name) {
         const auto u = static_cast<unsigned char>(c);
-        out += (u < 0x20 || u == 0x7F) ? ' ' : c;
+        spaced += (u < 0x20 || u == 0x7F) ? ' ' : c;
     }
+    const std::string out = printableText::fold(spaced);
     const size_t first = out.find_first_not_of(' ');
     if (first == std::string::npos) return "";
     const size_t last = out.find_last_not_of(' ');
@@ -126,7 +130,8 @@ inline std::string clean(const std::string& name) {
 }
 
 // True when the font draws something for the name: a name made only of
-// characters it lacks (emoji, accented letters) would show as nothing.
+// characters it lacks (emoji, which clean() leaves out) would show as
+// nothing.
 template <typename GlyphOf>
 bool visible(GlyphOf glyphOf, const std::string& name) {
     for (const char c : name) {

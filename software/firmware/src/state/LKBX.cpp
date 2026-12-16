@@ -17,6 +17,7 @@
 #include "ui/timeLine.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
+#include "utils/printableText.h"
 #include "utils/stringFormat.h"
 
 namespace sml = boost::sml;
@@ -377,6 +378,8 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
         isUnlockHold = isUnlockHoldReason(stored.c_str());
         boundedFreezeReason(heldReasonLine(stored.c_str()), freezeReason,
                             sizeof(freezeReason));
+        // The font draws only printable ASCII ("…" becomes "...").
+        printableText::copy(freezeReason, sizeof(freezeReason), freezeReason);
     };
     uint32_t seenCorrectionVersion = UINT32_MAX;
     uint32_t seenFreezeVersion = freezeDisplayVersion();

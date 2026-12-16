@@ -475,6 +475,42 @@ void test_reason_is_bounded_and_cleaned() {
     TEST_ASSERT_EQUAL_STRING("Tasks pending", cleaned.reason);
 }
 
+// rad-app#3436: the fonts draw only ASCII, and the dashboard ends a reason it
+// cut at 90 characters with "…". The reason is made printable before it is
+// bounded, so the cut reason fits whole and ends in "...".
+void test_reason_is_made_printable() {
+    const AskAnswer cut = classify(
+        200,
+        R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"refused","reason":"Your keyholder has paused hygiene openings until the task you submitted this morning has\u2026"})",
+        kSession, AskAction::BREAK);
+    TEST_ASSERT_TRUE(cut.outcome == AskOutcome::REFUSED);
+    TEST_ASSERT_EQUAL_STRING(
+        "Your keyholder has paused hygiene openings until the task you "
+        "submitted this morning has...",
+        cut.reason);
+
+    const AskAnswer dash = classify(
+        200,
+        R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"refused","reason":"A break has already been requested \u2014 waiting for the device."})",
+        kSession, AskAction::BREAK);
+    TEST_ASSERT_EQUAL_STRING(
+        "A break has already been requested - waiting for the device.",
+        dash.reason);
+
+    // A 90-character reason of two-byte letters is 180 bytes, more than the
+    // page's buffer; folded first, it fits whole.
+    std::string accented;
+    for (int i = 0; i < 89; i++) accented += "\u00e9";
+    const AskAnswer wide = classify(
+        200,
+        (R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"unlock","allowed":false,"code":"refused","reason":")" +
+         accented + R"(\u2026"})")
+            .c_str(),
+        kSession, AskAction::UNLOCK);
+    TEST_ASSERT_EQUAL_STRING((std::string(89, 'e') + "...").c_str(),
+                             wide.reason);
+}
+
 void test_chaster_unreachable_is_no_answer_not_a_refusal() {
     const AskAnswer unavailable = classify(
         200,
@@ -725,6 +761,7 @@ int main() {
     RUN_TEST(test_anything_but_a_complete_answer_is_no_answer);
     RUN_TEST(test_refusal_carries_chasters_reason);
     RUN_TEST(test_reason_is_bounded_and_cleaned);
+    RUN_TEST(test_reason_is_made_printable);
     RUN_TEST(test_chaster_unreachable_is_no_answer_not_a_refusal);
     RUN_TEST(test_unknown_session_rereads_the_state);
     RUN_TEST(test_chaster_flag_follows_the_dashboard);
