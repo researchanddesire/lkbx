@@ -499,15 +499,30 @@ void test_odd_names_fall_back_or_are_cleaned() {
     TEST_ASSERT_EQUAL_STRING(
         "jo wants to start \"Two  lines\". Cancels in 5 min if not answered.",
         offerDescription("jo", "\nTwo\r\nlines\t").c_str());
-    // Shortening never splits a UTF-8 sequence.
+    // The font has only ASCII: an accented letter is drawn without its
+    // accent (rad-app#3436), and a long name is then cut like any other.
     std::string accented;
-    for (int i = 0; i < 12; i++) accented += "W\xC3\xA9";  // "Wé" x 12
+    std::string plain;
+    for (int i = 0; i < 12; i++) {
+        accented += "W\xC3\xA9";  // "Wé" x 12
+        plain += "We";
+    }
     const std::string text = offerDescription(accented, accented);
     assertOfferFits(accented, accented);
+    TEST_ASSERT_EQUAL_STRING(offerDescription(plain, plain).c_str(),
+                             text.c_str());
     const std::string shownUser = text.substr(0, text.find(' '));
     const std::string kept = shownUser.substr(0, shownUser.size() - 3);
-    TEST_ASSERT_EQUAL(0, accented.find(kept));
-    TEST_ASSERT_NOT_EQUAL(0xC3, static_cast<unsigned char>(kept.back()));
+    TEST_ASSERT_EQUAL_STRING("...", shownUser.substr(kept.size()).c_str());
+    TEST_ASSERT_EQUAL(0, plain.find(kept));
+    // An emoji in a name is left out without a double space.
+    TEST_ASSERT_EQUAL_STRING(
+        "jo wants to start \"Two lines\". Cancels in 5 min if not answered.",
+        offerDescription("jo\xE2\x80\x8B", "Two \xF0\x9F\x94\x92 lines")
+            .c_str());
+    // Shortening itself never splits a UTF-8 sequence.
+    TEST_ASSERT_EQUAL_STRING("W\xC3\xA9W\xC3\xA9W...",
+                             offerText::shortened(accented, 5).c_str());
 }
 
 // rad-app#3419: the End Break Requested page (drawBreakEndRequest) names who
@@ -672,6 +687,11 @@ void test_odd_requester_names_fall_back_or_are_cleaned() {
     TEST_ASSERT_EQUAL_STRING(
         "jo k asked you to end your break now. Accept locks the device again.",
         breakEndDescription("\njo\tk\r\n").c_str());
+    // Accents and curly quotes are drawn as the font can (rad-app#3436).
+    TEST_ASSERT_EQUAL_STRING(
+        "Zoe's asked you to end your break now. Accept locks the device "
+        "again.",
+        breakEndDescription("Zo\xC3\xAB\xE2\x80\x99s").c_str());
     const std::string longName(4000, 'i');
     assertBreakEndFits(longName);
     TEST_ASSERT_LESS_OR_EQUAL_size_t(breakEndText::LONGEST + 3,
