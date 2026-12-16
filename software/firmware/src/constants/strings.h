@@ -275,8 +275,11 @@ namespace Str {
         constexpr char STILL_LOCKED_TITLE[] PROGMEM = "Still Locked";
         constexpr char STILL_LOCKED_DEFAULT[] PROGMEM =
             "This lock's time has not run out.";
+        // Follows the dashboard's reason ("Time was added to this lock.",
+        // "The time is not up yet.") as well as STILL_LOCKED_DEFAULT
+        // (rad-app#3437).
         constexpr char STILL_LOCKED_SUFFIX[] PROGMEM =
-            " The box stays locked until it has.";
+            " The box stays locked until the time is up.";
         constexpr char CHASTER_NO_ANSWER_TITLE[] PROGMEM =
             "Can't Reach Chaster";
         constexpr char UNLOCK_NO_ANSWER_DESC[] PROGMEM =

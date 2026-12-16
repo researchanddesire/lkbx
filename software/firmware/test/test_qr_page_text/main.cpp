@@ -119,7 +119,8 @@ std::vector<std::string> descriptionLines(const char* description) {
 
 // True when wrapText draws a word of the description past maxWidth: a word at
 // the start of a line that is wider than the column.
-bool descriptionOverflows(const std::string& description) {
+bool descriptionOverflows(const std::string& description,
+                          int16_t right = DESCRIPTION_RIGHT) {
     std::string word;
     for (size_t i = 0; i <= description.size(); i++) {
         const char c = i < description.size() ? description[i] : '\0';
@@ -128,7 +129,7 @@ bool descriptionOverflows(const std::string& description) {
             continue;
         }
         if (c == ' ') word += ' ';
-        if (!word.empty() && MARGIN + inkWidth(BODY, word) > DESCRIPTION_RIGHT)
+        if (!word.empty() && MARGIN + inkWidth(BODY, word) > right)
             return true;
         word.clear();
     }
@@ -698,6 +699,61 @@ void test_odd_requester_names_fall_back_or_are_cleaned() {
                                      breakEndDescription(longName).find(' '));
 }
 
+// The Still Locked page (drawAskAnswer through drawNotice): a session Chaster
+// does not control asked the dashboard at the end of its timer and was told
+// "not yet". Its description is the dashboard's reason, or the box's own text
+// when the answer has none, then STILL_LOCKED_SUFFIX, wrapped across the
+// screen to a margin of P4 on the right.
+constexpr int16_t NOTICE_RIGHT = Display::WIDTH - Display::Padding::P4;
+
+std::string stillLockedDescription(const char* reason) {
+    return std::string(reason) + Str::Screen::STILL_LOCKED_SUFFIX;
+}
+
+// The two reasons the dashboard sends with "not yet" (TIME_ADDED_REASON and
+// TIME_NOT_UP_REASON in rad-app apps/web/src/app/api/lockbox/ask/answer.ts),
+// and the box's own text.
+const char* const STILL_LOCKED_REASONS[] = {
+    "Time was added to this lock.",
+    "The time is not up yet.",
+    Str::Screen::STILL_LOCKED_DEFAULT,
+};
+
+// rad-app#3437: the suffix was written for the box's own text ("This lock's
+// time has not run out. The box stays locked until it has.") and read wrong
+// after both reasons the dashboard sends (Test Rig captures S01 and S02, part
+// B7 of the Lockbox screen review, 16 Dec 2026).
+void test_the_still_locked_text_follows_every_reason() {
+    TEST_ASSERT_EQUAL_STRING(
+        "Time was added to this lock. The box stays locked until the time is "
+        "up.",
+        stillLockedDescription(STILL_LOCKED_REASONS[0]).c_str());
+    TEST_ASSERT_EQUAL_STRING(
+        "The time is not up yet. The box stays locked until the time is up.",
+        stillLockedDescription(STILL_LOCKED_REASONS[1]).c_str());
+    TEST_ASSERT_EQUAL_STRING(
+        "This lock's time has not run out. The box stays locked until the "
+        "time is up.",
+        stillLockedDescription(STILL_LOCKED_REASONS[2]).c_str());
+}
+
+void test_every_still_locked_text_fits_above_the_hints() {
+    const char* title = Str::Screen::STILL_LOCKED_TITLE;
+    TEST_ASSERT_EQUAL_INT(-1, headingBreak(title));
+    TEST_ASSERT_LESS_THAN_INT16(Display::WIDTH - MARGIN, headingInkRight(title));
+    for (const char* reason : STILL_LOCKED_REASONS) {
+        const std::string text = stillLockedDescription(reason);
+        const std::vector<std::string> lines =
+            wrapLines(text.c_str(), MARGIN, NOTICE_RIGHT);
+        TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(
+            maxDescriptionLines(), static_cast<int>(lines.size()),
+            text.c_str());
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(0, lines.front().size(), text.c_str());
+        TEST_ASSERT_FALSE_MESSAGE(descriptionOverflows(text, NOTICE_RIGHT),
+                                  text.c_str());
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_a_qr_page_has_room_for_five_description_lines);
@@ -720,5 +776,7 @@ int main(int, char**) {
     RUN_TEST(test_the_break_end_text_says_what_accept_does);
     RUN_TEST(test_the_widest_requester_names_fit);
     RUN_TEST(test_odd_requester_names_fall_back_or_are_cleaned);
+    RUN_TEST(test_the_still_locked_text_follows_every_reason);
+    RUN_TEST(test_every_still_locked_text_fits_above_the_hints);
     return UNITY_END();
 }
