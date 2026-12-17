@@ -754,6 +754,53 @@ void test_every_still_locked_text_fits_above_the_hints() {
     }
 }
 
+// rad-app#3438: the dashboard answered that Chaster could not be reached, or
+// that it holds no such session. Those pages (drawAskAnswer through
+// drawNotice) no longer send the wearer to check a Wi-Fi that works.
+struct AskAnswerText {
+    const char* title;
+    const char* description;
+};
+
+const AskAnswerText ASK_ANSWER_TEXTS[] = {
+    {Str::Screen::CHASTER_NO_ANSWER_TITLE,
+     Str::Screen::UNLOCK_CHASTER_UNAVAILABLE_DESC},
+    {Str::Screen::CHASTER_NO_ANSWER_TITLE,
+     Str::Screen::BREAK_CHASTER_UNAVAILABLE_DESC},
+    {Str::Screen::CHECKING_LOCK_TITLE, Str::Screen::CHECKING_LOCK_DESC},
+    {Str::Screen::CHASTER_NO_ANSWER_TITLE, Str::Screen::UNLOCK_NO_ANSWER_DESC},
+    {Str::Screen::CHASTER_NO_ANSWER_TITLE, Str::Screen::BREAK_NO_ANSWER_DESC},
+};
+
+void test_the_chaster_unavailable_pages_give_no_wifi_advice() {
+    for (const char* text : {Str::Screen::UNLOCK_CHASTER_UNAVAILABLE_DESC,
+                             Str::Screen::BREAK_CHASTER_UNAVAILABLE_DESC}) {
+        const std::string description(text);
+        TEST_ASSERT_EQUAL_MESSAGE(std::string::npos,
+                                  description.find("Wi-Fi"), text);
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(std::string::npos,
+                                      description.find("stays locked"), text);
+        TEST_ASSERT_NOT_EQUAL_MESSAGE(
+            std::string::npos, description.find("in a few minutes"), text);
+    }
+}
+
+void test_every_ask_answer_text_fits_above_the_hints() {
+    for (const AskAnswerText& page : ASK_ANSWER_TEXTS) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(-1, headingBreak(page.title), page.title);
+        TEST_ASSERT_LESS_THAN_INT16(Display::WIDTH - MARGIN,
+                                    headingInkRight(page.title));
+        const std::vector<std::string> lines =
+            wrapLines(page.description, MARGIN, NOTICE_RIGHT);
+        TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(maxDescriptionLines(),
+                                              static_cast<int>(lines.size()),
+                                              page.description);
+        TEST_ASSERT_FALSE_MESSAGE(
+            descriptionOverflows(page.description, NOTICE_RIGHT),
+            page.description);
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_a_qr_page_has_room_for_five_description_lines);
@@ -778,5 +825,7 @@ int main(int, char**) {
     RUN_TEST(test_odd_requester_names_fall_back_or_are_cleaned);
     RUN_TEST(test_the_still_locked_text_follows_every_reason);
     RUN_TEST(test_every_still_locked_text_fits_above_the_hints);
+    RUN_TEST(test_the_chaster_unavailable_pages_give_no_wifi_advice);
+    RUN_TEST(test_every_ask_answer_text_fits_above_the_hints);
     return UNITY_END();
 }

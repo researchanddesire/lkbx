@@ -288,6 +288,16 @@ namespace Str {
         constexpr char BREAK_NO_ANSWER_DESC[] PROGMEM =
             "Chaster decides breaks on this lock, and the box could not "
             "ask. It stays locked. Check Wi-Fi, then try again.";
+        // The dashboard answered that it could not reach Chaster
+        // (`unavailable`): the box's Wi-Fi works (rad-app#3438).
+        constexpr char UNLOCK_CHASTER_UNAVAILABLE_DESC[] PROGMEM =
+            "Chaster decides when this lock opens, and it could not be "
+            "reached just now. The box stays locked. Press Unlock again in a "
+            "few minutes.";
+        constexpr char BREAK_CHASTER_UNAVAILABLE_DESC[] PROGMEM =
+            "Chaster decides breaks on this lock, and it could not be "
+            "reached just now. The box stays locked. Try again in a few "
+            "minutes.";
         // Headings of the held-session page (see drawLockedActions).
         constexpr char HELD_FROZEN[] PROGMEM = "FROZEN";
         constexpr char HELD_FROZEN_BY[] PROGMEM = "by Chaster";
