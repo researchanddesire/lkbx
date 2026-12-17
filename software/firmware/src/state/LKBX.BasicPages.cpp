@@ -571,32 +571,47 @@ void LKBX::drawWifiSetupUnavailable() {
 }
 
 // The answer to a Chaster question that did not open the box: Chaster's
-// refusal with its reason, or that nobody could be asked. Either button opens
-// the lock menu.
+// refusal with its reason, that Chaster could not be reached, that the box is
+// checking its session with the dashboard, or that nobody could be asked
+// (utils/chasterAsk.h askAnswerPage). Either button opens the lock menu.
 void LKBX::drawAskAnswer() {
-    const bool refused = askOutcome == AskOutcome::REFUSED;
     const bool forBreak = askAction == AskAction::BREAK;
     const char* title = Str::Screen::CHASTER_NO_ANSWER_TITLE;
     String body = forBreak ? Str::Screen::BREAK_NO_ANSWER_DESC
                            : Str::Screen::UNLOCK_NO_ANSWER_DESC;
-    if (refused && !forBreak && !isChasterSession()) {
-        // The dashboard's own end time has not passed: time was added that
-        // this box had not heard of.
-        title = Str::Screen::STILL_LOCKED_TITLE;
-        body = askReason[0] != '\0' ? askReason
-                                    : Str::Screen::STILL_LOCKED_DEFAULT;
-        body += Str::Screen::STILL_LOCKED_SUFFIX;
-    } else if (refused) {
-        title = forBreak ? Str::Screen::BREAK_REFUSED_TITLE
-                         : Str::Screen::UNLOCK_REFUSED_TITLE;
-        if (askReason[0] != '\0') {
-            body = askReason;
-        } else {
-            body = forBreak ? Str::Screen::BREAK_REFUSED_DEFAULT
-                            : Str::Screen::UNLOCK_REFUSED_DEFAULT;
-        }
-        body += forBreak ? Str::Screen::BREAK_REFUSED_SUFFIX
-                         : Str::Screen::UNLOCK_REFUSED_SUFFIX;
+    switch (askAnswerPage(askOutcome, askChasterUnavailable, askAction,
+                          isChasterSession())) {
+        case AskAnswerPage::STILL_LOCKED:
+            title = Str::Screen::STILL_LOCKED_TITLE;
+            body = askReason[0] != '\0' ? askReason
+                                        : Str::Screen::STILL_LOCKED_DEFAULT;
+            body += Str::Screen::STILL_LOCKED_SUFFIX;
+            break;
+        case AskAnswerPage::REFUSED:
+            title = forBreak ? Str::Screen::BREAK_REFUSED_TITLE
+                             : Str::Screen::UNLOCK_REFUSED_TITLE;
+            if (askReason[0] != '\0') {
+                body = askReason;
+            } else {
+                body = forBreak ? Str::Screen::BREAK_REFUSED_DEFAULT
+                                : Str::Screen::UNLOCK_REFUSED_DEFAULT;
+            }
+            body += forBreak ? Str::Screen::BREAK_REFUSED_SUFFIX
+                             : Str::Screen::UNLOCK_REFUSED_SUFFIX;
+            break;
+        case AskAnswerPage::CHASTER_UNAVAILABLE:
+            // The box reached the dashboard: nothing to fix on its Wi-Fi.
+            body = forBreak ? Str::Screen::BREAK_CHASTER_UNAVAILABLE_DESC
+                            : Str::Screen::UNLOCK_CHASTER_UNAVAILABLE_DESC;
+            break;
+        case AskAnswerPage::CHECKING:
+            // The state read answers in place of this page once it can.
+            title = Str::Screen::CHECKING_LOCK_TITLE;
+            body = Str::Screen::CHECKING_LOCK_DESC;
+            break;
+        case AskAnswerPage::NO_ANSWER:
+        default:
+            break;
     }
     drawNotice(title, body, {Str::Menu::MENU}, Action{.visible = false});
 }

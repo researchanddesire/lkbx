@@ -517,6 +517,65 @@ void test_chaster_unreachable_is_no_answer_not_a_refusal() {
         R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"unlock","allowed":false,"code":"unavailable","reason":"Chaster could not be reached."})",
         kSession, AskAction::UNLOCK);
     TEST_ASSERT_TRUE(unavailable.outcome == AskOutcome::UNANSWERED);
+    // The page says Chaster could not be reached, not that the box could not
+    // ask (rad-app#3438).
+    TEST_ASSERT_TRUE(unavailable.chasterUnavailable);
+}
+
+void test_only_the_unavailable_answer_says_chaster_was_unreachable() {
+    // No answer at all: the box may be offline.
+    TEST_ASSERT_FALSE(classify(503, R"({"error":"unavailable"})", kSession,
+                               AskAction::UNLOCK)
+                          .chasterUnavailable);
+    TEST_ASSERT_FALSE(
+        classify(
+            200,
+            R"({"ok":true,"sessionId":"someone-else","action":"unlock","allowed":false,"code":"unavailable"})",
+            kSession, AskAction::UNLOCK)
+            .chasterUnavailable);
+    TEST_ASSERT_FALSE(
+        classify(
+            200,
+            R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"refused","reason":"No."})",
+            kSession, AskAction::BREAK)
+            .chasterUnavailable);
+    TEST_ASSERT_FALSE(
+        classify(
+            200,
+            R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"unlock","allowed":false,"code":"no_session"})",
+            kSession, AskAction::UNLOCK)
+            .chasterUnavailable);
+    const AskAnswer forBreak = classify(
+        200,
+        R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"unavailable","reason":"Chaster could not be reached."})",
+        kSession, AskAction::BREAK);
+    TEST_ASSERT_TRUE(forBreak.outcome == AskOutcome::UNANSWERED);
+    TEST_ASSERT_TRUE(forBreak.chasterUnavailable);
+}
+
+// rad-app#3438: the answer page tells apart what the dashboard said. Only the
+// outcome decides what opens; the page only words it.
+void test_the_answer_page_follows_what_the_dashboard_said() {
+    for (const AskAction action : {AskAction::BREAK, AskAction::UNLOCK}) {
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::UNANSWERED, true, action,
+                                       true) ==
+                         AskAnswerPage::CHASTER_UNAVAILABLE);
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::UNANSWERED, false, action,
+                                       true) == AskAnswerPage::NO_ANSWER);
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::STALE_SESSION, false,
+                                       action, true) ==
+                         AskAnswerPage::CHECKING);
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::REFUSED, false, action,
+                                       true) == AskAnswerPage::REFUSED);
+    }
+    // The dashboard's own end time refuses an unlock of a session Chaster
+    // does not control; a break is still Chaster's refusal.
+    TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::REFUSED, false,
+                                   AskAction::UNLOCK, false) ==
+                     AskAnswerPage::STILL_LOCKED);
+    TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::REFUSED, false,
+                                   AskAction::BREAK, false) ==
+                     AskAnswerPage::REFUSED);
 }
 
 void test_unknown_session_rereads_the_state() {
@@ -764,6 +823,8 @@ int main() {
     RUN_TEST(test_reason_is_made_printable);
     RUN_TEST(test_chaster_unreachable_is_no_answer_not_a_refusal);
     RUN_TEST(test_unknown_session_rereads_the_state);
+    RUN_TEST(test_only_the_unavailable_answer_says_chaster_was_unreachable);
+    RUN_TEST(test_the_answer_page_follows_what_the_dashboard_said);
     RUN_TEST(test_chaster_flag_follows_the_dashboard);
     RUN_TEST(test_chaster_flag_is_read_only_from_a_boolean);
     RUN_TEST(test_either_ask_field_makes_the_box_ask);

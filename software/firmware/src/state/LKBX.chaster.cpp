@@ -111,6 +111,7 @@ namespace {
 void LKBX::startChasterAsk() {
     askReason[0] = '\0';
     askOutcome = AskOutcome::UNANSWERED;
+    askChasterUnavailable = false;
     // Only transitions write the order, one at a time.
     askOrder.store(nextAskOrder(askOrder.load(), askAction));
 }
@@ -209,6 +210,7 @@ void LKBX::answerChasterAsk(const AskAnswer &answer) {
     }
 
     askOutcome = answer.outcome;
+    askChasterUnavailable = answer.chasterUnavailable;
     copyBoundedString(askReason, sizeof(askReason), answer.reason);
 
     // Opens at the end of the timer. The deadline, a freeze and a pending

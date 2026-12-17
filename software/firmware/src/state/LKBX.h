@@ -103,6 +103,8 @@ class LKBX {
     // by the asking task just before it reports the answer, read by the page
     // it leads to.
     AskOutcome askOutcome = AskOutcome::UNANSWERED;
+    // The dashboard answered that it could not reach Chaster (rad-app#3438).
+    bool askChasterUnavailable = false;
     char askReason[kAskReasonBytes] = "";
     // Which locked page drawLockedActions last put on the screen. The
     // countdown task draws the page again while it is not the one its state
