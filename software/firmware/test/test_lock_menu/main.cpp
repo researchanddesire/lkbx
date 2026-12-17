@@ -1,6 +1,7 @@
 #include <unity.h>
 
 #include "../../src/structs/MenuItem.h"
+#include "../../src/utils/breakTiming.h"
 
 // rad-app#3406: with breaks off and emergency unlock allowed the lock menu
 // picked lockedMenuNoBreak, which still listed Take A Break. Pressing it led
@@ -73,6 +74,65 @@ void test_each_item_follows_its_setting() {
     }
 }
 
+// rad-app#3452: a dashboard offer declined (or never accepted) before a local
+// Lock Forever stays in the session store, and its settings used to choose the
+// local lock's menu. With emergency unlock off nothing on the box opened it.
+void test_local_lock_after_declined_offer_offers_emergency_unlock() {
+    // The declined offer: emergency unlock off, breaks off, a voting link.
+    const LockMenuSettings settings =
+        lockMenuSettingsFor(true, false, false, true);
+    TEST_ASSERT_TRUE(settings.emergencyUnlock);
+    TEST_ASSERT_FALSE(settings.breaks);
+    TEST_ASSERT_FALSE(settings.voteLink);
+    const MenuItemE expected[] = {MenuItemE::BACK, MenuItemE::SLEEP,
+                                  MenuItemE::WIFI_SETTINGS,
+                                  MenuItemE::EMERGENCY, MenuItemE::RESTART};
+    assertItems(lockedMenuFor(settings.emergencyUnlock, settings.breaks),
+                expected, 5);
+}
+
+void test_local_lock_never_offers_a_stored_break() {
+    // The rig unit's stored session was an abandoned one with breaks on.
+    const LockMenuSettings settings =
+        lockMenuSettingsFor(true, true, true, false);
+    const MenuList menu = lockedMenuFor(settings.emergencyUnlock, settings.breaks);
+    TEST_ASSERT_FALSE(offers(menu, MenuItemE::BREAK));
+    TEST_ASSERT_TRUE(offers(menu, MenuItemE::EMERGENCY));
+}
+
+void test_local_lock_menu_is_the_same_whatever_is_stored() {
+    // A local lock's menu is the one a box with an empty session store shows
+    // (emergency unlock read as on, breaks as off).
+    const LockMenuSettings empty =
+        lockMenuSettingsFor(true, true, kBreakAllowedWhenUnset, false);
+    for (int e = 0; e < 2; e++) {
+        for (int b = 0; b < 2; b++) {
+            for (int v = 0; v < 2; v++) {
+                const LockMenuSettings settings =
+                    lockMenuSettingsFor(true, e == 1, b == 1, v == 1);
+                TEST_ASSERT_EQUAL(empty.emergencyUnlock,
+                                  settings.emergencyUnlock);
+                TEST_ASSERT_EQUAL(empty.breaks, settings.breaks);
+                TEST_ASSERT_EQUAL(empty.voteLink, settings.voteLink);
+            }
+        }
+    }
+}
+
+void test_dashboard_lock_follows_its_session() {
+    for (int e = 0; e < 2; e++) {
+        for (int b = 0; b < 2; b++) {
+            for (int v = 0; v < 2; v++) {
+                const LockMenuSettings settings =
+                    lockMenuSettingsFor(false, e == 1, b == 1, v == 1);
+                TEST_ASSERT_EQUAL(e == 1, settings.emergencyUnlock);
+                TEST_ASSERT_EQUAL(b == 1, settings.breaks);
+                TEST_ASSERT_EQUAL(v == 1, settings.voteLink);
+            }
+        }
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_breaks_and_emergency_unlock_allowed);
@@ -80,5 +140,9 @@ int main(int, char**) {
     RUN_TEST(test_breaks_allowed_emergency_unlock_off);
     RUN_TEST(test_breaks_and_emergency_unlock_off);
     RUN_TEST(test_each_item_follows_its_setting);
+    RUN_TEST(test_local_lock_after_declined_offer_offers_emergency_unlock);
+    RUN_TEST(test_local_lock_never_offers_a_stored_break);
+    RUN_TEST(test_local_lock_menu_is_the_same_whatever_is_stored);
+    RUN_TEST(test_dashboard_lock_follows_its_session);
     return UNITY_END();
 }
