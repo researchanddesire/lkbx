@@ -150,11 +150,15 @@ void LKBX::drawEmergencyMenu() {
         xSemaphoreGive(displayMutex);
     }
 
+    bool localLock = false;
     bool isEUnlock = false;
     bool isBreak = false;
 
     // get preferences access
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::base);
+        localLock = preferences.getBool(Keys::Base::isLocalPlay, false);
+        preferences.end();
         preferences.begin(Keys::session);
         isEUnlock = preferences.getBool(Keys::Session::isEUnlock, true);
         isBreak = preferences.getBool(Keys::Session::isBreak,
@@ -163,14 +167,18 @@ void LKBX::drawEmergencyMenu() {
         xSemaphoreGive(preferencesMutex);
     }
 
-    const MenuList menu = lockedMenuFor(isEUnlock, isBreak);
+    // A local lock never takes the settings of a dashboard offer still in the
+    // session store (rad-app#3452).
+    const LockMenuSettings settings = lockMenuSettingsFor(
+        localLock, isEUnlock, isBreak, !readVoteUrl().isEmpty());
+    const MenuList menu = lockedMenuFor(settings.emergencyUnlock, settings.breaks);
     activeMenu = menu.items;
     menuSize = menu.size;
 
     // With a voting link the menu offers it right after Go Back, and a hidden
     // timer the dashboard decides offers Unlock after that. The longest menu
     // with both still fits (maxLockedMenuItems).
-    const bool offersVote = !readVoteUrl().isEmpty();
+    const bool offersVote = settings.voteLink;
     const bool offersUnlock = lockMenuAsksToUnlock();
     static MenuItem lockedMenuWithExtras[maxLockedMenuItems];
     if ((offersVote || offersUnlock) &&

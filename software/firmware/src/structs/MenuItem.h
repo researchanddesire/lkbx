@@ -137,6 +137,29 @@ inline MenuList lockedMenuFor(bool emergencyUnlockAllowed, bool breakAllowed) {
                 sizeof(lockedMenuNoBreakNoEUnlock[0])};
 }
 
+// What the lock menu follows: the settings of the lock that is running.
+struct LockMenuSettings {
+    bool emergencyUnlock;
+    bool breaks;
+    bool voteLink;
+};
+
+// A local lock (Lock Forever or the wearer's own timer) has no keyholder: it
+// always offers Emergency Unlock and never Take A Break or a voting link, as on
+// a box that has never held a session. The session store can still hold a
+// dashboard offer that was declined, or never accepted, before the local lock
+// began (the declined id is kept until the dashboard clears it): its settings
+// are not this lock's (rad-app#3452). Accepting or applying a dashboard
+// session ends local play (saveState), so a dashboard lock always follows its
+// own settings (LKBX::drawEmergencyMenu; test_lock_menu).
+inline LockMenuSettings lockMenuSettingsFor(bool localLock,
+                                            bool storedEmergencyUnlock,
+                                            bool storedBreaks,
+                                            bool storedVoteLink) {
+    if (localLock) return {true, false, false};
+    return {storedEmergencyUnlock, storedBreaks, storedVoteLink};
+}
+
 // Added to the lock menu, right after Go Back, while the session has a voting
 // link (Chaster Share links). It opens the link as a QR code.
 static const MenuItem voteMenuItem = {MenuItemE::VOTE, Str::Menu::VOTE_LINK,
