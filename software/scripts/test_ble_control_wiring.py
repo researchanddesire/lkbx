@@ -120,5 +120,36 @@ class Pairing(unittest.TestCase):
                 self.assertNotIn(forbidden, body, name)
 
 
+class SessionRules(unittest.TestCase):
+    """utils/bleSessionPolicy.h (unit-tested in test/test_ble_session_policy):
+    no Bluetooth read reports the end of a hidden timer, and rad-ble asks
+    before it changes the Wi-Fi network."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (SOURCE / "rad_ble.cpp").read_text(encoding="utf-8")
+
+    def test_every_lock_end_read_hides_a_hidden_timer(self):
+        reads = re.findall(r"Keys::Session::lockEnd|timing\.lockEnd", self.text)
+        self.assertGreaterEqual(len(reads), 4)
+        for match in re.finditer(r"Keys::Session::lockEnd|timing\.lockEnd", self.text):
+            before = self.text[max(0, match.start() - 160):match.start()]
+            self.assertIn("bleSession::visibleLockEnd(", before, self.text[match.start() - 160:match.end()])
+
+    def test_remaining_time_comes_from_the_visible_end(self):
+        essential = self.text[self.text.index("case radble::Surface::Essential"):]
+        essential = essential[:essential.index("break;\n        }")]
+        self.assertIn("bleSession::visibleLockEnd(timing.lockEnd, timing.timeDisplayed)", essential)
+        self.assertNotIn("timing.lockEnd;", essential)
+
+    def test_wifi_changes_are_authorized(self):
+        body = function_body(self.text, "bool initRadBle(")
+        self.assertRegex(body, r"\.authorizeHandler\s*=\s*authorizeRequest")
+        handler = function_body(self.text, "radble::Result authorizeRequest(")
+        self.assertIn("bleSession::changesWifiNetwork(request.operation)", handler)
+        self.assertIn("readStoredLock(box)", handler)
+        self.assertIn("bleSession::wifiChangeVerdict(", handler)
+
+
 if __name__ == "__main__":
     unittest.main()

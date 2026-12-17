@@ -12,6 +12,7 @@ namespace Str {
         constexpr char BACK[] PROGMEM = "Back";
         constexpr char SKIP[] PROGMEM = "Skip";
         constexpr char RETRY[] PROGMEM = "Retry";
+        constexpr char START_OVER[] PROGMEM = "Start Over";
         constexpr char NEXT[] PROGMEM = "Next";
         constexpr char SLEEP[] PROGMEM = "Sleep";
         constexpr char BREAK[] PROGMEM = "Break";
@@ -24,7 +25,7 @@ namespace Str {
         constexpr char ACCEPT[] PROGMEM = "Accept";
         constexpr char DECLINE[] PROGMEM = "Decline";
         constexpr char DONT_SHOW_AGAIN[] PROGMEM = "Don't show again";
-        constexpr char WIFI_SETUP[] PROGMEM = "Wi-Fi Setup";
+        constexpr char WIFI[] PROGMEM = "Wi-Fi";
         constexpr char DONE[] PROGMEM = "Done";
         constexpr char CANCEL[] PROGMEM = "Cancel";
         constexpr char FORGET[] PROGMEM = "Forget";
@@ -68,16 +69,16 @@ namespace Str {
         constexpr char WIFI_SETUP_QR[] PROGMEM =
             "WIFI:S:Lockbox Setup;T:nopass;;";
 
-        constexpr char WIFI_ERROR_TITLE[] PROGMEM = "Could Not Connect to WiFi";
+        constexpr char WIFI_ERROR_TITLE[] PROGMEM = "Could Not Connect to Wi-Fi";
         constexpr char WIFI_ERROR_DESC[] PROGMEM =
             "We couldn't connect to your saved network. You can try a "
-            "different network or skip WiFi setup for now.";
+            "different network or skip Wi-Fi setup for now.";
 
         constexpr char WIFI_ERROR_NETWORK_TITLE[] PROGMEM =
             "E-LOCK-10: Network Unreachable";
         constexpr char WIFI_ERROR_NETWORK_DESC[] PROGMEM =
             "Your saved Wi-Fi network was not found or is out of range. Move "
-            "closer to your router or choose a different network.";
+            "closer to your router or choose another network.";
 
         constexpr char WIFI_ERROR_AUTH_TITLE[] PROGMEM =
             "E-LOCK-10: Wi-Fi Login Failed";
@@ -98,29 +99,28 @@ namespace Str {
             "your internet connection or try again later.";
 
         constexpr char MQTT_ERROR_TITLE[] PROGMEM =
-            "E-LOCK-11: Server Connection Failed";
+            "E-LOCK-11: No Server Connection";
         constexpr char MQTT_ERROR_DESC[] PROGMEM =
             "Could not connect to the messaging server within 30 seconds. You "
-            "can retry or skip for now.";
+            "can try again.";
 
         constexpr char AUTH_RATE_LIMITED_TITLE[] PROGMEM =
             "E-LOCK-13: Too Many Requests";
         constexpr char AUTH_RATE_LIMITED_DESC[] PROGMEM =
             "The dashboard is receiving too many requests from your network. "
-            "Wait a minute, then retry, or skip for now.";
+            "Wait a minute, then try again.";
 
         constexpr char SIGN_IN_FAILED_TITLE[] PROGMEM =
-            "E-LOCK-14: Dashboard Sign-In Failed";
+            "E-LOCK-14: Sign-In Failed";
         constexpr char SIGN_IN_FAILED_DESC[] PROGMEM =
             "The Lockbox could not finish signing in to the dashboard. Check "
-            "your internet connection, then retry, or skip for now.";
+            "your internet connection, then try again.";
 
         constexpr char DEVICE_KEY_FAILED_TITLE[] PROGMEM =
             "E-LOCK-999: Secure ID Not Saved";
         constexpr char DEVICE_KEY_FAILED_DESC[] PROGMEM =
-            "The Lockbox could not store its secure ID. It still works and "
-            "signs in as before. Press to continue, and contact support if "
-            "this keeps appearing.";
+            "The Lockbox could not store its secure ID, but it still works "
+            "and signs in as before. Contact support if this repeats.";
 
         constexpr char WELCOME_TITLE[] PROGMEM = "Welcome to your new Lockbox!";
         constexpr char WELCOME_DESC[] PROGMEM =
@@ -136,6 +136,11 @@ namespace Str {
             "This will lock your device permanently. Are you sure?";
 
         constexpr char ACCEPT_LOCK_TITLE[] PROGMEM = "New Lock Session";
+        // "<keyholder> wants to start "<name>". Cancels in 5 min if not
+        // answered." (ui/offerText.h shortens long names to fit).
+        constexpr char ACCEPT_LOCK_WANTS[] PROGMEM = " wants to start \"";
+        constexpr char ACCEPT_LOCK_CANCELS[] PROGMEM =
+            "\". Cancels in 5 min if not answered.";
 
         constexpr char EUNLOCK_TITLE[] PROGMEM = "Emergency Unlock";
         constexpr char EUNLOCK_DESC[] PROGMEM =
@@ -151,16 +156,30 @@ namespace Str {
         constexpr char COULD_NOT_CONNECT_TITLE[] PROGMEM =
             "E-LOCK-10: Could Not Connect";
         constexpr char COULD_NOT_CONNECT_DESC[] PROGMEM =
-            "We could not connect to the WiFi network. Please check your "
+            "We could not connect to the Wi-Fi network. Please check your "
             "credentials.";
 
         constexpr char CALIBRATION_TITLE[] PROGMEM = "Calibrating";
         constexpr char CALIBRATION_DESC[] PROGMEM =
             "Let's calibrate your motor. Hold 'Enter' to continue. ";
 
+        // Settings > Update Device when the check could not tell whether an
+        // update is due (rad-app#3398). One description per reason.
+        constexpr char UPDATE_CHECK_FAILED_TITLE[] PROGMEM =
+            "Update Check Failed";
+        constexpr char UPDATE_NO_ANSWER_DESC[] PROGMEM =
+            "We could not reach the update server. Check your connection and "
+            "try again.";
+        constexpr char UPDATE_NOT_VERIFIED_DESC[] PROGMEM =
+            "An update was offered but could not be verified, so it was not "
+            "installed. Try again later or contact support.";
+        constexpr char UPDATE_NOT_STARTED_DESC[] PROGMEM =
+            "The update could not be started. Try again in a moment, or "
+            "restart the device.";
+
         constexpr char NO_UPDATE_TITLE[] PROGMEM = "You're up to date!";
         constexpr char NO_UPDATE_DESC[] PROGMEM =
-            "Press any button to return home, or scan the QR code see our "
+            "Press any button to return home, or scan the QR code to see our "
             "update log.";
 
         constexpr char PAIRING_PREFIX[] PROGMEM = "Pairing: ";
@@ -189,6 +208,12 @@ namespace Str {
         constexpr char ON_BREAK_TITLE[] PROGMEM = "On Break";
         constexpr char BREAK_LATE_PREFIX[] PROGMEM = "YOU ARE LATE! ";
         constexpr char BREAK_ENDS_PREFIX[] PROGMEM = "Break ends in: ";
+        // The break page once the dashboard asks to end the break:
+        // "<requester> asked you to end your break now. Accept locks the
+        // device again." (ui/breakEndText.h shortens a long name to fit).
+        constexpr char BREAK_END_REQUEST_TITLE[] PROGMEM = "End Break Requested";
+        constexpr char BREAK_END_REQUEST_ASKED[] PROGMEM =
+            " asked you to end your break now. Accept locks the device again.";
         constexpr char BREAK_NOT_ENABLED_TITLE[] PROGMEM =
             "Breaks Not Enabled.";
         constexpr char BREAK_NOT_ENABLED_DESC[] PROGMEM =
@@ -217,6 +242,10 @@ namespace Str {
         constexpr char TIME_HIDDEN[] PROGMEM = "Time Hidden";
         constexpr char WIFI_FOR_TIME[] PROGMEM =
             "Connect Wi-Fi to see time remaining";
+        // Wi-Fi is up but the dashboard has not set the clock yet
+        // (ui/timeLine.h).
+        constexpr char CLOCK_FOR_TIME[] PROGMEM =
+            "Time shows once the clock is set";
         // Shown instead of the countdown while a Chaster freeze holds the
         // session. The optional reason is drawn beneath it.
         constexpr char FROZEN_BY_CHASTER[] PROGMEM = "Frozen by Chaster";
@@ -246,8 +275,11 @@ namespace Str {
         constexpr char STILL_LOCKED_TITLE[] PROGMEM = "Still Locked";
         constexpr char STILL_LOCKED_DEFAULT[] PROGMEM =
             "This lock's time has not run out.";
+        // Follows the dashboard's reason ("Time was added to this lock.",
+        // "The time is not up yet.") as well as STILL_LOCKED_DEFAULT
+        // (rad-app#3437).
         constexpr char STILL_LOCKED_SUFFIX[] PROGMEM =
-            " The box stays locked until it has.";
+            " The box stays locked until the time is up.";
         constexpr char CHASTER_NO_ANSWER_TITLE[] PROGMEM =
             "Can't Reach Chaster";
         constexpr char UNLOCK_NO_ANSWER_DESC[] PROGMEM =
@@ -256,6 +288,16 @@ namespace Str {
         constexpr char BREAK_NO_ANSWER_DESC[] PROGMEM =
             "Chaster decides breaks on this lock, and the box could not "
             "ask. It stays locked. Check Wi-Fi, then try again.";
+        // The dashboard answered that it could not reach Chaster
+        // (`unavailable`): the box's Wi-Fi works (rad-app#3438).
+        constexpr char UNLOCK_CHASTER_UNAVAILABLE_DESC[] PROGMEM =
+            "Chaster decides when this lock opens, and it could not be "
+            "reached just now. The box stays locked. Press Unlock again in a "
+            "few minutes.";
+        constexpr char BREAK_CHASTER_UNAVAILABLE_DESC[] PROGMEM =
+            "Chaster decides breaks on this lock, and it could not be "
+            "reached just now. The box stays locked. Try again in a few "
+            "minutes.";
         // Headings of the held-session page (see drawLockedActions).
         constexpr char HELD_FROZEN[] PROGMEM = "FROZEN";
         constexpr char HELD_FROZEN_BY[] PROGMEM = "by Chaster";
@@ -264,6 +306,9 @@ namespace Str {
 
         // Timer unit defaults
         constexpr char TIMER_DEFAULT[] PROGMEM = "10 minutes";
+        // The Lock Timer page (home > Lock): its title, over the dial. Its
+        // hints are the shared Back and Lock labels (rad-app#3399).
+        constexpr char TIMER_TITLE[] PROGMEM = "Lock Timer";
 
         // The Wi-Fi setup page when its setup network could not be started.
         constexpr char WIFI_SETUP_UNAVAILABLE_TITLE[] PROGMEM =
@@ -335,7 +380,7 @@ namespace Str {
         constexpr char SETTINGS[] PROGMEM = "Settings";
         constexpr char SLEEP[] PROGMEM = "Sleep";
         constexpr char GO_BACK[] PROGMEM = "Go Back";
-        constexpr char WIFI_SETTINGS[] PROGMEM = "WiFi Settings";
+        constexpr char WIFI_SETTINGS[] PROGMEM = "Wi-Fi Settings";
         constexpr char TAKE_A_BREAK[] PROGMEM = "Take A Break";
         constexpr char EMERGENCY_UNLOCK[] PROGMEM = "Emergency Unlock";
         constexpr char RESTART_DEVICE[] PROGMEM = "Restart Device";
@@ -353,14 +398,21 @@ namespace Str {
     // ───────────────────────────────────────────────────────
     namespace Time {
         constexpr char NOW[] PROGMEM = "Now!";
-        constexpr char SECOND[] PROGMEM = " second";
-        constexpr char SECONDS_SUFFIX[] PROGMEM = "s";
+        // Lock Timer dial units: singular for a count of one ("1 minute"),
+        // plural otherwise (utils/timerDialLabel.h).
+        constexpr char SUFFIX_SECOND[] PROGMEM = " second";
         constexpr char SUFFIX_SECONDS[] PROGMEM = " seconds";
+        constexpr char SUFFIX_MINUTE[] PROGMEM = " minute";
         constexpr char SUFFIX_MINUTES[] PROGMEM = " minutes";
+        constexpr char SUFFIX_HOUR[] PROGMEM = " hour";
         constexpr char SUFFIX_HOURS[] PROGMEM = " hours";
+        constexpr char SUFFIX_DAY[] PROGMEM = " day";
         constexpr char SUFFIX_DAYS[] PROGMEM = " days";
+        constexpr char SUFFIX_WEEK[] PROGMEM = " week";
         constexpr char SUFFIX_WEEKS[] PROGMEM = " weeks";
+        constexpr char SUFFIX_MONTH[] PROGMEM = " month";
         constexpr char SUFFIX_MONTHS[] PROGMEM = " months";
+        constexpr char SUFFIX_YEAR[] PROGMEM = " year";
         constexpr char SUFFIX_YEARS[] PROGMEM = " years";
         constexpr char YEAR_ABBR[] PROGMEM = "y ";
         constexpr char DAY_ABBR[] PROGMEM = "d ";

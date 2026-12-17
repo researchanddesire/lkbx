@@ -119,6 +119,13 @@ enum class BreakPreflight : uint8_t {
     TOO_SOON,
 };
 
+// Whether breaks are allowed when the stored session has no `isBreak` flag
+// (a session stored by older firmware, or a partial write). The dashboard sends
+// the flag with every session, so a missing flag grants nothing: the wearer
+// gets only the breaks the keyholder allowed. The lock menu reads the flag the
+// same way.
+inline constexpr bool kBreakAllowedWhenUnset = false;
+
 // Whether a wearer-initiated break may start. Keyholder-only is checked before
 // the interval so the wearer never sees a countdown to a break they cannot
 // take. Server-pushed breaks never go through this check.

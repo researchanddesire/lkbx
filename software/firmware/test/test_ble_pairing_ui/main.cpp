@@ -198,6 +198,41 @@ void test_retry_opens_a_new_window_once_one_ran_out() {
     TEST_ASSERT_TRUE(c.ui.phase() == Phase::waiting);
 }
 
+// rad-app#3416: the two minutes ran out while the code was on screen. rad-ble
+// then keeps the window open until that pairing ends, so the page hears the
+// result before the window closes.
+void test_a_pairing_that_outlasts_the_window_ends_on_its_result() {
+    for (const bool paired : {true, false}) {
+        Context c;
+        Machine machine{c};
+        machine.process_event(Noop{});
+        Phase phase;
+        uint32_t code;
+        c.ui.onCode(444444);
+        TEST_ASSERT_TRUE(c.ui.take(phase, code));
+        TEST_ASSERT_TRUE(phase == Phase::code);
+        // The deadline passes: no report, the code stays on screen.
+        TEST_ASSERT_FALSE(c.ui.take(phase, code));
+        c.ui.onFinished(paired);
+        // The library closes the window after the result: on success at
+        // once, after a failure at its next timer pass.
+        c.close();
+        TEST_ASSERT_TRUE(c.ui.take(phase, code));
+        TEST_ASSERT_TRUE(phase == (paired ? Phase::paired : Phase::closed));
+        TEST_ASSERT_TRUE(machine.process_event(BlePairingChanged{}));
+        machine.process_event(ButtonPress{});
+        if (paired) {
+            TEST_ASSERT_TRUE(machine.is("home.settings"_s));
+            TEST_ASSERT_EQUAL_INT(1, c.opens);
+        } else {
+            // Retry opens a new window.
+            TEST_ASSERT_TRUE(machine.is("blePairing"_s));
+            TEST_ASSERT_EQUAL_INT(2, c.opens);
+            TEST_ASSERT_TRUE(c.ui.phase() == Phase::waiting);
+        }
+    }
+}
+
 void test_after_a_pairing_the_button_leaves() {
     Context c;
     Machine machine{c};
@@ -261,6 +296,7 @@ int main() {
     RUN_TEST(test_a_window_is_closed_only_off_its_pages);
     RUN_TEST(test_the_settings_page_opens_and_closes_the_window);
     RUN_TEST(test_retry_opens_a_new_window_once_one_ran_out);
+    RUN_TEST(test_a_pairing_that_outlasts_the_window_ends_on_its_result);
     RUN_TEST(test_after_a_pairing_the_button_leaves);
     RUN_TEST(test_forget_asks_first);
     RUN_TEST(test_the_welcome_page_shows_pairing_and_closes_it_on_leaving);

@@ -8,7 +8,6 @@ namespace Colors {
     constexpr int black = 0x0000;
     constexpr int white = ST77XX_WHITE;
     constexpr int red = ST77XX_RED;
-    constexpr int dimRed = 0x8000;
     constexpr int green = ST77XX_GREEN;
     constexpr int yellow = ST77XX_YELLOW;
 

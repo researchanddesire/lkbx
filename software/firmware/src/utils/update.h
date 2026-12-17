@@ -12,6 +12,7 @@
 #include "constants/Version.h"
 #include "services/settings.h"
 #include "utils/getEfuseMac.h"
+#include "utils/updateCheck.h"
 
 #include "../constants/LogTags.h"
 
@@ -249,16 +250,24 @@ firmware::DeviceReport currentFirmwareReport() {
     return report;
 }
 
+// Asks the dashboard whether an update is due and stages a verified offer.
+// True only for an offer the box will install. What it found is recorded for
+// the Updating page (utils/updateCheck.h): a check that got no answer or an
+// offer that was refused is not "up to date".
 bool checkDatabaseForUpdate() {
     pendingFirmwareDecisionValid = false;
     pendingSignedApplicationSha256.clear();
-    if (WiFi.status() != WL_CONNECTED) return false;
+    if (WiFi.status() != WL_CONNECTED) {
+        updateCheck::record(updateCheck::classify(false, false, false, false));
+        return false;
+    }
 
     String error;
     const firmware::DeviceReport report = currentFirmwareReport();
     if (!firmware::postCheck(RAD_SERVER, report, pendingFirmwareDecision,
                              error)) {
         ESP_LOGW(UPDATE_TAG, "Firmware check failed: %s", error.c_str());
+        updateCheck::record(updateCheck::classify(true, false, false, false));
         return false;
     }
     firmware::provenance::observeCurrent(report, pendingFirmwareDecision);
@@ -289,9 +298,12 @@ bool checkDatabaseForUpdate() {
         pendingFirmwareDecision.artifactCount = 0;
         std::string().swap(pendingFirmwareDecision.provenance);
         pendingSignedApplicationSha256.clear();
+        updateCheck::record(updateCheck::classify(true, true, true, false));
         return false;
     }
     pendingFirmwareDecisionValid = true;
+    updateCheck::record(updateCheck::classify(
+        true, true, false, pendingFirmwareDecision.shouldUpdate));
     return pendingFirmwareDecision.shouldUpdate;
 }
 
@@ -316,6 +328,7 @@ inline bool prepareSoftwareUpdate() {
     if (!recordPendingFirmwareAttempt()) {
         ESP_LOGE(OTA_TAG,
                  "Refusing OTA because the failure-loop guard could not be persisted");
+        updateCheck::record(updateCheck::Outcome::NOT_STARTED);
         return false;
     }
     return true;

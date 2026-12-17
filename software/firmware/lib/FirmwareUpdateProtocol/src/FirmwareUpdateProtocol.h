@@ -145,6 +145,31 @@ inline bool isTrustedArtifactHost(const std::string &host) {
     return false;
 }
 
+// The object name after the bucket's releases/ prefix: path segments of
+// letters, digits, '.', '_' and '-' only, none of them empty, "." or "..".
+// So a URL that passes the prefix test can never name an object outside the
+// release folder, however a server or proxy resolves dot segments or
+// percent-encoding.
+inline bool isPlainReleaseObjectPath(const std::string &path) {
+    if (path.empty()) return false;
+    size_t segmentStart = 0;
+    while (segmentStart <= path.size()) {
+        size_t segmentEnd = path.find('/', segmentStart);
+        if (segmentEnd == std::string::npos) segmentEnd = path.size();
+        const std::string segment =
+            path.substr(segmentStart, segmentEnd - segmentStart);
+        if (segment.empty() || segment == "." || segment == "..") return false;
+        for (const char c : segment) {
+            const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                               (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                               c == '-';
+            if (!plain) return false;
+        }
+        segmentStart = segmentEnd + 1;
+    }
+    return true;
+}
+
 inline bool isHttpsArtifactUrl(const std::string &url,
                                const std::string &expectedBucket) {
     const std::string prefix = "https://";
@@ -159,7 +184,8 @@ inline bool isHttpsArtifactUrl(const std::string &url,
     if (hostEnd == std::string::npos) return false;
     const std::string host = url.substr(prefix.size(), hostEnd - prefix.size());
     if (!isTrustedArtifactHost(host)) return false;
-    return url.compare(hostEnd, storagePath.size(), storagePath) == 0;
+    if (url.compare(hostEnd, storagePath.size(), storagePath) != 0) return false;
+    return isPlainReleaseObjectPath(url.substr(hostEnd + storagePath.size()));
 }
 
 inline std::string serializeReport(const DeviceReport &report) {

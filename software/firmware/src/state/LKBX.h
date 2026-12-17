@@ -32,6 +32,8 @@
 #include "structs/Action.h"
 #include "structs/MenuItem.h"
 #include "tasks/TaskStart.h"
+#include "ui/lockedPage.h"
+#include "ui/setupHints.h"
 #include "utils/breakTiming.h"
 #include "utils/chasterAsk.h"
 #include "utils/countdownWatch.h"
@@ -101,10 +103,17 @@ class LKBX {
     // by the asking task just before it reports the answer, read by the page
     // it leads to.
     AskOutcome askOutcome = AskOutcome::UNANSWERED;
+    // The dashboard answered that it could not reach Chaster (rad-app#3438).
+    bool askChasterUnavailable = false;
     char askReason[kAskReasonBytes] = "";
-    // Which heading the held-session page was last drawn with, so a freeze
-    // that turns into an unlock hold (or back) repaints it.
-    volatile bool heldPageShowsWaiting = false;
+    // Which locked page drawLockedActions last put on the screen. The
+    // countdown task draws the page again while it is not the one its state
+    // wants: an entry that could not get the display, or a freeze that turned
+    // into an unlock hold (or back) (ui/lockedPage.h, rad-app#3417).
+    std::atomic<lockedPage::Page> lockedPageOnScreen{lockedPage::Page::NONE};
+    // The countdown task's repaint (see lockedPageOnScreen). Returns whether
+    // it drew.
+    bool repaintLockedPage();
     // The state read from the dashboard runs on the delay task too, one step
     // per pass (LKBX.wifi.cpp, utils/stateRead.h). confirmServerClear asks
     // for it.
@@ -307,64 +316,88 @@ class LKBX {
                 requestWifiPortal();
             };
 
+            // First setup's Wi-Fi Setup: the same page and portal, without the
+            // Back hint, because Back has no transition there (rad-app#3408).
+            auto openFirstSetupWifi = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_SETUP);
+                o.drawQRCode(Str::Screen::WIFI_SETUP_TITLE,
+                             Str::Screen::WIFI_SETUP_DESC,
+                             Str::Screen::WIFI_SETUP_QR, Str::Label::WIFI,
+                             hints.right, hints.left);
+                requestWifiPortal();
+            };
+
             auto drawWifiErrorNetworkQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_NETWORK_TITLE,
                              Str::Screen::WIFI_ERROR_NETWORK_DESC,
                              Str::Url::DOCS_WIFI_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawWifiErrorAuthQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_AUTH_TITLE,
                              Str::Screen::WIFI_ERROR_AUTH_DESC,
                              Str::Url::DOCS_WIFI_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawWifiErrorNoIpQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_NO_IP_TITLE,
                              Str::Screen::WIFI_ERROR_NO_IP_DESC,
                              Str::Url::DOCS_WIFI_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawWifiErrorServerQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_SERVER_TITLE,
                              Str::Screen::WIFI_ERROR_SERVER_DESC,
                              Str::Url::DOCS_SERVER_HEALTH_ERROR,
-                             Str::Label::HELP, {Str::Action::SKIP},
-                             {Str::Action::RETRY});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawMqttErrorQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::SIGN_IN_ERROR);
                 o.drawQRCode(Str::Screen::MQTT_ERROR_TITLE,
                              Str::Screen::MQTT_ERROR_DESC,
                              Str::Url::DOCS_MQTT_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawAuthRateLimitedQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::SIGN_IN_ERROR);
                 o.drawQRCode(Str::Screen::AUTH_RATE_LIMITED_TITLE,
                              Str::Screen::AUTH_RATE_LIMITED_DESC,
                              Str::Url::DOCS_RATE_LIMITED_ERROR,
-                             Str::Label::HELP, {Str::Action::SKIP},
-                             {Str::Action::RETRY});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawSignInFailedQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::SIGN_IN_ERROR);
                 o.drawQRCode(Str::Screen::SIGN_IN_FAILED_TITLE,
                              Str::Screen::SIGN_IN_FAILED_DESC,
                              Str::Url::DOCS_SIGN_IN_FAILED_ERROR,
-                             Str::Label::HELP, {Str::Action::SKIP},
-                             {Str::Action::RETRY});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawDeviceKeyFailedQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::DEVICE_KEY_FAILED);
                 o.drawQRCode(Str::Screen::DEVICE_KEY_FAILED_TITLE,
                              Str::Screen::DEVICE_KEY_FAILED_DESC,
                              Str::Url::DOCS_DEVICE_KEY_ERROR,
-                             Str::Label::HELP, {Str::Action::BACK},
-                             {Str::Action::CONTINUE});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawWelcomeQR = [](LKBX &o) { o.drawWelcomePage(); };
@@ -448,24 +481,7 @@ class LKBX {
             };
 
             auto drawAcceptLockQR = [](LKBX &o) {
-                String name;
-                String requestedBy;
-                if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-                    preferences.begin(Keys::session);
-                    name = preferences.getString(Keys::Session::lockName, "");
-                    requestedBy = preferences.getString(Keys::Session::requestedBy, "");
-                    preferences.end();
-                    xSemaphoreGive(preferencesMutex);
-                }
-                if (name.isEmpty()) name = "Lock session";
-                if (requestedBy.isEmpty()) requestedBy = "Your keyholder";
-                const String description = requestedBy +
-                    " wants to start lock session \"" + name +
-                    "\". No response in 5 min cancels.";
-                o.drawQRCode(Str::Screen::ACCEPT_LOCK_TITLE,
-                             description,
-                             Str::Url::DOCS_QUICK_START, Str::Label::INFO,
-                             {Str::Action::ACCEPT}, {Str::Action::DECLINE});
+                o.drawAcceptLock();
             };
             auto declineLockAction = [](LKBX &o) {
                 const String id = declineOfferedLockSession();
@@ -486,11 +502,14 @@ class LKBX {
                              {Str::Action::UNLOCK});
             };
 
+            // Enter opens Wi-Fi setup ("Wi-Fi >") and Back does nothing, so
+            // there is no "< Back". The countdown task draws the time line
+            // between the QR code and the hint (ui/lockoutTimeLine.h).
             auto drawEBlockedQR = [](LKBX &o) {
                 o.drawQRCode(Str::Screen::EBLOCKED_TITLE,
                              Str::Screen::EBLOCKED_DESC,
                              Str::Url::DOCS_EBLOCK_ERROR, Str::Label::INFO,
-                             {Str::Action::WIFI_SETUP});
+                             {Str::Action::WIFI}, Action{.visible = false});
             };
 
             auto drawCouldNotConnectQR = [](LKBX &o) {
@@ -512,6 +531,14 @@ class LKBX {
                              Str::Screen::NO_UPDATE_DESC,
                              Str::Url::DOCS_UPDATES);
             };
+
+            // The update check could not tell whether an update is due
+            // (UpdateResultTransitions.inc). One out-of-line call: the page
+            // picks its text from the recorded outcome.
+            auto drawUpdateCheckFailed = [](LKBX &o) {
+                o.drawUpdateCheckFailed();
+            };
+            auto markBootHttpDone = [](LKBX &) { bootHttpDone = true; };
 
             auto drawPairingQR = [](LKBX &o) {
                 o.drawPairingCode(false);
@@ -807,7 +834,7 @@ class LKBX {
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NO_IP)] = "init.preflight.wifiErrorNoIp"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::SERVER_UNREACHABLE)] = "init.preflight.wifiErrorServer"_s,
 
-                "init.preflight.wifiSetup"_s + on_entry<_> / (pauseLoadingAnimation, openWifiSetup),
+                "init.preflight.wifiSetup"_s + on_entry<_> / (pauseLoadingAnimation, openFirstSetupWifi),
                 "init.preflight.wifiSetup"_s + wifiConnected = "init.preflight.wifiConnecting"_s,
                 "init.preflight.wifiSetup"_s + buttonPress = "init.preflight.updateCheck"_s,
 
@@ -951,7 +978,6 @@ class LKBX {
                 // timer state to let the user set the lock duration.
                 "timer"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "timer"_s + on_entry<_> / (drawTimerConfig),
-                "timer"_s + backPress = "home.idle"_s,
                 "timer"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "timer"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
 #include "LocalTimerTransitions.inc"
@@ -1170,16 +1196,14 @@ class LKBX {
                 "update"_s + done[isOnline] = "update.idle"_s,
                 "update"_s + done[isOffline] = "wmConfig.error"_s,
                 "update"_s + error[isError(ErrorT::WIFI_ERROR)] = "wmConfig.error"_s,
-                "update"_s + error[isError(ErrorT::NO_UPDATE_AVAILABLE)] = "update.none"_s,
+                // NO_UPDATE_AVAILABLE and UPDATE_CHECK_FAILED are in
+                // UpdateResultTransitions.inc, below.
                 "update"_s + error[isError(ErrorT::OTA_FAILED)] = "update.failed"_s,
 
                 "update.failed"_s + on_entry<_> / (drawPage(&otaFailedPage), [](LKBX &) { delayTimeout = 5000; }),
                 "update.failed"_s + done / restart = X,
 
-                "update.none"_s + on_entry<_> / ([](LKBX &) { bootHttpDone = true; }, drawNoUpdateQR),
-                "update.none"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "update.none"_s + buttonPress = "home"_s,
-                "update.none"_s + backPress = "home"_s,
+#include "UpdateResultTransitions.inc"
 
                 // Wait for restart.
                 "update.idle"_s  = X,
@@ -1210,7 +1234,9 @@ class LKBX {
     void drawHello();
     void drawTimerConfig();
     void drawLockAnimation();
-    void drawLockedActions();
+    // Draws the locked page of the current state; returns whether it did.
+    bool drawLockedActions();
+    bool paintLockedPage(bool repaint);
     void drawReadyToUnlock();
     void drawMenu();
     void drawEmergencyMenu();
@@ -1276,6 +1302,10 @@ class LKBX {
     // Shown when the timer page cannot be drawn or the timer's end cannot be
     // saved. The box does not lock.
     void drawTimerUnavailable();
+    // Clears the timer page and draws its title and button hints ("< Back",
+    // "Lock >"); the dial task draws the dial and the duration between them.
+    // False when the display was busy and nothing was drawn.
+    bool drawTimerFrame();
     // Set by the phase-1 pairing check; routes preflight to the pairing prompt.
     bool initNeedsPairing = false;
     bool initPairingStatusKnown = false;
@@ -1290,7 +1320,10 @@ class LKBX {
                     const Action &left = backAction,
                     bool descriptionOnly = false);
     void drawBreakEndRequest(const String &requestedBy);
+    void drawAcceptLock();
     void drawVoteQR();
+    // Settings > Update Device could not tell whether an update is due.
+    void drawUpdateCheckFailed();
 
     void sendMessage(const String &message, const String &sessionId = "") {
         // Only LOCKED is tracked until the broker acknowledges it. Any other

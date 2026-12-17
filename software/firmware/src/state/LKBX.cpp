@@ -13,8 +13,11 @@
 #include "services/hardwareHealth.h"
 #include "services/ntp.h"
 #include "structs/Version.h"
+#include "ui/lockoutTimeLine.h"
+#include "ui/timeLine.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
+#include "utils/printableText.h"
 #include "utils/stringFormat.h"
 
 namespace sml = boost::sml;
@@ -373,11 +376,14 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     // shows only the detail.
     bool isUnlockHold = false;
     auto readHeldReason = [&]() {
+        // Read once a second; most sessions have no reason stored.
         const String stored =
-            preferences.getString(Keys::Session::freezeReason, "");
+            preferences.getStoredString(Keys::Session::freezeReason);
         isUnlockHold = isUnlockHoldReason(stored.c_str());
         boundedFreezeReason(heldReasonLine(stored.c_str()), freezeReason,
                             sizeof(freezeReason));
+        // The font draws only printable ASCII ("…" becomes "...").
+        printableText::copy(freezeReason, sizeof(freezeReason), freezeReason);
     };
     uint32_t seenCorrectionVersion = UINT32_MAX;
     uint32_t seenFreezeVersion = freezeDisplayVersion();
@@ -430,6 +436,8 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
 
     // Define the height for the time canvas
     const int TIME_CANVAS_HEIGHT = 48;
+    static_assert(lockoutTimeLine::HEIGHT <= TIME_CANVAS_HEIGHT,
+                  "the lockout page's band is drawn from the time canvas");
     GFXcanvas1 timeRemainingCanvas(Display::WIDTH, TIME_CANVAS_HEIGHT);
     // Without its buffer the canvas draws nothing and has nothing to show.
     // The loop still runs: it is what acts at the deadline.
@@ -514,11 +522,19 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
              (!freezeShown && plkbx->sm->is("locked.frozen"_s)))) {
             plkbx->sm->process_event(FreezeChange{});
         }
-        // A freeze can turn into an unlock hold, or back, without leaving the
-        // page: repaint its heading. The repaint also redraws the band below.
-        if (freezeShown && plkbx->sm->is("locked.frozen"_s) &&
-            plkbx->heldPageShowsWaiting != isUnlockHold) {
-            plkbx->drawLockedActions();
+        // Draw the page again when the screen does not show the one this
+        // state wants: an entry from another task that found the display
+        // busy with the band below drew nothing, and a freeze can turn into
+        // an unlock hold, or back, without leaving the page
+        // (ui/lockedPage.h, rad-app#3417). The repaint also redraws the band.
+        if (!isEmergencyBlocked &&
+            lockedPage::needsRepaint(
+                lockedPage::wanted(plkbx->sm->is("locked.timer"_s),
+                                   freezeShown &&
+                                       plkbx->sm->is("locked.frozen"_s),
+                                   isUnlockHold),
+                plkbx->lockedPageOnScreen.load())) {
+            plkbx->repaintLockedPage();
         }
         if (!shouldDrawCountdown(plkbx)) lastFrozenDisplay.valid = false;
 
@@ -571,8 +587,14 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
 
         int x = 0;
         int y = Display::StatusbarHeight + 24;
+        // The rows of the canvas put on the screen, from its top.
+        int shownHeight = TIME_CANVAS_HEIGHT;
         if (isEmergencyBlocked) {
-            y = Display::HEIGHT - 24;
+            // The lockout page is a QR page with a "Wi-Fi >" hint. Its line
+            // gets the band between the QR code and the hint row, and only
+            // that band is drawn (ui/lockoutTimeLine.h, rad-app#3407).
+            y = lockoutTimeLine::TOP;
+            shownHeight = lockoutTimeLine::HEIGHT;
         }
 
         if (freezeShown) {
@@ -635,17 +657,20 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             const uint64_t displayTimeMs =
                 displayElapsedTime ? elapsedTimeMs : remainingTimeMs;
 
-            // convert to pretty time string
-            const char *timeStr;
-            if (isTimeDisp) {
-                timeStr = formatTimeString(displayTimeMs);
-            } else {
-                timeStr = Str::Screen::TIME_HIDDEN;
-            }
+            // A hidden timer reads "Time Hidden" whatever the clock; an
+            // unverified clock asks for Wi-Fi only while Wi-Fi is down
+            // (ui/timeLine.h, rad-app#3414).
+            const timeLine::Shows shows = timeLine::choose(
+                isTimeDisp, isTimeSynced, WiFiClass::status() == WL_CONNECTED);
+            const char *timeStr = timeLine::fixedText(shows);
+            if (timeStr == nullptr) timeStr = formatTimeString(displayTimeMs);
 
             // The smaller face is for a long visible countdown only: a hidden
-            // timer's page must look the same however much time is left.
-            if (isTimeDisp && remainingTimeMs > 365 * 24 * 60 * 60 * 1000ULL) {
+            // timer's page must look the same however much time is left. The
+            // lockout page always uses it: its line sits under the
+            // description, in a band the larger face's digits would fill.
+            if (isEmergencyBlocked ||
+                (isTimeDisp && remainingTimeMs > 365 * 24 * 60 * 60 * 1000ULL)) {
                 timeRemainingCanvas.setFont(
                     &Workbench_Regular_VariableFont_BLED_SCAN16pt7b);
             } else {
@@ -654,15 +679,27 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             }
             timeRemainingCanvas.getTextBounds(timeStr, 0, 0, &x1, &y1, &w, &h);
 
-            if (!isTimeSynced) {
-                timeStr = Str::Screen::WIFI_FOR_TIME;
+            if (timeLine::isNotice(shows)) {
+                timeRemainingCanvas.setFont(&FreeSans9pt7b);
+                timeRemainingCanvas.getTextBounds(timeStr, 0, 0, &x1, &y1, &w,
+                                                  &h);
+            } else if (isEmergencyBlocked &&
+                       !lockoutTimeLine::fitsColumn(x1, w)) {
+                // Every lockout countdown fits beside the QR code; a longer
+                // time (the ended session's elapsed time, in days) takes the
+                // text face so that it does too.
                 timeRemainingCanvas.setFont(&FreeSans9pt7b);
                 timeRemainingCanvas.getTextBounds(timeStr, 0, 0, &x1, &y1, &w,
                                                   &h);
             }
 
-            x = (Display::WIDTH - w) / 2;
-            timeRemainingCanvas.setCursor(x, 14 + 20);
+            if (isEmergencyBlocked) {
+                timeRemainingCanvas.setCursor(lockoutTimeLine::LEFT,
+                                              lockoutTimeLine::baseline(y1, h));
+            } else {
+                x = (Display::WIDTH - w) / 2;
+                timeRemainingCanvas.setCursor(x, 14 + 20);
+            }
             timeRemainingCanvas.println(timeStr);
         }
 
@@ -701,11 +738,25 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
         if (canvasReady && shouldDrawCountdown(plkbx) &&
             !frozenFrameUnchanged &&
             xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            plkbx->display.drawBitmap(0, y, timeRemainingCanvas.getBuffer(),
-                                      Display::WIDTH, TIME_CANVAS_HEIGHT,
-                                      Colors::white, Colors::black);
+            // Checked again with the display held: another task may have
+            // moved the box to another page since this band was worked out,
+            // and a band for the old page must not land on the new one
+            // (ui/lockedPage.h bandFits, rad-app#3417). The next pass reads
+            // the settings again and draws the band that fits.
+            const bool bandFits =
+                shouldDrawCountdown(plkbx) &&
+                (isEmergencyBlocked ||
+                 lockedPage::bandFits(freezeShown,
+                                      plkbx->lockedPageOnScreen.load()));
+            if (bandFits) {
+                // The canvas's top shownHeight rows: a bitmap of the
+                // canvas's width has the canvas's row stride.
+                plkbx->display.drawBitmap(0, y, timeRemainingCanvas.getBuffer(),
+                                          Display::WIDTH, shownHeight,
+                                          Colors::white, Colors::black);
+            }
             xSemaphoreGive(displayMutex);
-            lastFrozenDisplay = nextDisplay;
+            if (bandFits) lastFrozenDisplay = nextDisplay;
         }
 
         ESP_LOGV(UNLOCK_TIMER_TAG, "Staying locked for %llu ms",
