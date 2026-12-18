@@ -49,13 +49,6 @@ namespace Tasks {
         .core = 0,
     };
 
-    constexpr TaskParams taskMonitor = {
-        .name = "taskMonitor",
-        .stackSize = 6 * configMINIMAL_STACK_SIZE,
-        .priority = 0,
-        .core = 1,
-    };
-
     // ── services
     // ────────────────────────────────────────────────────────────────
 
@@ -279,7 +272,6 @@ namespace TaskHandles {
     extern TaskHandle_t button;
     extern TaskHandle_t idle;
     extern TaskHandle_t activityLog;
-    extern TaskHandle_t taskMonitor;
 
     // services
     extern TaskHandle_t nimble;

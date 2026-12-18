@@ -6,7 +6,6 @@ TaskHandle_t wifi = nullptr;
 TaskHandle_t button = nullptr;
 TaskHandle_t idle = nullptr;
 TaskHandle_t activityLog = nullptr;
-TaskHandle_t taskMonitor = nullptr;
 
 TaskHandle_t nimble = nullptr;
 TaskHandle_t httpWorker = nullptr;

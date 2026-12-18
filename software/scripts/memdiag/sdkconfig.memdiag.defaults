@@ -1,0 +1,8 @@
+# Memory-diagnostics bench builds only (README.md in this folder); never part
+# of a release build. FreeRTOS keeps each task's run time and its core, so the
+# `Diag T` lines carry them.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_USE_STATS_FORMATTING_FUNCTIONS=y
+CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y

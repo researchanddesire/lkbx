@@ -864,12 +864,6 @@ void LKBX::updateTask(void *pvParameters) {
         vTaskDelete(TaskHandles::headerBar);
         TaskHandles::headerBar = nullptr;
     }
-#ifdef MEMORY_LOGGING
-    if (TaskHandles::taskMonitor) {
-        vTaskDelete(TaskHandles::taskMonitor);
-        TaskHandles::taskMonitor = nullptr;
-    }
-#endif
 
     vTaskDelay(100 / portTICK_PERIOD_MS);
     ESP_LOGI(OTA_TAG, "=== Post-cleanup (free heap: %lu) ===",

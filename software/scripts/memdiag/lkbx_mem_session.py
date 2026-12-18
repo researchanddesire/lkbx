@@ -1,0 +1,283 @@
+r"""Test Rig memory session for a Lockbox (README.md).
+
+    C:\rad-hil\venv\Scripts\python.exe -u lkbx_mem_session.py --variant r8 ^
+        --harness C:\rad-hil\harness --image firmware.bin --steps steps.json --output out1
+
+A manual, preemptible bench session. It holds lockbox.lock (and the legacy
+fixture lock) as rig runs do, checks the unit's factory MAC and flash size,
+backs up its NVS, otadata and app0, writes the bench image to app0 and resets
+the box into it. It then follows the steps, keeping the box's `Diag` lines and
+its memory warnings, each with the time and the step's mark, in
+`<output>/diag.jsonl`: nothing in that file names a device or a network. The
+raw serial log stays in `<output>/serial.log` on the rig and is not for
+sharing. At the end, or when a pull-request run asks for the Lockbox, the
+backups are written back and the box is reset into its own firmware.
+
+Without --image nothing is written or reset: the session only listens to the
+firmware that is on the box.
+
+Steps (a JSON list, done in order; every step may carry "mark": a name for
+the samples that follow):
+    {"sleep": 60}                       wait, listening
+    {"wait_line": "regex", "timeout": 90}   until a log line matches
+    {"send": "text"}                    a serial command, for an image with a bench hook
+    {"send": "text", "expect": "regex", "timeout": 10}
+A step that does not get what it waits for ends the session ("optional": true
+lets it carry on). Leave the box unlocked: end the steps on a wait for the
+state that says so.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import queue
+import re
+import sys
+import threading
+import time
+from contextlib import ExitStack
+from pathlib import Path
+
+LKBX = 'researchanddesire/lkbx'
+SESSION_LIMIT_S = 25 * 60
+REGIONS = {'nvs': (0x9000, 0x5000), 'otadata': (0xe000, 0x2000), 'app0': (0x10000, 0x640000)}
+
+KEEP = re.compile(r'Diag [MTH] |Internal RAM:|Could not start|esp-aes|Error create|Wi-Fi setup closed|'
+                  r'Network recovery|stack left|Guru Meditation|Backtrace:|abort\(\)|Rebooting|rst:0x|'
+                  r'BENCH_STATE|Stack canary|stack overflow')
+NOTES = {'"event":"boot"': 'boot', '"event":"wifi_connected"': 'wifi_connected',
+         '"event":"mqtt_connected"': 'mqtt_connected'}
+REDACT = [(re.compile(r'([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}'), '<mac>'),
+          (re.compile(r'\b\d{1,3}(\.\d{1,3}){3}\b'), '<ip>'),
+          (re.compile(r'"(device_id|factory_id|ip|broker)":"[^"]*"'), r'"\1":"<redacted>"')]
+
+
+def redact(text):
+    for pattern, replacement in REDACT:
+        text = pattern.sub(replacement, text)
+    return text[:400]
+
+
+class Console:
+    """USB serial reader: the raw log to one file, the lines worth keeping to another."""
+
+    def __init__(self, port, raw_path, diag_path, started):
+        self.port = port
+        self.started = started
+        self.lines = queue.Queue()
+        self.raw = raw_path.open('a', encoding='utf-8')
+        self.diag = diag_path.open('a', encoding='utf-8')
+        self.lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def now(self):
+        return round(time.monotonic() - self.started, 2)
+
+    def record(self, entry):
+        with self.lock:
+            self.diag.write(json.dumps({'t': self.now(), **entry}) + '\n')
+            self.diag.flush()
+
+    def _read(self):
+        pending = b''
+        while not self._stop.is_set():
+            try:
+                chunk = self.port.read(4096)
+            except Exception:
+                return
+            if not chunk:
+                continue
+            pending += chunk
+            while b'\n' in pending:
+                raw, pending = pending.split(b'\n', 1)
+                line = raw.decode('utf-8', 'replace').rstrip('\r')
+                self.raw.write(f'{self.now():.2f} {line}\n')
+                if KEEP.search(line):
+                    self.record({'line': redact(line)})
+                for needle, note in NOTES.items():
+                    if needle in line:
+                        self.record({'note': note})
+                self.lines.put(line)
+
+    def send(self, text):
+        self.raw.write(f'{self.now():.2f} >> {text!r}\n')
+        self.port.write(('\n' + text + '\n').encode('ascii'))
+        self.port.flush()
+
+    def drain(self):
+        while not self.lines.empty():
+            self.lines.get_nowait()
+
+    def wait_for(self, pattern, timeout, stop):
+        regex = re.compile(pattern)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and not stop():
+            try:
+                line = self.lines.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if regex.search(line):
+                return True
+        return False
+
+    def close(self):
+        self._stop.set()
+        self._thread.join(timeout=2)
+        self.raw.close()
+        self.diag.close()
+
+
+def run_steps(console, steps, stop, say):
+    """Follows the steps; returns None, or why the session ended early."""
+    for index, step in enumerate(steps):
+        if stop():
+            return 'stopped: the Lockbox is wanted or the session limit passed'
+        if 'mark' in step:
+            console.record({'mark': step['mark']})
+            say(f"mark {step['mark']}")
+        ok = True
+        if 'send' in step:
+            console.drain()
+            console.send(step['send'])
+            if 'expect' in step:
+                ok = console.wait_for(step['expect'], step.get('timeout', 10), stop)
+        elif 'wait_line' in step:
+            ok = console.wait_for(step['wait_line'], step.get('timeout', 60), stop)
+        if 'sleep' in step:
+            end = time.monotonic() + step['sleep']
+            while time.monotonic() < end and not stop():
+                time.sleep(0.5)
+        if not ok:
+            what = step.get('send') or step.get('wait_line')
+            console.record({'note': f'step {index} did not get what it waited for'})
+            say(f'step {index} ({what!r}) did not get what it waited for')
+            if not step.get('optional'):
+                return f'step {index} did not get what it waited for'
+    return None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--variant', choices=('r2', 'r8'), required=True)
+    parser.add_argument('--image', type=Path, help='bench application image for app0; without it nothing is written')
+    parser.add_argument('--steps', type=Path, help='JSON list of steps; without it the session listens for --listen s')
+    parser.add_argument('--listen', type=float, default=180)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--harness', type=Path, default=Path(__file__).resolve().parents[1] / 'hil')
+    parser.add_argument('--fixture', type=Path, default=Path(r'C:\rad-hil\fixture.json'))
+    parser.add_argument('--lock-directory', type=Path, default=Path(r'C:\rad-hil\locks'))
+    parser.add_argument('--legacy-lock', type=Path, default=Path(r'C:\lkbx-hil\fixture.lock'))
+    args = parser.parse_args(argv)
+    steps = json.loads(args.steps.read_text(encoding='utf-8')) if args.steps else [
+        {'mark': 'listen', 'sleep': args.listen}]
+
+    sys.path.insert(0, str(args.harness))
+    import serial
+    from run import esptool, find_port, load_fixture, policy, rig_lock
+
+    args.output.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    owner = 'manual Lockbox memory session'
+    summary = {'variant': args.variant, 'started': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+               'image': bool(args.image), 'restored': None, 'ended': None}
+
+    def say(text):
+        print(f'{time.strftime("%H:%M:%S")} {text}', flush=True)
+
+    def stop():
+        return ((args.lock_directory / 'lockbox.lock.preempt').exists()
+                or time.monotonic() - started > SESSION_LIMIT_S)
+
+    device = load_fixture(args.fixture, LKBX)[args.variant]
+    spec = policy(LKBX, args.variant)
+    backup = {name: args.output / f'backup_{name}.bin' for name in REGIONS}
+
+    def checked_port(log):
+        port = find_port(device)
+        output = esptool(port, spec, ['flash_id'], log)
+        macs = re.findall(r'MAC:\s*([0-9a-fA-F:]{17})', output)
+        sizes = re.findall(r'Detected flash size:\s*(\d+)MB', output)
+        if not macs or macs[-1].replace(':', '').upper() != device['device_id']:
+            raise RuntimeError('Lockbox factory MAC mismatch; refusing to write')
+        if not sizes or int(sizes[-1]) * 1024 * 1024 != device['flash_bytes']:
+            raise RuntimeError('Lockbox flash capacity mismatch; refusing to write')
+        return port
+
+    with ExitStack() as stack:
+        stack.enter_context(rig_lock(args.lock_directory / 'lockbox.lock', owner=owner))
+        if args.legacy_lock.parent.exists():
+            stack.enter_context(rig_lock(args.legacy_lock, owner=owner))
+        state = {'written': False, 'restored': False}
+
+        def restore():
+            if not state['written'] or state['restored']:
+                return
+            state['restored'] = True
+            try:
+                with (args.output / 'restore.log').open('a', encoding='utf-8') as log:
+                    port = checked_port(log)
+                    esptool(port, spec, ['write_flash', '--flash_mode', 'keep', '--flash_freq', 'keep',
+                                         '--flash_size', 'keep', '0x9000', str(backup['nvs']),
+                                         '0xe000', str(backup['otadata']), '0x10000', str(backup['app0'])],
+                            log, timeout=900, after='hard_reset')
+                summary['restored'] = True
+                say('NVS, otadata and app0 written back; reset into its own firmware')
+                # The NVS backup holds the bench network's credentials.
+                for path in backup.values():
+                    path.unlink(missing_ok=True)
+            except Exception as error:
+                summary['restored'] = f'failed: {error}'
+                say(f'restore failed: {error}; the backups stay in {args.output}')
+
+        stack.callback(restore)
+
+        if args.image:
+            if args.image.stat().st_size > REGIONS['app0'][1]:
+                raise RuntimeError('the image does not fit app0')
+            with (args.output / 'backup.log').open('a', encoding='utf-8') as log:
+                port = checked_port(log)
+                for name, (offset, size) in REGIONS.items():
+                    esptool(port, spec, ['read_flash', hex(offset), hex(size), str(backup[name])], log, timeout=900)
+                    if backup[name].stat().st_size != size:
+                        raise RuntimeError(f'{name} backup is incomplete')
+            say('NVS, otadata and app0 backed up')
+            blank = args.output / 'otadata_blank.bin'
+            blank.write_bytes(b'\xff' * REGIONS['otadata'][1])
+            with (args.output / 'write.log').open('a', encoding='utf-8') as log:
+                port = checked_port(log)
+                state['written'] = True
+                esptool(port, spec, ['write_flash', '--flash_mode', 'keep', '--flash_freq', 'keep',
+                                     '--flash_size', 'keep', '0xe000', str(blank), '0x10000', str(args.image)],
+                        log, timeout=300, after='hard_reset')
+            say('bench image written to app0; booting')
+
+        port = serial.Serial(port=None, baudrate=115200, timeout=.1, write_timeout=1)
+        port.dtr = False
+        port.rts = False
+        for attempt in range(20):
+            try:
+                port.port = find_port(device)
+                port.open()
+                break
+            except Exception:
+                time.sleep(1)
+        else:
+            raise RuntimeError('the Lockbox serial port did not come back')
+        console = Console(port, args.output / 'serial.log', args.output / 'diag.jsonl', started)
+        try:
+            summary['ended'] = run_steps(console, steps, stop, say) or 'all steps done'
+        finally:
+            console.close()
+            port.close()
+        say(summary['ended'])
+
+    summary['seconds'] = round(time.monotonic() - started)
+    (args.output / 'session.json').write_text(json.dumps(summary, indent=1), encoding='utf-8')
+    say(json.dumps(summary))
+    return 0 if summary['ended'] == 'all steps done' and summary['restored'] in (None, True) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
