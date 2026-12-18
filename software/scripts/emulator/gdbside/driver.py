@@ -119,6 +119,7 @@ result = {
 }
 W.emit("e", tick, msg="end of run", outcome=result["outcome"])
 W.out.close()
+W.usb_out.close()
 if REC:
     REC.out.close()
     with open(f"{OUT}/symbols.json", "w") as f:

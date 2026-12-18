@@ -71,57 +71,90 @@ TROUBLE = [("panic", re.compile(r"Guru Meditation|Backtrace: ?0x|abort\(\) was c
            ("task not created", re.compile(r"Error create mqtt task|could not be created|Failed to create task"))]
 
 
-def parse_serial(path):
+def console_lines(path, usb_path=None):
+    """The firmware's log as it was written, line by line.
+
+    serial.log is UART0. A staging build moves every log line to its USB serial port once the rig
+    observer has started; the world keeps those writes in usb.jsonl, each with the size serial.log
+    had at that moment ({"at", "d"}). Each piece goes back in at that place, after the line that
+    was being written there if any."""
+    uart = b""
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            uart = f.read()
+    pieces = []
+    for rec in read_jsonl(usb_path) if usb_path and os.path.exists(usb_path) else []:
+        if isinstance(rec.get("at"), int) and isinstance(rec.get("d"), str):
+            pieces.append((rec["at"], rec["d"].encode("latin-1", "replace")))
+    out, pos = bytearray(), 0
+    for at, data in pieces:                         # in the order they were written
+        at = min(max(at, pos), len(uart))
+        if at and uart[at - 1:at] != b"\n":         # inside a UART line: let that line end first
+            end = uart.find(b"\n", at)
+            at = len(uart) if end < 0 else end + 1
+        if at > pos:
+            out += uart[pos:at]
+            if not out.endswith(b"\n"):
+                out += b"\n"
+            pos = at
+        out += data
+    if pos < len(uart):
+        if out and not out.endswith(b"\n"):
+            out += b"\n"
+        out += uart[pos:]
+    return out.decode("utf-8", "replace").splitlines()
+
+
+def parse_serial(path, usb_path=None):
     """-> {log, health, boots, lkbx_health, trouble, alloc_failed}. Times are firmware
     milliseconds since the first start; a later start carries on from the last line before it.
     log rows are [t, level, source, message]; health rows [t, free, largest block, lowest ever]
     come from the firmware's once-a-minute MemoryDiagnostics line."""
     out = {"log": [], "health": [], "boots": 0, "lkbx_health": [], "trouble": [], "alloc_failed": 0}
-    if not os.path.exists(path):
+    if not os.path.exists(path) and not (usb_path and os.path.exists(usb_path)):
         return out
     base, last, sched = 0, 0, False
-    with open(path, errors="replace") as f:
-        for line in f:
-            line = ANSI.sub("", line).rstrip()
-            if re.match(r"(ESP-ROM:|rst:0x)", line):
-                if line.startswith("rst:0x"):
-                    out["boots"] += 1
-                    base, sched = last, False
+    for line in console_lines(path, usb_path):
+        line = ANSI.sub("", line).rstrip()
+        if re.match(r"(ESP-ROM:|rst:0x)", line):
+            if line.startswith("rst:0x"):
+                out["boots"] += 1
+                base, sched = last, False
+            continue
+        for kind, rx in TROUBLE:
+            if rx.search(line):
+                out["trouble"].append([last, kind, line[:160]])
+                break
+        if line.startswith(("LKBX_HEALTH ", "RAD_HEALTH ")):
+            try:
+                rec = json.loads(line.split(" ", 1)[1])
+            except ValueError:
                 continue
-            for kind, rx in TROUBLE:
-                if rx.search(line):
-                    out["trouble"].append([last, kind, line[:160]])
-                    break
-            if line.startswith(("LKBX_HEALTH ", "RAD_HEALTH ")):
-                try:
-                    rec = json.loads(line.split(" ", 1)[1])
-                except ValueError:
-                    continue
-                if isinstance(rec, dict) and isinstance(rec.get("uptime_ms"), int):
-                    last = max(last, base + max(rec["uptime_ms"] - MILLIS_OFFSET, 0))
-                    out["lkbx_health"].append({"t": last, "line": line.split(" ", 1)[0],
-                                               "event": rec.get("event"),
-                                               **{k: rec[k] for k in HEALTH_FIELDS if k in rec}})
-                continue
-            if "Starting scheduler on APP CPU" in line:
-                sched = True
-                continue
-            m = re.match(r"\[\s*(\d+)\]\[([EWID])\]\[([^\]]+)\] [^:]*\(\): (.*)", line)
-            if m:
-                last = max(last, base + max(int(m.group(1)) - MILLIS_OFFSET, 0))
-                if m.group(2) in "EWI":
-                    out["log"].append([last, m.group(2), m.group(3).split(":")[0], m.group(4)[:160]])
-                continue
-            m = re.match(r"([EWI]) \((\d+)\) ([^:]+): (.*)", line)
-            if m and sched:
-                last = max(last, base + int(m.group(2)))
-                mem = MEMORY_LINE.search(m.group(4))
-                if mem:
-                    largest, free, lowest, failed = (int(x) for x in mem.groups())
-                    out["health"].append([last, free, largest, lowest])
-                    out["alloc_failed"] = max(out["alloc_failed"], failed)
-                if not m.group(4).startswith("queue free spaces"):
-                    out["log"].append([last, m.group(1), m.group(3), m.group(4)[:160]])
+            if isinstance(rec, dict) and isinstance(rec.get("uptime_ms"), int):
+                last = max(last, base + max(rec["uptime_ms"] - MILLIS_OFFSET, 0))
+                out["lkbx_health"].append({"t": last, "line": line.split(" ", 1)[0],
+                                           "event": rec.get("event"),
+                                           **{k: rec[k] for k in HEALTH_FIELDS if k in rec}})
+            continue
+        if "Starting scheduler on APP CPU" in line:
+            sched = True
+            continue
+        m = re.match(r"\[\s*(\d+)\]\[([EWID])\]\[([^\]]+)\] [^:]*\(\): (.*)", line)
+        if m:
+            last = max(last, base + max(int(m.group(1)) - MILLIS_OFFSET, 0))
+            if m.group(2) in "EWI":
+                out["log"].append([last, m.group(2), m.group(3).split(":")[0], m.group(4)[:160]])
+            continue
+        m = re.match(r"([EWI]) \((\d+)\) ([^:]+): (.*)", line)
+        if m and sched:
+            last = max(last, base + int(m.group(2)))
+            mem = MEMORY_LINE.search(m.group(4))
+            if mem:
+                largest, free, lowest, failed = (int(x) for x in mem.groups())
+                out["health"].append([last, free, largest, lowest])
+                out["alloc_failed"] = max(out["alloc_failed"], failed)
+            if not m.group(4).startswith("queue free spaces"):
+                out["log"].append([last, m.group(1), m.group(3), m.group(4)[:160]])
     return out
 
 
@@ -189,7 +222,7 @@ def pack_run(run_dir, elf=None, addr2line=None):
     d["button"] = btn_rec
 
     # ------------------------------------------------------------ serial ----
-    serial = parse_serial(os.path.join(run_dir, "serial.log"))
+    serial = parse_serial(os.path.join(run_dir, "serial.log"), os.path.join(run_dir, "usb.jsonl"))
     d["health"] = serial["health"]
     d["log"] = sorted(serial["log"], key=lambda l: l[0])
     boots = serial["boots"]

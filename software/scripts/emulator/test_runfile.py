@@ -156,6 +156,59 @@ class Serial(unittest.TestCase):
         self.assertEqual(out["log"][-2][0], 1000)                 # the second start carries on from the first
 
 
+class UsbSerial(unittest.TestCase):
+    """A staging build logs to its USB serial port once the rig observer has started."""
+
+    UART = ("rst:0x1 (POWERON)\nI (659) cpu_start: Starting scheduler on APP CPU.\n"
+            "[  2018][I][esp32-hal-psram.c:96] psramInit(): PSRAM enabled\n")
+    MEMORY = ("\x1b[0;32mI (2950) MemoryDiagnostics: Internal RAM: largest free block 41872 bytes, 72676 bytes free, "
+              "lowest ever 49787 bytes, 0 allocations failed since boot\x1b[0m\n")
+
+    def read(self, uart, pieces):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, usb = os.path.join(tmp, "serial.log"), os.path.join(tmp, "usb.jsonl")
+            with open(path, "w") as f:
+                f.write(uart)
+            with open(usb, "w") as f:
+                for at, data in pieces:
+                    f.write(json.dumps({"at": at, "d": data}) + "\n")
+            return pack.console_lines(path, usb), pack.parse_serial(path, usb)
+
+    def test_the_memory_line_on_usb_fills_health(self):
+        lines, out = self.read(self.UART, [(len(self.UART), self.MEMORY),
+                                           (len(self.UART), "I (3100) WifiSetup: Wi-Fi setup opening\n")])
+        self.assertEqual(out["health"], [[2950, 72676, 41872, 49787]])
+        self.assertEqual([row[2] for row in out["log"]], ["esp32-hal-psram.c", "MemoryDiagnostics", "WifiSetup"])
+        self.assertEqual(len(lines), 5)
+
+    def test_usb_lines_go_where_they_were_written(self):
+        second = "rst:0xc (RTC_SW_CPU_RST)\nI (0) cpu_start: Starting scheduler on APP CPU.\nI (100) x: again\n"
+        lines, out = self.read(self.UART + second, [(len(self.UART), "I (5000) x: before the restart\n"),
+                                                    (len(self.UART + second), "I (900) x: after it\n")])
+        self.assertEqual([row[3] for row in out["log"]],
+                         ["PSRAM enabled", "before the restart", "again", "after it"])
+        self.assertEqual(out["boots"], 2)
+        self.assertEqual(out["log"][-1][0], 5900)                 # the second start carries on from the first
+
+    def test_a_piece_written_inside_a_uart_line_waits_for_its_end(self):
+        lines, _ = self.read("I (1) a: one\nI (2) a: two\n", [(15, "I (3) b: usb\n")])
+        self.assertEqual(lines, ["I (1) a: one", "I (2) a: two", "I (3) b: usb"])
+
+    def test_a_health_record_starts_on_its_own_line(self):
+        lines, out = self.read("I (0) cpu_start: Starting scheduler on APP CPU.\nhalf a line", [
+            (99, '\nRAD_HEALTH {"event":"heartbeat","uptime_ms":7000,"ready":true}\n')])
+        self.assertEqual(out["lkbx_health"][0]["event"], "heartbeat")
+        self.assertIn("half a line", lines)
+
+    def test_no_usb_file_reads_as_before(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "serial.log")
+            with open(path, "w") as f:
+                f.write(self.UART)
+            self.assertEqual(len(pack.parse_serial(path)["log"]), 1)
+            self.assertEqual(len(pack.parse_serial(path, os.path.join(tmp, "usb.jsonl"))["log"]), 1)
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

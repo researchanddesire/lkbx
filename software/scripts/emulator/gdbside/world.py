@@ -17,6 +17,11 @@ general-purpose SPI):
 - Rotary encoder: its counter (`rotaryEncoder.encoder0Pos`) is written
   directly; the pin interrupt never fires.
 - Backlight (`ledcWrite`): recorded, nothing else.
+- USB serial (`HWCDC::write`): a staging build sends every log line there once
+  its rig observer has started (`radHilStart`), and QEMU has no USB serial/JTAG
+  port to show them. What the firmware writes is copied to usb.jsonl, each
+  piece with the size serial.log had at that moment, so the two can be put
+  back in order. The firmware's own write goes on as on a box with no cable.
 - Screen: the ST7789 is on SPI2, which QEMU does not model. Nothing is captured;
   pages are known by the functions that draw them (milestones).
 
@@ -35,6 +40,7 @@ object per line with `k` (kind) and `t` (FreeRTOS tick, ms):
   v  speed         {wall: s, speed: firmware ms per wall second}   1 per wall s
 """
 import json
+import os
 import struct
 import time
 
@@ -56,6 +62,7 @@ MOVING_MA = 32.0              # added while the paddle travels
 STALL_MA = 190.0              # added while the motor pushes against a stop (the firmware's limit is 50)
 BUS_VOLTS = 4.95              # on USB power
 ENCODER_COUNTS_PER_DETENT = 4
+USB_WRITE_MAX = 4096          # bytes kept of one write to the USB serial port
 
 REPLACED = {"__digitalRead", "ledcWrite", "Adafruit_INA219::getCurrent_mA",
             "Adafruit_INA219::getBusVoltage_V", "Adafruit_INA219::getPower_mW"}
@@ -127,6 +134,9 @@ class World:
         self.inf = gdb.selected_inferior()
         self.tick_addr = addr_of("'tasks.c'::xTickCount")
         self.out = open(f"{out_dir}/world.jsonl", "w")
+        self.uart_log = f"{out_dir}/serial.log"
+        self.usb_out = open(f"{out_dir}/usb.jsonl", "w")
+        self.usb_writes = 0
         self.script = script
         self.sink = sink              # live mode: every record also goes here
         self.end_tick = end_tick
@@ -328,6 +338,22 @@ class World:
     def on_power(self):
         return float_bits(BUS_VOLTS * self.current_ma(self.tick()))
 
+    def on_usb_write(self):
+        """HWCDC::write(buffer, size): keep what the firmware sends to its USB serial port."""
+        size = min(reg("a4"), USB_WRITE_MAX)
+        if not size:
+            return None
+        data = self.rd(reg("a3"), size)
+        try:
+            at = os.path.getsize(self.uart_log)
+        except OSError:
+            at = 0
+        self.usb_out.write(json.dumps({"at": at, "d": data.decode("latin-1")}) + "\n")
+        self.usb_writes += 1
+        if self.usb_writes % 20 == 0:
+            self.usb_out.flush()
+        return None
+
     def on_digital_read(self):
         pin = reg("a2") & 0xFF
         now = self.manage()
@@ -493,6 +519,10 @@ def install(out_dir, script, end_tick, stub_specs, wall_s=0, sink=None, options=
     returning("Adafruit_INA219::getBusVoltage_V", W.on_bus_voltage)
     returning("Adafruit_INA219::getPower_mW", W.on_power)
     Hook(addr_of("esp_restart") + 3, W.on_restart, name="esp_restart")       # noreturn: it has no retw
+    try:
+        Hook(entry_of("HWCDC::write(unsigned char const*, unsigned int)") + 3, W.on_usb_write, name="HWCDC::write")
+    except (gdb.error, AttributeError) as e:      # a build that logs to the UART only
+        print(f"[world] no USB serial hook: {e}", flush=True)
     missing = []
     for spec, label in script.milestones:
         try:
