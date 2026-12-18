@@ -52,25 +52,11 @@ namespace Tasks {
     // ── services
     // ────────────────────────────────────────────────────────────────
 
-    constexpr TaskParams nimble = {
-        .name = "nimbleTask",
-        .stackSize = 8 * configMINIMAL_STACK_SIZE,
-        .priority = 1,
-        .core = 1,
-    };
-
     constexpr TaskParams httpWorker = {
         .name = "httpWorker",
         // Measured peak on staging hardware is about 3 KB. Internal RAM is
         // short at boot, so keep this close to need.
         .stackSize = 10 * configMINIMAL_STACK_SIZE,
-        .priority = 1,
-        .core = 0,
-    };
-
-    constexpr TaskParams hourlyWeb = {
-        .name = "hourlyWebTasks",
-        .stackSize = 6 * configMINIMAL_STACK_SIZE,
         .priority = 1,
         .core = 0,
     };
@@ -274,9 +260,7 @@ namespace TaskHandles {
     extern TaskHandle_t activityLog;
 
     // services
-    extern TaskHandle_t nimble;
     extern TaskHandle_t httpWorker;
-    extern TaskHandle_t hourlyWeb;
     extern TaskHandle_t mqttHello;
     extern TaskHandle_t headerBar;
 

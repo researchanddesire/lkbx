@@ -108,16 +108,12 @@ void serviceMemoryDiag() {
         return;
     }
 
-    char entry[56];
+    char entry[64];
     for (UBaseType_t i = 0; i < count; i++) {
         const TaskStatus_t &task = scratch->tasks[i];
-        char core[4] = "?";
+        char core[2] = "?";
 #if (configTASKLIST_INCLUDE_COREID == 1)
-        if (task.xCoreID == tskNO_AFFINITY) {
-            strcpy(core, "-");
-        } else {
-            snprintf(core, sizeof(core), "%d", static_cast<int>(task.xCoreID));
-        }
+        core[0] = task.xCoreID == 0 ? '0' : task.xCoreID == 1 ? '1' : '-';
 #endif
         snprintf(entry, sizeof(entry), "%s,%s,%u,%u,%u", task.pcTaskName, core,
                  static_cast<unsigned>(task.uxCurrentPriority),

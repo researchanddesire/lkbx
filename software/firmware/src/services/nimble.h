@@ -129,44 +129,40 @@ static void initNimble(LKBX* lkbx) {
     pAdvertising->start();
 }
 
-// FreeRTOS task — drains the BLE message queue every 50ms.
-// Uses the global lkbx pointer directly. initBoard() creates this task before
-// lkbx is constructed, so pvParameters would be nullptr — hence the global.
-void nimbleTask(void* /* param */) {
+// Hands over what the legacy characteristic queued. The delay task calls this
+// on every pass (LKBX::delayTask, through serviceLegacyBle in board.cpp): the
+// queue takes one kind of message, the Wi-Fi network during first setup, and
+// a task of its own held 6.6 KB of internal RAM for good to wait for it.
+static void serviceLegacyBleQueue() {
     BLEMessage msg;
 
-    while (true) {
-        while (bleQueue && xQueueReceive(bleQueue, &msg, 0) == pdTRUE) {
-            // lkbx is initialized after this task starts — skip until ready
-            if (!lkbx || !lkbx->sm) continue;
+    while (bleQueue && xQueueReceive(bleQueue, &msg, 0) == pdTRUE) {
+        if (!lkbx || !lkbx->sm) continue;
 
-            // Validate again at the consumer boundary; callers that directly
-            // enqueue commands must not bypass parsing or supply a false type.
-            std::string_view value;
-            if (!lockbox::security::legacyQueuePayload(msg.raw, sizeof(msg.raw),
-                                                       msg.length, value) ||
-                msg.type != static_cast<uint8_t>(value[0] - '0')) {
-                ESP_LOGW(NIMBLE_TAG, "Rejected malformed queued BLE command");
-                continue;
-            }
-
-            // The only write the legacy characteristic takes is the Wi-Fi
-            // network for first setup; the state machine accepts it on the
-            // welcome page only (LegacyBleInput.h).
-            ParsedWiFiCredentials parsed;
-            if (!parseWifiCredentials(value, parsed)) continue;
-            WiFiSync wifiCredentials{};
-            wifiCredentials.ssid = String(parsed.ssid.data(), parsed.ssid.size());
-            wifiCredentials.password = String(parsed.password.data(), parsed.password.size());
-            if (wifiCredentials.ssid.length() != parsed.ssid.size() ||
-                wifiCredentials.password.length() != parsed.password.size()) {
-                ESP_LOGW(NIMBLE_TAG, "Could not allocate BLE WiFi credentials");
-                continue;
-            }
-            lkbx->sm->process_event(wifiCredentials);
+        // Validate again at the consumer boundary; callers that directly
+        // enqueue commands must not bypass parsing or supply a false type.
+        std::string_view value;
+        if (!lockbox::security::legacyQueuePayload(msg.raw, sizeof(msg.raw),
+                                                   msg.length, value) ||
+            msg.type != static_cast<uint8_t>(value[0] - '0')) {
+            ESP_LOGW(NIMBLE_TAG, "Rejected malformed queued BLE command");
+            continue;
         }
 
-        vTaskDelay(50 / portTICK_PERIOD_MS);
+        // The only write the legacy characteristic takes is the Wi-Fi
+        // network for first setup; the state machine accepts it on the
+        // welcome page only (LegacyBleInput.h).
+        ParsedWiFiCredentials parsed;
+        if (!parseWifiCredentials(value, parsed)) continue;
+        WiFiSync wifiCredentials{};
+        wifiCredentials.ssid = String(parsed.ssid.data(), parsed.ssid.size());
+        wifiCredentials.password = String(parsed.password.data(), parsed.password.size());
+        if (wifiCredentials.ssid.length() != parsed.ssid.size() ||
+            wifiCredentials.password.length() != parsed.password.size()) {
+            ESP_LOGW(NIMBLE_TAG, "Could not allocate BLE WiFi credentials");
+            continue;
+        }
+        lkbx->sm->process_event(wifiCredentials);
     }
 }
 

@@ -9,10 +9,12 @@
 #include "constants/Colors.h"
 #include "constants/fonts/Workbench_20pt7b.h"
 #include "constants/strings.h"
+#include "services/board.h"
 #include "services/display.h"
 #include "services/hardwareHealth.h"
 #include "services/ntp.h"
 #include "structs/Version.h"
+#include "ui/countdownFrame.h"
 #include "ui/lockoutTimeLine.h"
 #include "ui/timeLine.h"
 #include "utils/clearDisplay.h"
@@ -38,11 +40,6 @@ LKBX::LKBX(Adafruit_ST7789 &display, AiEsp32RotaryEncoder &encoder,
       sm(std::make_unique<
           sml::sm<InnerStateMachine, sml::thread_safe<ESP32RecursiveMutex>,
                   sml::logger<StateLogger>>>(logger, *this)) {}
-
-void LKBX::startDeferredServices() {
-    ESP_LOGI(BOOT_TAG, "Update check passed, starting deferred services");
-    initNTP();
-}
 
 // Boot-time clock sync. Always runs during preflight so isTimeSynced is set
 // before the lock timer UI and MQTT timestamps rely on it. When online, sync
@@ -196,6 +193,8 @@ void LKBX::delayTask(void *pvParameters) {
         plkbx->serviceCountdownWatch();
         // The Bluetooth pairing pages draw what rad-ble reported.
         plkbx->serviceBlePairing();
+        // The Wi-Fi network a phone sent during first setup.
+        serviceLegacyBle();
 
         vTaskDelay(100 / portTICK_PERIOD_MS);
     }
@@ -384,17 +383,21 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     uint32_t seenCorrectionVersion = UINT32_MAX;
     uint32_t seenFreezeVersion = freezeDisplayVersion();
     uint32_t refreshedAt = 0;
-    // Snapshot of the last frame actually blitted. While frozen the countdown is
-    // static, so a repaint is a no-op unless one of these changed. This keeps a
-    // periodic poll (or a duplicate freeze sync) from redrawing the frozen page
-    // every second.
+    // Snapshot of the last frame actually blitted. The band is worked out on
+    // every pass and put on the screen only when one of these changed: a held
+    // countdown is static, and a running one changes once a second, while a
+    // pass comes every 100 ms (ui/countdownFrame.h).
     struct FrozenDisplay {
         bool valid = false;
         bool isEmergencyBlocked = false;
         bool freezeHolds = false;
         bool isTimeDisp = true;
         bool displayElapsedTime = false;
+        // The paused value while a freeze is shown; zero for a running
+        // countdown, whose band changes only when `frame` does.
         uint64_t remainingTimeMs = 0;
+        // What the band looks like and where it goes.
+        uint32_t frame = 0;
         // Only meaningful while frozen. Zero whenever the live countdown is
         // drawn, so leaving the freeze always forces one repaint.
         uint32_t counter = 0;
@@ -692,9 +695,10 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             timeRemainingCanvas.println(timeStr);
         }
 
-        // A held countdown is static, so compare what would be drawn with the
-        // last frame. A duplicate freeze sync (or the once-a-second poll) must
-        // not keep redrawing the same frozen page.
+        // Compare what would be drawn with the last frame. A held countdown
+        // is static, and a running one changes once a second: a duplicate
+        // freeze sync, the once-a-second poll and the nine passes between two
+        // seconds must not send the same band to the display again.
         const FrozenDisplay nextDisplay = [&]() {
             FrozenDisplay snapshot;
             snapshot.valid = true;
@@ -705,7 +709,11 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             snapshot.remainingTimeMs = freezeShown
                 ? frozenPausedDisplayMs(frozenAtMs, lockEndDatetimeMs,
                                         lockStartDatetimeMs, displayElapsedTime)
-                : remainingTimeMs;
+                : 0;
+            snapshot.frame = countdownFrame::fingerprint(
+                timeRemainingCanvas.getBuffer(),
+                countdownFrame::rowBytes(Display::WIDTH, shownHeight), y,
+                shownHeight);
             snapshot.counter = freezeDisplayVersion();
             if (freezeShown) {
                 strncpy(snapshot.reason, freezeReason,
@@ -721,6 +729,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             lastFrozenDisplay.displayElapsedTime ==
                 nextDisplay.displayElapsedTime &&
             lastFrozenDisplay.remainingTimeMs == nextDisplay.remainingTimeMs &&
+            lastFrozenDisplay.frame == nextDisplay.frame &&
             lastFrozenDisplay.counter == nextDisplay.counter &&
             strcmp(lastFrozenDisplay.reason, nextDisplay.reason) == 0;
 

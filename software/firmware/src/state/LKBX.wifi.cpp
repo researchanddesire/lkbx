@@ -824,12 +824,6 @@ void LKBX::updateTask(void *pvParameters) {
     ESP_LOGI(OTA_TAG, "=== Pre-OTA cleanup (free heap: %lu) ===",
              (unsigned long)esp_get_free_heap_size());
 
-    if (TaskHandles::hourlyWeb) {
-        vTaskDelete(TaskHandles::hourlyWeb);
-        TaskHandles::hourlyWeb = nullptr;
-        ESP_LOGI(OTA_TAG, "Stopped hourlyWeb task");
-    }
-
     if (TaskHandles::mqttConnect) {
         vTaskDelete(TaskHandles::mqttConnect);
         TaskHandles::mqttConnect = nullptr;
@@ -848,10 +842,6 @@ void LKBX::updateTask(void *pvParameters) {
 
     if (NimBLEDevice::isInitialized()) {
         radBleServer.end();
-        if (TaskHandles::nimble) {
-            vTaskDelete(TaskHandles::nimble);
-            TaskHandles::nimble = nullptr;
-        }
         NimBLEDevice::deinit(true);
         ESP_LOGI(OTA_TAG, "Stopped NimBLE");
     }

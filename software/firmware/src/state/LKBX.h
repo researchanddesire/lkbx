@@ -165,7 +165,6 @@ class LKBX {
     uint32_t decisionPublishedMs = 0;
     void startUpdate();
     static void updateTask(void *pvParameters);
-    void startDeferredServices();
     void startWifiConnection();
     void startMqttConnection();
     static void startMqttConnectionTask(void *pvParameters);
@@ -220,9 +219,6 @@ class LKBX {
                 if (o.lockMenuNeedsCountdown()) o.startUnlockTimer();
             };
             auto startUpdate = [](LKBX &o) { o.startUpdate(); };
-            auto startDeferredServices = [](LKBX &o) {
-                o.startDeferredServices();
-            };
             auto startWifiConnection = [](LKBX &o) { o.startWifiConnection(); };
             auto startMqttConnection = [](LKBX &o) { o.startMqttConnection(); };
             auto startBreakPreflight = [](LKBX &o) { o.startBreakPreflight(); };
@@ -825,7 +821,7 @@ class LKBX {
                 "init.preflight.wifiConnecting"_s + done = "init.preflight.updateCheck"_s,
                 // Returning devices must resume their saved timer and local
                 // controls even when the network cannot be reached on wake.
-                "init.preflight.wifiConnecting"_s + error[hasFinishedOnboarding] / startDeferredServices = "init.preflight.datetimeSync"_s,
+                "init.preflight.wifiConnecting"_s + error[hasFinishedOnboarding] = "init.preflight.datetimeSync"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NETWORK_UNREACHABLE)] = "init.preflight.wifiErrorNetwork"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_AUTH_FAILED)] = "init.preflight.wifiErrorAuth"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NO_IP)] = "init.preflight.wifiErrorNoIp"_s,
@@ -852,7 +848,7 @@ class LKBX {
                 "init.preflight.wifiErrorServer"_s + backPress = "init.preflight.wifiCheck"_s,
 
                 "init.preflight.updateCheck"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_UPDATES), checkForUpdates),
-                "init.preflight.updateCheck"_s + done / startDeferredServices = "init.preflight.datetimeSync"_s,
+                "init.preflight.updateCheck"_s + done = "init.preflight.datetimeSync"_s,
                 "init.preflight.updateCheck"_s + forceUpdate / stopLoadingAnimation = "update"_s,
 
                 "init.preflight.datetimeSync"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_DATE), syncClockOnBoot),
