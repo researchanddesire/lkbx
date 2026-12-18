@@ -337,6 +337,8 @@ def pack_run(run_dir, elf=None, addr2line=None):
                     if not hwm[i] or hwm[i][-1][1] != peak:
                         hwm[i].append([r["t"], peak])
         elif k == "hp":
+            if not any(h[0] in internal for h in r["heaps"]):
+                continue                                 # a walk from before the heap table was read
             free = sum(h[1] for h in r["heaps"] if h[0] in internal)
             largest = max((h[2] for h in r["heaps"] if h[0] in internal), default=0)
             nfree = sum(h[3] for h in r["heaps"] if h[0] in internal)

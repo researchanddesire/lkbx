@@ -267,7 +267,7 @@ def cmd_check(args):
     bad = 0
     for path in files:
         problems, warnings, facts = runfile.check_file(path, needles)
-        secrets = ", ".join(f"{k} {v}" for k, v in facts.get("secrets", {}).items()) or "not scanned"
+        secrets = ", ".join(f"{k} {v}" for k, v in facts.get("secrets", {}).items()) or "no credential build flags in platformio.ini"
         print(f"{path}: {facts.get('scenario')} {facts.get('sha')} verdict {facts.get('verdict')}, "
               f"{facts['bytes']:,} bytes, credential matches: {secrets}")
         for w in warnings:

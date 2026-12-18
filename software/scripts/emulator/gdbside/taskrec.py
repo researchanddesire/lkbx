@@ -220,7 +220,7 @@ class TaskRec:
         self.emit("hw", t=now, s=rows)
 
     def walk_heaps(self, now):
-        if now % 5000 < WALK_MS:
+        if not self.heaps or now % 5000 < WALK_MS:
             self.heap_table()   # BT memory release registers a heap after boot
         rows = []
         for h in self.heaps:
