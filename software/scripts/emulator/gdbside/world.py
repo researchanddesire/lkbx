@@ -1,0 +1,504 @@
+"""A small physical world around the Lockbox firmware under QEMU, kept in GDB.
+
+Nothing in the firmware image changes. Breakpoints stand in for hardware that
+QEMU's ESP32-S3 machine does not model (it has no GPIO inputs, I2C, LEDC or
+general-purpose SPI):
+
+- GPIO inputs (`__digitalRead`): Enter and Back buttons, the USB detect pin,
+  the two hall sensors that see the backplate and the three TMR sensors that
+  see the paddle. Levels come from the model below.
+- Motor (`Motor::lock`, `Motor::unlock`, `Motor::clear`, which set the two half-bridge pins): drives a paddle
+  that travels between an open and a locked stop. The TMR sensors follow the
+  paddle (2 of 3 low is "locked" for the firmware).
+- INA219 (I2C): bus voltage and motor current from the model: a quiescent
+  level, more while the paddle moves, and stall current while the motor
+  pushes the paddle against a stop (the firmware switches the motor off on
+  that rise).
+- Rotary encoder: its counter (`rotaryEncoder.encoder0Pos`) is written
+  directly; the pin interrupt never fires.
+- Backlight (`ledcWrite`): recorded, nothing else.
+- Screen: the ST7789 is on SPI2, which QEMU does not model. Nothing is captured;
+  pages are known by the functions that draw them (milestones).
+
+Everything observed goes to world.jsonl in the output directory, one JSON
+object per line with `k` (kind) and `t` (FreeRTOS tick, ms):
+
+  p  paddle        {x: 0..1 (1 is locked), drive: -1 open, 0 off, 1 lock, ma: motor current}
+  g  sensors       {tmr: [0|1]*3, hall: [0|1]*2}     1 is "magnet seen" (pin low)
+  i  input         {input: "enter"|"back"|"encoder"|"backplate"|"usb", v}
+  l  backlight     {duty: 0..255}
+  r  free RAM      {free, low: internal 8-bit heaps; psram, psram_low}   4 Hz
+  n  encoder       {pos: counts turned since the start}
+  b  button        {v: 0 or 1}     the Enter button (the viewer's button track)
+  e  event         {msg, ...}     milestones, scenario labels, world events
+  c  chapter       {name}         a named point for the viewer's chapter bar
+  v  speed         {wall: s, speed: firmware ms per wall second}   1 per wall s
+"""
+import json
+import struct
+import time
+
+import gdb
+
+from stubs import EarlyReturn, SetOnEntry, _func_range, find_returns
+
+# Pins (software/firmware/src/constants/Pins.h). The world models the wiring of
+# a box whose Enter button is on GPIO 12 and whose motor is not inverted, which
+# is what first-boot calibration then finds.
+PIN_ENTER, PIN_BACK, PIN_POWER_SWITCH, PIN_USB = 12, 0, 8, 4
+PIN_HALL = (6, 15)
+PIN_TMR = (17, 18, 21)
+
+PADDLE_TRAVEL_MS = 350.0      # stop to stop with the motor on
+TMR_THRESHOLDS = (0.80, 0.85, 0.90)    # the paddle position at which each TMR sensor sees the magnet
+QUIESCENT_MA = 9.0
+MOVING_MA = 32.0              # added while the paddle travels
+STALL_MA = 190.0              # added while the motor pushes against a stop (the firmware's limit is 50)
+BUS_VOLTS = 4.95              # on USB power
+ENCODER_COUNTS_PER_DETENT = 4
+
+REPLACED = {"__digitalRead", "ledcWrite", "Adafruit_INA219::getCurrent_mA",
+            "Adafruit_INA219::getBusVoltage_V", "Adafruit_INA219::getPower_mW"}
+MALLOC_CAP_8BIT, MALLOC_CAP_SPIRAM, MALLOC_CAP_INTERNAL = 0x4, 0x400, 0x800
+
+
+def addr_of(expr):
+    return int(gdb.parse_and_eval(f"(long)&{expr}")) & 0xFFFFFFFF
+
+
+def entry_of(spec):
+    """Start address of a function, also a C++ member or a static one."""
+    try:
+        return addr_of(spec)
+    except gdb.error:
+        return _func_range(spec)[0]
+
+
+def reg(name):
+    return int(gdb.parse_and_eval(f"${name}")) & 0xFFFFFFFF
+
+
+def float_bits(value):
+    return struct.unpack("<I", struct.pack("<f", value))[0]
+
+
+def field_offset(type_name, field, default):
+    """Byte offset of a struct member, read from the ELF's debug info."""
+    try:
+        t = gdb.lookup_type(type_name).strip_typedefs()
+        return t[field].bitpos // 8
+    except (gdb.error, KeyError):
+        return default
+
+
+HOOKS = []
+
+
+class Hook(gdb.Breakpoint):
+    """Run fn at an address; fn may return an early-return value."""
+
+    def __init__(self, addr, fn, ret_addr=None, name=None):
+        self.fn = fn
+        self.ret_addr = ret_addr
+        self.name = name or getattr(fn, "__name__", "hook")
+        self.hits = 0
+        HOOKS.append(self)
+        super().__init__(f"*{addr:#x}", internal=True)
+
+    def stop(self):
+        self.hits += 1
+        try:
+            result = self.fn()
+        except Exception as e:  # keep the target running
+            print(f"[world] hook error at {self.location}: {e!r}", flush=True)
+            result = None
+        if self.ret_addr is not None and result is not None:
+            if result is not True:
+                gdb.execute(f"set $a2 = {int(result)}")
+            gdb.execute(f"set $pc = {self.ret_addr:#x}")
+        return W.ended
+
+
+class World:
+    def __init__(self, out_dir, script, end_tick, wall_s=0, sink=None, options=None):
+        options = options or {}
+        self.options = options or {}
+        self.image_hashes = 0
+        self.inf = gdb.selected_inferior()
+        self.tick_addr = addr_of("'tasks.c'::xTickCount")
+        self.out = open(f"{out_dir}/world.jsonl", "w")
+        self.script = script
+        self.sink = sink              # live mode: every record also goes here
+        self.end_tick = end_tick
+        self.wall_start = time.time()
+        self.wall_deadline = self.wall_start + wall_s if wall_s else None
+        self.ended = False
+        self.outcome = None           # why the run ended
+        self.last_now = 0
+        self.restarts = 0
+        self.restart_bt = []
+        self.expect_restart = bool(options.get("expect_restart"))
+        # paddle and motor
+        self.paddle = 1.0 if options.get("paddle") == "locked" else 0.0
+        self.pins = {}                # output pin -> level, as the firmware last wrote it
+        self.drive = 0
+        self.paddle_t = 0             # when the paddle was last advanced
+        self.stalled = False
+        self.last_paddle = None
+        self.last_paddle_t = -1e9
+        self.last_sensors = None
+        self.moves = []               # [t, "lock"|"unlock"|"off"]
+        self.backlight = None
+        # inputs
+        self.button = 0               # Enter
+        self.back = 0
+        self.backplate = 0 if options.get("backplate") is False else 1
+        self.usb = 0 if options.get("usb") is False else 1
+        self.enc_total = 0
+        self.enc_addr = None
+        try:
+            self.enc_addr = addr_of("rotaryEncoder.encoder0Pos")
+        except gdb.error as e:
+            print(f"[world] no encoder counter: {e}", flush=True)
+        self.rng = 12345
+        # memory
+        self.heaps = []
+        self.psram_heaps = []
+        self.heaps_at = -1e9
+        self.last_ram_t = -1e9
+        # speed
+        self.speed_wall = self.wall_start
+        self.speed_tick = 0
+        self.screen = None            # screen.Screen, when capture is on
+        self.manage_fns = []          # extra periodic work (the recorders)
+
+    # -- plumbing ---------------------------------------------------------
+    def tick(self):
+        return struct.unpack("<I", bytes(self.inf.read_memory(self.tick_addr, 4)))[0]
+
+    def rd(self, addr, n):
+        return bytes(self.inf.read_memory(addr, n))
+
+    def wr(self, addr, data):
+        self.inf.write_memory(addr, data)
+
+    def emit(self, kind, t, **kw):
+        kw["k"] = kind
+        kw["t"] = t
+        self.out.write(json.dumps(kw, separators=(",", ":")) + "\n")
+        if self.sink is not None:
+            self.sink(kw)
+
+    def event(self, msg, **kw):
+        t = self.tick()
+        print(f"[world] {t / 1000:8.3f}s {msg}", flush=True)
+        self.emit("e", t, msg=msg, **kw)
+
+    def chapter(self, name):
+        self.emit("c", self.tick(), name=name)
+
+    def end(self, outcome):
+        if not self.ended:
+            self.ended = True
+            self.outcome = outcome
+
+    def noise(self, span):
+        self.rng = (self.rng * 1103515245 + 12345) & 0x7FFFFFFF
+        return (self.rng >> 8) % (2 * span + 1) - span
+
+    # -- inputs (a scenario or a live client calls these) --------------------
+    def turn_encoder(self, delta):
+        if self.enc_addr is None:
+            return
+        pos = struct.unpack("<i", self.rd(self.enc_addr, 4))[0]
+        self.wr(self.enc_addr, struct.pack("<i", pos + int(delta)))
+        self.enc_total += int(delta)
+        now = self.tick()
+        self.emit("n", now, pos=self.enc_total)
+        self.emit("i", now, input="encoder", v=int(delta))
+
+    def set_button(self, level, which="enter"):
+        level = 1 if level else 0
+        now = self.tick()
+        if which == "back":
+            self.back = level
+        else:
+            self.button = level
+            self.emit("b", now, v=level)
+        self.emit("i", now, input=which, v=level)
+
+    def arm_button(self, on):
+        """Kept for the scenario engine: the GPIO hook is always armed here,
+        because the firmware reads its sensors through it all the time."""
+
+    def set_backplate(self, on):
+        self.backplate = 1 if on else 0
+        self.emit("i", self.tick(), input="backplate", v=self.backplate)
+
+    def set_usb(self, on):
+        self.usb = 1 if on else 0
+        self.emit("i", self.tick(), input="usb", v=self.usb)
+
+    def menu_option(self):
+        """The encoder's position, which is the selected row on a menu page."""
+        if self.enc_addr is None:
+            return None
+        return struct.unpack("<i", self.rd(self.enc_addr, 4))[0] // ENCODER_COUNTS_PER_DETENT
+
+    # -- paddle and motor ----------------------------------------------------
+    def advance_paddle(self, now):
+        dt = now - self.paddle_t
+        self.paddle_t = now
+        if self.drive == 0:
+            self.stalled = False
+            return
+        if dt > 0:
+            self.paddle = min(max(self.paddle + self.drive * dt / PADDLE_TRAVEL_MS, 0.0), 1.0)
+        at_stop = self.paddle >= 1.0 if self.drive > 0 else self.paddle <= 0.0
+        if at_stop and not self.stalled:
+            self.event("paddle reached its stop", stop="locked" if self.drive > 0 else "open")
+        self.stalled = at_stop
+
+    def tmr(self):
+        return [1 if self.paddle >= th else 0 for th in TMR_THRESHOLDS]
+
+    def current_ma(self, now):
+        self.advance_paddle(now)
+        ma = QUIESCENT_MA + self.noise(10) / 10.0
+        if self.drive:
+            ma += STALL_MA if self.stalled else MOVING_MA
+        return ma
+
+    def set_drive(self, drive):
+        now = self.tick()
+        self.advance_paddle(now)
+        if drive != self.drive:
+            self.drive = drive
+            self.stalled = False
+            name = {1: "lock", -1: "unlock", 0: "off"}[drive]
+            self.moves.append([now, name])
+            self.event({1: "motor driven towards locked", -1: "motor driven towards open", 0: "motor off"}[drive],
+                       paddle=round(self.paddle, 2))
+            self.record_paddle(now, force=True)
+
+    def motor_inverted(self):
+        try:
+            return bool(gdb.parse_and_eval("((Motor *)$a2)->isInverted"))
+        except gdb.error:
+            return False
+
+    # Motor::lock, Motor::unlock and Motor::clear are the only places that write the motor pins
+    # after boot. They are hooked instead of the pins: QEMU's GPIO does not keep output levels,
+    # and a hook on `__digitalWrite` stops tens of thousands of times per page (the display
+    # driver toggles its chip select through it). The model's motor is wired the way an
+    # uninverted box is: with `isInverted` set, the same call drives the paddle the other way.
+    def on_motor_lock(self):
+        self.set_drive(-1 if self.motor_inverted() else 1)
+
+    def on_motor_unlock(self):
+        self.set_drive(1 if self.motor_inverted() else -1)
+
+    def on_motor_clear(self):
+        self.set_drive(0)
+
+    def on_ledc_write(self):
+        duty = reg("a3")
+        if duty != self.backlight:
+            self.backlight = duty
+            self.emit("l", self.tick(), duty=duty)
+        return True
+
+    def on_current(self):
+        return float_bits(self.current_ma(self.tick()))
+
+    def on_bus_voltage(self):
+        return float_bits(BUS_VOLTS + self.noise(3) / 100.0)
+
+    def on_image_hash(self):
+        """bootloader_sha256_flash_contents(offset, len, digest) for the running app image:
+        answer with the digest the emulator computed from the same bytes."""
+        app = self.options.get("app")
+        if not app or reg("a2") != app["offset"] or reg("a3") != app["len"]:
+            return None                       # another region: let the firmware hash it
+        out = reg("a4")
+        gdb.selected_inferior().write_memory(out, bytes.fromhex(app["sha256"]))
+        self.image_hashes += 1
+        return 0
+
+    def on_power(self):
+        return float_bits(BUS_VOLTS * self.current_ma(self.tick()))
+
+    def on_digital_read(self):
+        pin = reg("a2") & 0xFF
+        now = self.manage()
+
+        if pin == PIN_ENTER:
+            return 0 if self.button else 1
+        if pin == PIN_BACK:
+            return 0 if self.back else 1
+        if pin in PIN_TMR:
+            self.advance_paddle(now)
+            return 0 if self.paddle >= TMR_THRESHOLDS[PIN_TMR.index(pin)] else 1
+        if pin in PIN_HALL:
+            return 0 if self.backplate else 1
+        if pin == PIN_USB:
+            return self.usb
+        if pin == PIN_POWER_SWITCH:
+            return 1
+        return 0
+
+    # -- the periodic work, driven by the firmware's own GPIO reads ----------
+    def manage(self):
+        now = self.tick()
+        if now == self.last_now:
+            return now
+        if now + 1000 < self.last_now:
+            # The tick went back: the firmware restarted without esp_restart (a reset).
+            self.note_restart("the tick counter went back")
+            return now
+        self.last_now = now
+        self.advance_paddle(now)
+        self.record_paddle(now)
+        self.sample(now)
+        for fn in self.manage_fns:
+            fn(now)
+        self.script.step(self, now)
+        if self.end_tick and now >= self.end_tick:
+            self.end("firmware time limit")
+        wall = time.time()
+        if self.wall_deadline and wall > self.wall_deadline:
+            self.end("wall time limit")
+        if wall - self.speed_wall >= 1.0:
+            self.emit("v", now, wall=round(wall - self.wall_start, 1),
+                      speed=round((now - self.speed_tick) / (wall - self.speed_wall)))
+            self.speed_wall, self.speed_tick = wall, now
+        return now
+
+    def note_restart(self, why, bt=None):
+        self.restarts += 1
+        self.restart_bt = bt or []
+        self.emit("e", self.last_now, msg="firmware restarted", why=why, by=(bt or [])[:6])
+        print(f"[world] firmware restarted at {self.last_now} ms ({why})", flush=True)
+        self.script.milestone(self, "restart")
+        self.end("firmware restarted")
+
+    def on_restart(self):
+        bt = []
+        try:
+            f = gdb.newest_frame().older()
+            while f is not None and len(bt) < 8:
+                bt.append(f.name() or hex(f.pc()))
+                f = f.older()
+        except gdb.error:
+            pass
+        try:
+            self.last_now = self.tick()
+        except gdb.error:
+            pass
+        self.note_restart("esp_restart", bt)
+        return None
+
+    # -- recording -----------------------------------------------------------
+    def record_paddle(self, now, force=False):
+        moving = self.drive != 0
+        state = (round(self.paddle, 3), self.drive, self.stalled)
+        due = now - self.last_paddle_t >= (20 if moving else 1000)
+        if force or (due and (state != self.last_paddle or now - self.last_paddle_t >= 5000)):
+            ma = QUIESCENT_MA + ((STALL_MA if self.stalled else MOVING_MA) if self.drive else 0)
+            self.emit("p", now, x=state[0], drive=self.drive, ma=round(ma, 1))
+            self.last_paddle, self.last_paddle_t = state, now
+        sensors = (tuple(self.tmr()), (self.backplate, self.backplate))
+        if sensors != self.last_sensors:
+            self.last_sensors = sensors
+            self.emit("g", now, tmr=list(sensors[0]), hall=list(sensors[1]))
+
+    def sample(self, now):
+        if now - self.last_ram_t >= 250:
+            self.last_ram_t = now
+            self.sample_ram(now)
+
+    def sample_ram(self, now):
+        if now - self.heaps_at > 5000:
+            self.heaps_at = now
+            heaps, psram = [], []
+            node = gdb.parse_and_eval("registered_heaps")["slh_first"]
+            while int(node) != 0:
+                h = node.dereference()
+                caps = [int(h["caps"][i]) for i in range(3)]
+                u = caps[0] | caps[1] | caps[2]
+                if int(h["heap"]) != 0:
+                    if u & MALLOC_CAP_INTERNAL and u & MALLOC_CAP_8BIT:
+                        heaps.append(int(h["heap"]))
+                    elif u & MALLOC_CAP_SPIRAM:
+                        psram.append(int(h["heap"]))
+                node = h["next"]["sle_next"]
+            self.heaps, self.psram_heaps = heaps, psram
+        info_t = gdb.lookup_type("struct multi_heap_info").pointer()
+
+        def total(handles):
+            free = low = 0
+            for handle in handles:
+                # struct multi_heap_info: lock, free_bytes, minimum_free_bytes, ...
+                info = gdb.Value(handle).cast(info_t)
+                free += int(info["free_bytes"])
+                low += int(info["minimum_free_bytes"])
+            return free, low
+
+        # `low` is the heaps' own low-water mark (what heap_caps_get_minimum_free_size returns):
+        # a dip between two samples is in it, which the 4 Hz `free` values can miss.
+        free, low = total(self.heaps)
+        rec = {"free": free, "low": low}
+        if self.psram_heaps:
+            rec["psram"], rec["psram_low"] = total(self.psram_heaps)
+        self.emit("r", now, **rec)
+
+
+W = None
+
+
+def install(out_dir, script, end_tick, stub_specs, wall_s=0, sink=None, options=None):
+    """stub_specs: the plain early-return stubs, [(function, return value or None)].
+
+    Returns the world, the stubs and the milestone labels that could not be
+    placed (their function is not in this build).
+    """
+    global W
+    W = World(out_dir, script, end_tick, wall_s, sink, options)
+    # Code patches would be cheaper than breakpoints, but QEMU ignores debugger
+    # writes to flash-mapped code, so constant stubs stay breakpoints.
+    stubs = []
+    for spec, value in stub_specs:
+        if spec in REPLACED:
+            continue
+        try:
+            stubs.append(SetOnEntry(spec, value["set"]) if isinstance(value, dict)
+                         else EarlyReturn(spec, value))
+        except gdb.error as e:
+            print(f"[world] no stub for {spec}: {e}", flush=True)
+
+    def returning(spec, fn):
+        start, rets = find_returns(spec)
+        return Hook(start + 3, fn, ret_addr=rets[-1], name=spec)
+
+    returning("__digitalRead", W.on_digital_read)
+    for spec, fn in (("Motor::lock", W.on_motor_lock), ("Motor::unlock", W.on_motor_unlock),
+                     ("Motor::clear", W.on_motor_clear)):
+        Hook(entry_of(spec) + 3, fn, name=spec)
+    returning("ledcWrite", W.on_ledc_write)
+    try:
+        returning("bootloader_sha256_flash_contents", W.on_image_hash)
+    except gdb.error as e:
+        print(f"[world] no image hash hook: {e}", flush=True)
+    returning("Adafruit_INA219::getCurrent_mA", W.on_current)
+    returning("Adafruit_INA219::getBusVoltage_V", W.on_bus_voltage)
+    returning("Adafruit_INA219::getPower_mW", W.on_power)
+    Hook(addr_of("esp_restart") + 3, W.on_restart, name="esp_restart")       # noreturn: it has no retw
+    missing = []
+    for spec, label in script.milestones:
+        try:
+            addr = entry_of(spec)
+        except (gdb.error, AttributeError):
+            missing.append(label)
+            continue
+        Hook(addr + 3, (lambda lab: lambda: script.milestone(W, lab))(label), name=f"milestone {label}")
+    return W, stubs, missing

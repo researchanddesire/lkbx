@@ -1,0 +1,147 @@
+# Lockbox emulator runs
+
+Build any commit of the Lockbox firmware, boot its unchanged `staging-r8` image under Espressif's
+QEMU (`-M esp32s3`), play a scenario against a modelled box, and keep the result as a run file
+(`*.radrun.json`, schema `rad-run/1`) that can be checked, compared and replayed. The
+`Emulator runs` workflow does this for every pull request that touches the firmware or this folder.
+
+Nothing in `software/firmware/` is changed or built differently for the emulator. Everything that
+stands in for hardware is a debugger breakpoint (`stubs-lkbx.json`, `gdbside/`) or a QEMU option.
+
+```bash
+python -m pip install --require-hashes --only-binary :all: -r .github/requirements/platformio.txt   # if `pio` is missing
+bash software/scripts/emulator/setup.sh                 # QEMU 9.2.2 + Xtensa GDB, sha256-checked
+python3 software/scripts/emulator/lkbx_emu.py doctor
+python3 software/scripts/emulator/lkbx_emu.py build --ref origin/staging
+python3 software/scripts/emulator/lkbx_emu.py run --ref origin/staging --scenario timer-lock --out /tmp/runs
+python3 software/scripts/emulator/lkbx_emu.py check /tmp/runs
+```
+
+Builds, tools and raw run folders live under `~/.cache/lkbx-emulator` (`LKBX_EMU_HOME`), never in
+the repository. Never commit or upload an ELF, a flash image or `serial.log`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `doctor` | which tools are installed |
+| `build --ref <ref>` | PlatformIO build of `staging-r8` in a worktree (`-j 2`), the 16 MB flash image, then the primed image |
+| `run --ref <ref> --scenario <id or file> --out <dir>` | play a scenario, write `<id>.radrun.json` (`--gzip`: `.gz`) and `index.json`. Exit 0 pass, 1 fail, 2 incomplete |
+| `check <files or folders>` | schema, size, forbidden content and credential scan; `--strict` also fails on a verdict other than pass |
+| `compare <A> <B>` | summary differences of two runs as a Markdown table |
+| `summary <folder> [--base <folder>]` | the table the workflow writes |
+| `index <folder>` | rewrite `index.json` (`rad-run-index/1`) |
+| `fetch-base --branch staging --out <dir>` | a branch's newest `emulator-runs-*` artifact |
+
+## How the box is booted
+
+| Part | In the emulator | Where |
+|---|---|---|
+| CPU, ROM, flash, eFuse, timers, UART, SHA/AES/RSA/HMAC, RNG | Espressif QEMU 9.2.2, `-M esp32s3`, instruction-counted clock (`-icount shift=3`) | `emulator.py` |
+| Console | all of the firmware's logs (ESP-IDF, Arduino, `LKBX_HEALTH`) arrive on UART0, kept as `serial.log` in the raw folder | |
+| PSRAM, 8 MB octal (R8) | QEMU's octal PSRAM model crashes QEMU on the first flash page program, so the machine runs its quad model (`-m 8M`) and the octal driver's set-up is replaced: `psram_enable` returns 0 and `psram_get_size` the R8's size. The firmware's own memory test and its 64 KB write/read check then pass on the modelled RAM | `stubs-lkbx.json` |
+| Flash reads | QEMU's flash answers a quad I/O read two bytes late (NVS then looks corrupt and is erased on every start). The flash driver is told to use fast read before it probes the chip; same data, one line | `stubs-lkbx.json` (`set`) |
+| App image hash | hashing the 4 MB image through QEMU's flash mapping takes minutes and the firmware does it several times at boot. The world answers `bootloader_sha256_flash_contents` for the running image with the digest it computed from the same bytes and checked against the image's appended SHA-256 | `emulator.py`, `gdbside/world.py` |
+| Sketch MD5 | `EspClass::getSketchSize` returns 0, so the MD5 the firmware logs is the MD5 of no data (reading the image back over SPI takes over an hour) | `stubs-lkbx.json` |
+| Backlight (LEDC) | `ledcSetup`, `ledcAttachPin` return; `ledcWrite` records the duty | |
+| Display (ST7789 on SPI2) | not modelled: the firmware draws into nothing. Pages are known by milestones (the functions that draw them), not by pixels | |
+| INA219 (I2C) | `begin` succeeds; current, bus voltage and power come from the motor model (9 mA idle, +32 mA moving, +190 mA against the stop) | `gdbside/world.py` |
+| Motor and paddle | `Motor::lock`, `Motor::unlock`, `Motor::clear` drive a paddle that takes 350 ms end to end | `gdbside/world.py` |
+| TMR 1-3, hall 1-2, USB detect, Enter, Back | `digitalRead` answers from the model: the TMR sensors trip at 80, 85 and 90 % of travel, the backplate is on, USB power is present | `gdbside/world.py` |
+| Dial | its counter is written, four counts per detent | `gdbside/world.py` |
+| Bluetooth | the controller is replaced by a small HCI responder; NimBLE starts and advertises to nobody | `gdbside/fake_hci.py` |
+| Wi-Fi | `esp_wifi_start` returns without a radio. The box has no saved network and no network: it never reaches the dashboard, the broker or the update check | |
+| Watchdogs | disabled in QEMU (`wdt_disable`); a watchdog or brownout line in the log is still a finding | |
+| eFuse | a blank 1 KB file, new for every run: the MAC reads zero, no device key is burned, nothing persists | |
+
+First setup is played, not skipped: `build` boots the blank image through calibration (Enter, the
+motor finds its direction, the firmware restarts), then through onboarding (Back on the welcome
+page, Enter on the Wi-Fi setup page) and keeps the flash as the primed image. Scenarios start from
+it unless they say `"boot": {"primed": false}`. A box without a saved network stops at the Wi-Fi
+setup page on every start, so every scenario presses Enter there first.
+
+## Scenarios
+
+| Id | What it plays | What a pass shows |
+|---|---|---|
+| `boot-home` | start, Enter on the Wi-Fi setup page, 75 s on the home menu | the image boots to its home menu offline with no panic, restart or failed internal allocation |
+| `timer-lock` | home menu, timer page, dial to the shortest timer (30 s), Enter | the local timer is stored, the motor drives the paddle to locked, two of three TMR sensors agree, the countdown runs and the box opens again at the deadline and returns to the menu |
+| `first-boot` | blank flash: calibration page, Enter, motor calibration | calibration is stored and the firmware restarts exactly once |
+| `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
+
+### Write a scenario
+
+```json
+{
+  "schema": "rad-scenario/1", "id": "my-test", "name": "My test",
+  "limits": {"firmware_ms": 120000, "wall_s": 1800},
+  "expect": {"restarts": 0, "milestones": ["menu"], "ram_free_min_at_least": 30000},
+  "steps": [
+    {"after": "wifi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "chapter": "Home", "do": [{"at": 5000, "end": true}]}
+  ]
+}
+```
+
+A step waits for a milestone (`after`; `nth`, `timeout_ms`), then runs its actions `at` milliseconds
+of firmware time later: `press` (held ms; `which`: `enter` or `back`; `times`, `gap_ms`;
+`retry_until` repeats a press the firmware did not take, as the first press after 30 s idle only
+wakes the screen), `encoder` (counts) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`,
+`usb`, `end`. `label` puts an event into the run, `chapter` a chapter. Milestones: `hello`,
+`calibration`, `motor calibration`, `welcome`, `wifi setup`, `menu`, `timer page`, `locking`,
+`locked`, `ready to unlock`, `lock menu`, `motor lock`, `motor unlock`, `restart`; a scenario can
+add its own with `"milestones": [{"symbol": "LKBX::drawSettings", "label": "settings"}]`.
+`"world"` sets the model: `{"paddle": "locked", "backplate": 0, "usb": 0, "expect_restart": true}`.
+
+## Verdict
+
+`fail` when any of these is seen:
+
+- the panic handler is entered, or the log holds a panic, abort, assert, stack overflow or heap
+  corruption line;
+- a watchdog or brownout line;
+- a restart count other than the scenario's `expect.restarts` (0 unless it says so);
+- a failed allocation or task creation that had to come from internal RAM, seen by the recorder
+  (`heap_caps_alloc_failed`, `xTaskCreate*` returning an error) or counted by the firmware's own
+  `MemoryDiagnostics` line; a failed PSRAM request is not counted, as in `services/memoryWatch`;
+- `Error create mqtt task` or another task-creation failure line;
+- the scenario reached its end without one of `expect.milestones`;
+- an `expect` such as `ram_free_min_at_least` is not met.
+
+`incomplete` when the scenario did not reach its end and there is no finding (a limit, a press that
+was never taken); the workflow treats it as not passed. `pass` otherwise. `check` separately refuses
+a run file with the wrong schema or product, missing keys, more than 8 MB, a private key, a URL with
+credentials, ELF data, or a value of a credential build flag from `platformio.ini`.
+
+The built-in scenarios carry no RAM floor yet: a floor needs a few runs on the CI runner first (see
+the measured figures in the pull request), and it must then sit below them with a margin, never be
+lowered to let a failing run through.
+
+## Run files
+
+`rad-run/1`, shared with the other R+D products' emulators: `schema`, `product` (`lkbx`), `variant`
+(`r8`), `source`, `scenario`, `emulator`, `mode`, `created`, `summary`, and the recorded data
+`log`, `health`, `heap`, `heap_total`, `failures`, `chapters`, `events`, `tasks`, `grid`, `settings`,
+`enc`, `button`, `start`, `end`, `meta`. All times are firmware milliseconds.
+
+- `summary`: `duration_ms`, `ram_free_min`, `ram_largest_min`, `ram_min_since_boot`,
+  `psram_free_min`, `failed_allocs`, `restarts`, `panics`, `milestones`, `stack_peaks`, `verdict`,
+  `notes`.
+- `health`: `[t, free, largest block, lowest ever]` from the firmware's `MemoryDiagnostics` line. An
+  offline box did not print it in 84 s on the menu, so today's runs carry none and
+  `ram_min_since_boot` is empty.
+- Lockbox keys: `motor` `{t, x, drive, ma}` (paddle position 0 open to 1 locked, drive -1/0/1,
+  modelled current), `sensors` `[t, tmr1, tmr2, tmr3, hall1, hall2]` (pin levels),
+  `inputs` `[t, name, value]`, `backlight` `[t, duty]`, `ram` `[t, free internal]`,
+  `psram` `[t, free PSRAM]`.
+- `settings` is empty and there is no `screen` key: the display is not captured yet.
+
+## Limits
+
+- Emulator figures compare two builds of the firmware. They are not what a box reports: there is no
+  Wi-Fi association, TLS session, MQTT client or display traffic, and those are where a real R8 runs
+  out of internal RAM. Confirm on the Test Rig before quoting a figure as fact.
+- Speed: about 300 to 450 firmware milliseconds per wall second with the scenario's hooks.
+- R2 (`staging-r2`, 2 MB quad PSRAM) is wired in (`--env staging-r2`) but has not been run.
+- `Dockerfile` holds the same tools for machines that are not Linux x86_64; no workflow builds it yet.
+- No live mode and no screen capture yet; the OSSM tooling has both.
