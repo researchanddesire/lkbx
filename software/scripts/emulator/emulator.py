@@ -215,7 +215,7 @@ class Session:
 
     def start(self):
         os.makedirs(self.out, exist_ok=True)
-        for name in ("world.jsonl", "tasks.jsonl", "symbols.json", "result.json", "serial.log"):
+        for name in ("world.jsonl", "tasks.jsonl", "symbols.json", "result.json", "serial.log", "usb.jsonl"):
             path = os.path.join(self.out, name)
             if os.path.exists(path):
                 os.remove(path)
