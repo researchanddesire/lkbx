@@ -6,7 +6,7 @@
   "boot": {"primed": false},
   "world": {"expect_restart": true},
   "limits": {"firmware_ms": 40000, "wall_s": 900},
-  "expect": {"restarts": 1, "milestones": ["hello", "calibration", "motor calibration", "motor lock", "motor unlock", "restart"]},
+  "expect": {"restarts": 1, "milestones": ["hello", "calibration", "motor calibration", "motor lock", "motor unlock"]},
   "steps": [
     {"after": "calibration", "chapter": "Calibration", "do": [{"at": 1500, "press": 700, "label": "enter pressed"}]},
     {"after": "motor calibration", "chapter": "Motor"},
