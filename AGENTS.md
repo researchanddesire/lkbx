@@ -470,6 +470,14 @@ When editing any `hardware/<product>/bom.csv`, follow the RAD BOM standard (fixe
 - Host values (Wi-Fi profile, adapter, extra rules, expendable programs) live only in `C:\rad-hil\rig-health\config.json` on the rig. Set `maintenance.flag` there while working on the rig's network or disks and remove it afterwards.
 - A rig that "dropped off Wi-Fi" may have stopped altogether: read `state\events.jsonl` and the System event log (Kernel-Power 41, BugCheck 1001) before blaming the network. `README.md` there lists what to check.
 
+## Emulator runs
+
+- `software/scripts/emulator/` boots the unchanged `staging-r8` image under Espressif's QEMU (`-M esp32s3`) with a modelled motor, paddle, TMR and hall sensors, INA219, dial and buttons, plays a scenario and writes a run file (`*.radrun.json`, `rad-run/1`). Use the `$emulator-runs` skill; `software/scripts/emulator/README.md` is the reference.
+- The `Emulator runs` workflow runs `boot-home`, `timer-lock` and `first-boot` on pull requests and pushes that touch the firmware or the tooling, and uploads `emulator-runs-<sha>`. It uses no secrets, gives the emulated box no network, takes no Test Rig turn and is not a required check.
+- Never change `software/firmware/` to make a run work: stand-ins are debugger-side (`stubs-lkbx.json`, `gdbside/`). Never commit or upload an ELF, a flash image or a raw serial log.
+- Three things about QEMU's ESP32-S3 that the tooling works around, each listed with its stand-in in `stubs-lkbx.json`: its octal PSRAM model crashes on a flash write (the quad model runs instead), a quad I/O flash read comes back two bytes late (NVS then looks corrupt and is erased at every start, so the driver is set to fast read), and hashing the app image through the flash mapping takes minutes (the world answers with the digest of the same bytes).
+- Emulator figures compare builds; they are not rig figures. There is no Wi-Fi association, TLS, MQTT or display traffic in a run, which is where R8 runs short of internal RAM. Never lower a floor in a scenario's `expect` to make a failing run pass.
+
 ## Development display capture
 
 - Development builds expose the read-only USB `screen` command; staging and production omit it.

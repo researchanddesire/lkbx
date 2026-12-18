@@ -1,0 +1,15 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "first-boot",
+  "name": "First boot: calibration",
+  "description": "A new box with empty flash: the calibration page, Enter pressed, the motor drives the paddle to locked and back to find its direction, the result is stored and the firmware restarts itself once.",
+  "boot": {"primed": false},
+  "world": {"expect_restart": true},
+  "limits": {"firmware_ms": 40000, "wall_s": 900},
+  "expect": {"restarts": 1, "milestones": ["hello", "calibration", "motor calibration", "motor lock", "motor unlock", "restart"]},
+  "steps": [
+    {"after": "calibration", "chapter": "Calibration", "do": [{"at": 1500, "press": 700, "label": "enter pressed"}]},
+    {"after": "motor calibration", "chapter": "Motor"},
+    {"after": "restart", "chapter": "Restart", "do": [{"at": 0, "end": true}]}
+  ]
+}
