@@ -117,7 +117,7 @@ def build(ref="HEAD", env=DEFAULT_ENV, jobs=2, repo=None, source=None, ref_name=
     write the build folder. Returns its path."""
     tools = emulator.find_tools()
     if not tools["pio"]:
-        raise BuildError("PlatformIO (pio) was not found; pip install platformio==6.2.0 or set PIO")
+        raise BuildError("PlatformIO (pio) was not found; install it from .github/requirements/platformio.txt or set PIO")
     repo = repo or repo_root(source)
     if source:
         src = os.path.abspath(source)

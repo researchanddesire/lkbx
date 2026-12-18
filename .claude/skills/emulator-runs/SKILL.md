@@ -34,7 +34,7 @@ order.
 ## 1. Install (once per machine)
 
 ```bash
-pip install platformio==6.2.0                      # if `pio` is missing
+python -m pip install --require-hashes --only-binary :all: -r .github/requirements/platformio.txt   # if `pio` is missing
 bash software/scripts/emulator/setup.sh            # QEMU + Xtensa GDB, sha256-checked
 python3 software/scripts/emulator/lkbx_emu.py doctor
 ```

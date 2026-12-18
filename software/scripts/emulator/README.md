@@ -9,7 +9,7 @@ Nothing in `software/firmware/` is changed or built differently for the emulator
 stands in for hardware is a debugger breakpoint (`stubs-lkbx.json`, `gdbside/`) or a QEMU option.
 
 ```bash
-pip install platformio==6.2.0                           # if `pio` is missing
+python -m pip install --require-hashes --only-binary :all: -r .github/requirements/platformio.txt   # if `pio` is missing
 bash software/scripts/emulator/setup.sh                 # QEMU 9.2.2 + Xtensa GDB, sha256-checked
 python3 software/scripts/emulator/lkbx_emu.py doctor
 python3 software/scripts/emulator/lkbx_emu.py build --ref origin/staging
@@ -64,7 +64,7 @@ setup page on every start, so every scenario presses Enter there first.
 
 | Id | What it plays | What a pass shows |
 |---|---|---|
-| `boot-home` | start, Enter on the Wi-Fi setup page, 75 s on the home menu | the image boots to its home menu offline with no panic, restart or failed internal allocation, and the firmware's own once-a-minute memory line is in the run |
+| `boot-home` | start, Enter on the Wi-Fi setup page, 75 s on the home menu | the image boots to its home menu offline with no panic, restart or failed internal allocation |
 | `timer-lock` | home menu, timer page, dial to the shortest timer (30 s), Enter | the local timer is stored, the motor drives the paddle to locked, two of three TMR sensors agree, the countdown runs and the box opens again at the deadline and returns to the menu |
 | `first-boot` | blank flash: calibration page, Enter, motor calibration | calibration is stored and the firmware restarts exactly once |
 | `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
@@ -127,7 +127,9 @@ lowered to let a failing run through.
 - `summary`: `duration_ms`, `ram_free_min`, `ram_largest_min`, `ram_min_since_boot`,
   `psram_free_min`, `failed_allocs`, `restarts`, `panics`, `milestones`, `stack_peaks`, `verdict`,
   `notes`.
-- `health`: `[t, free, largest block, lowest ever]` from the firmware's `MemoryDiagnostics` line.
+- `health`: `[t, free, largest block, lowest ever]` from the firmware's `MemoryDiagnostics` line. An
+  offline box did not print it in 84 s on the menu, so today's runs carry none and
+  `ram_min_since_boot` is empty.
 - Lockbox keys: `motor` `{t, x, drive, ma}` (paddle position 0 open to 1 locked, drive -1/0/1,
   modelled current), `sensors` `[t, tmr1, tmr2, tmr3, hall1, hall2]` (pin levels),
   `inputs` `[t, name, value]`, `backlight` `[t, duty]`, `ram` `[t, free internal]`,
