@@ -34,6 +34,7 @@
 #include "tasks/TaskStart.h"
 #include "ui/lockedPage.h"
 #include "ui/setupHints.h"
+#include "utils/bootStep.h"
 #include "utils/breakTiming.h"
 #include "utils/chasterAsk.h"
 #include "utils/countdownWatch.h"
@@ -167,6 +168,13 @@ class LKBX {
     static void updateTask(void *pvParameters);
     void startWifiConnection();
     void startMqttConnection();
+    // The steps of a start get their tasks from the delay task, a moment
+    // after the page that needs one asked for it, so that the step before
+    // has given its stack back (utils/bootStep.h, LKBX.cpp).
+    bootStep::Handover bootHandover;
+    void serviceBootSteps();
+    bool wantsBootStep(bootStep::Step step) const;
+    void startBootStep(bootStep::Step step);
     static void startMqttConnectionTask(void *pvParameters);
     static void runMqttConnection(LKBX *plkbx);
     void calibrate();
@@ -219,8 +227,13 @@ class LKBX {
                 if (o.lockMenuNeedsCountdown()) o.startUnlockTimer();
             };
             auto startUpdate = [](LKBX &o) { o.startUpdate(); };
-            auto startWifiConnection = [](LKBX &o) { o.startWifiConnection(); };
-            auto startMqttConnection = [](LKBX &o) { o.startMqttConnection(); };
+            // Every step of a start asks for its task here; the delay task
+            // starts it (LKBX::serviceBootSteps, utils/bootStep.h).
+            auto askBootStep = [](bootStep::Step step) {
+                return [step](LKBX &o) { o.bootHandover.ask(step, millis()); };
+            };
+            auto startWifiConnection = askBootStep(bootStep::Step::WIFI_CONNECT);
+            auto startMqttConnection = askBootStep(bootStep::Step::MQTT_CONNECT);
             auto startBreakPreflight = [](LKBX &o) { o.startBreakPreflight(); };
             auto startBreakTimer = [](LKBX &o) { o.startBreakTimer(); };
             // Most paths into a break send no message (server or reconnect
@@ -670,68 +683,27 @@ class LKBX {
                 esp_restart();
             };
 
-            // A boot step whose task cannot be created must not hold the box
-            // on the loading page: a locked box that restarts has to reach its
-            // locked page. The delay task reports such a step as done instead,
+            // The other steps of a start. A step whose task cannot be created
+            // must not hold the box on the loading page: a locked box that
+            // restarts has to reach its locked page. LKBX::startBootStep
+            // reports such a step as done through the delay task instead,
             // which is how each of these steps ends when the box is offline.
-            auto checkWifi = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating check wifi task");
-                if (!startTaskWithRetry(o.checkWifiTask, Tasks::checkWifi, &o,
-                                        &TaskHandles::checkWifi)) {
-                    delayTimeout = 100;
-                }
-            };
+            auto checkWifi = askBootStep(bootStep::Step::WIFI_CHECK);
 
             // Async update check for onboarding flow.
             // Skips if offline, otherwise checks for major/minor version bumps.
-            auto checkForUpdates = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating check for updates task");
-                if (!startTaskWithRetry(o.checkForUpdatesTask,
-                                        Tasks::checkUpdates, &o,
-                                        &TaskHandles::checkUpdates)) {
-                    delayTimeout = 100;
-                }
-            };
+            auto checkForUpdates = askBootStep(bootStep::Step::UPDATE_CHECK);
 
             // One-shot pairing check. Reuses MQTT auth status when available.
-            auto startPairingCheck = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating pairing check task");
-                if (!startTaskWithRetry(o.startPairingCheckTask,
-                                        Tasks::pairingCheck, &o,
-                                        &TaskHandles::pairingCheck)) {
-                    delayTimeout = 100;
-                }
-            };
+            auto startPairingCheck = askBootStep(bootStep::Step::PAIRING_CHECK);
 
             // Pull current lock state during onboarding and route to
             // locking/home based on server response.
-            auto syncLockStateOnBoot = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG,
-                         "Creating sync lock state on boot task");
-                if (!startTaskWithRetry(o.syncLockStateOnBootTask,
-                                        Tasks::syncLockState, &o,
-                                        &TaskHandles::syncLockState)) {
-                    // No memory for the task: carry on as after a failed pull,
-                    // through the delay task, instead of waiting here forever.
-                    bootHttpDone = true;
-                    delayTimeout = 1000;
-                }
-            };
+            auto syncLockStateOnBoot = askBootStep(bootStep::Step::SESSION_SYNC);
 
-            // Synchronously sync the clock during boot when it's unset and
-            // we're online, so downstream lock-timer comparisons use a valid
-            // clock.
-            auto syncClockOnBoot = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating sync clock on boot task");
-                if (!startTaskWithRetry(o.syncClockOnBootTask, Tasks::syncClock,
-                                        &o, &TaskHandles::syncClock)) {
-                    // Offline, a clock kept through sleep or a restart
-                    // still counts, as it does in the task. Online the clock stays unverified; a held
-                    // LOCKED report retries the sync (startClockRetry).
-                    if (isOffline() && isWallClockSet()) isTimeSynced = true;
-                    delayTimeout = 100;
-                }
-            };
+            // Sync the clock during boot when it's unset and we're online, so
+            // downstream lock-timer comparisons use a valid clock.
+            auto syncClockOnBoot = askBootStep(bootStep::Step::CLOCK_SYNC);
 
             // With a hidden timer the Sleep item must behave the same at any
             // time, or it would say the end is near.

@@ -166,6 +166,107 @@ void LKBX::drawHello() {
     }
 }
 
+// A boot step's task is started here, on the delay task, a moment after its
+// page asked for it: the step before has ended by then and its stack is free
+// again (utils/bootStep.h). A page the box has left since does not get its
+// task: the step's Done would arrive on another page.
+void LKBX::serviceBootSteps() {
+    const bootStep::Step step = bootHandover.take(millis());
+    if (step == bootStep::Step::NONE) return;
+    if (!wantsBootStep(step)) {
+        ESP_LOGW(BOOT_TAG, "Boot step %d not started: its page was left",
+                 static_cast<int>(step));
+        return;
+    }
+    startBootStep(step);
+}
+
+bool LKBX::wantsBootStep(bootStep::Step step) const {
+    using bootStep::Step;
+    switch (step) {
+        case Step::WIFI_CHECK:
+            return sm->is("init.preflight.wifiCheck"_s);
+        case Step::WIFI_CONNECT:
+            return sm->is("init.preflight.wifiConnecting"_s);
+        case Step::UPDATE_CHECK:
+            return sm->is("init.preflight.updateCheck"_s);
+        case Step::CLOCK_SYNC:
+            return sm->is("init.preflight.datetimeSync"_s);
+        case Step::MQTT_CONNECT:
+            return sm->is("init.preflight.mqttConnecting"_s);
+        case Step::PAIRING_CHECK:
+            return sm->is("init.preflight.pairingCheck"_s);
+        case Step::SESSION_SYNC:
+            return sm->is("init.preflight.syncLockState"_s);
+        case Step::NONE:
+            break;
+    }
+    return false;
+}
+
+// A step whose task cannot be created must not hold the box on the loading
+// page: a locked box that restarts has to reach its locked page. Such a step
+// is reported as done through the delay task (delayTimeout), which is how
+// each of these steps ends when the box is offline; the Wi-Fi and sign-in
+// steps report the error their pages know.
+void LKBX::startBootStep(bootStep::Step step) {
+    using bootStep::Step;
+    switch (step) {
+        case Step::WIFI_CHECK:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating check wifi task");
+            if (!startTaskWithRetry(checkWifiTask, Tasks::checkWifi, this,
+                                    &TaskHandles::checkWifi)) {
+                delayTimeout = 100;
+            }
+            break;
+        case Step::WIFI_CONNECT:
+            startWifiConnection();
+            break;
+        case Step::UPDATE_CHECK:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating check for updates task");
+            if (!startTaskWithRetry(checkForUpdatesTask, Tasks::checkUpdates,
+                                    this, &TaskHandles::checkUpdates)) {
+                delayTimeout = 100;
+            }
+            break;
+        case Step::CLOCK_SYNC:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating sync clock on boot task");
+            if (!startTaskWithRetry(syncClockOnBootTask, Tasks::syncClock,
+                                    this, &TaskHandles::syncClock)) {
+                // Offline, a clock kept through sleep or a restart still
+                // counts, as it does in the task. Online the clock stays
+                // unverified; a held LOCKED report retries the sync
+                // (startClockRetry).
+                if (isOffline() && isWallClockSet()) isTimeSynced = true;
+                delayTimeout = 100;
+            }
+            break;
+        case Step::MQTT_CONNECT:
+            startMqttConnection();
+            break;
+        case Step::PAIRING_CHECK:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating pairing check task");
+            if (!startTaskWithRetry(startPairingCheckTask, Tasks::pairingCheck,
+                                    this, &TaskHandles::pairingCheck)) {
+                delayTimeout = 100;
+            }
+            break;
+        case Step::SESSION_SYNC:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating sync lock state on boot task");
+            if (!startTaskWithRetry(syncLockStateOnBootTask,
+                                    Tasks::syncLockState, this,
+                                    &TaskHandles::syncLockState)) {
+                // No memory for the task: carry on as after a failed pull,
+                // through the delay task, instead of waiting here forever.
+                bootHttpDone = true;
+                delayTimeout = 1000;
+            }
+            break;
+        case Step::NONE:
+            break;
+    }
+}
+
 void LKBX::delayTask(void *pvParameters) {
     LKBX *plkbx = (LKBX *)pvParameters;
     long lastLoopTime = millis();
@@ -182,6 +283,9 @@ void LKBX::delayTask(void *pvParameters) {
                 plkbx->sm->process_event(Done{});
             }
         }
+
+        // The task of the boot step a page asked for.
+        plkbx->serviceBootSteps();
 
         // A Chaster session's question runs here, one step per pass, so
         // asking never depends on memory for a task of its own. So does the
