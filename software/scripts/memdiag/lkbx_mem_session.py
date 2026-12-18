@@ -21,7 +21,8 @@ the samples that follow):
     {"sleep": 60}                       wait, listening
     {"wait_line": "regex", "timeout": 90}   until a log line matches
     {"send": "text"}                    a serial command, for an image with a bench hook
-    {"send": "text", "expect": "regex", "timeout": 10}
+    {"send": "text", "expect": "regex", "timeout": 10, "tries": 3}
+                                        sent again, up to `tries` times, until a line matches
 A step that does not get what it waits for ends the session ("optional": true
 lets it carry on). Leave the box unlocked: end the steps on a wait for the
 state that says so.
@@ -139,10 +140,14 @@ def run_steps(console, steps, stop, say):
             say(f"mark {step['mark']}")
         ok = True
         if 'send' in step:
-            console.drain()
-            console.send(step['send'])
-            if 'expect' in step:
+            for _ in range(step.get('tries', 1)):
+                console.drain()
+                console.send(step['send'])
+                if 'expect' not in step:
+                    break
                 ok = console.wait_for(step['expect'], step.get('timeout', 10), stop)
+                if ok or stop():
+                    break
         elif 'wait_line' in step:
             ok = console.wait_for(step['wait_line'], step.get('timeout', 60), stop)
         if 'sleep' in step:

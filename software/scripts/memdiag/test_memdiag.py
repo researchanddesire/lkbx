@@ -116,6 +116,28 @@ class Session(unittest.TestCase):
         self.assertEqual(console.records[0], {'mark': 'a'})
         self.assertEqual(run_steps(Console(), steps, lambda: True, lambda text: None)[:7], 'stopped')
 
+    def test_a_send_is_repeated_until_it_is_answered(self):
+        class Console:
+            def __init__(self):
+                self.sent = []
+
+            def record(self, entry):
+                pass
+
+            def drain(self):
+                pass
+
+            def send(self, text):
+                self.sent.append(text)
+
+            def wait_for(self, pattern, timeout, stop):
+                return len(self.sent) == 3
+
+        console = Console()
+        steps = [{'send': 'bench-state', 'expect': 'home', 'tries': 5}]
+        self.assertIsNone(run_steps(console, steps, lambda: False, lambda text: None))
+        self.assertEqual(len(console.sent), 3)
+
 
 if __name__ == '__main__':
     unittest.main()
