@@ -15,9 +15,9 @@
 //
 // So the band goes to the screen only when it differs from the one that is
 // there. `fingerprint` stands for a band: its pixels, where it starts and how
-// many rows of it are shown. A page that is drawn again clears the band;
-// the countdown learns that from the display version (freezeDisplayVersion),
-// not from here.
+// many rows of it are shown. A page that is drawn again wipes the band; the
+// countdown learns that from the count of page clears (utils/clearDisplay.h)
+// and from the display version (freezeDisplayVersion), not from here.
 namespace countdownFrame {
 
 // FNV-1a over the rows that are shown, then the band's top and height.
@@ -31,11 +31,13 @@ inline uint32_t fingerprint(const uint8_t *rows, size_t bytes, int top,
     if (rows != nullptr) {
         for (size_t index = 0; index < bytes; index++) mix(rows[index]);
     }
-    for (const int value : {top, height}) {
+    auto mixNumber = [&mix](int value) {
         for (int shift = 0; shift < 32; shift += 8) {
             mix(static_cast<uint8_t>(static_cast<uint32_t>(value) >> shift));
         }
-    }
+    };
+    mixNumber(top);
+    mixNumber(height);
     return hash;
 }
 

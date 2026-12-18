@@ -398,6 +398,9 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
         uint64_t remainingTimeMs = 0;
         // What the band looks like and where it goes.
         uint32_t frame = 0;
+        // Page clears seen when the band was sent (utils/clearDisplay.h): a
+        // page drawn again since then has wiped it, whatever task drew it.
+        uint32_t clears = 0;
         // Only meaningful while frozen. Zero whenever the live countdown is
         // drawn, so leaving the freeze always forces one repaint.
         uint32_t counter = 0;
@@ -714,6 +717,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
                 timeRemainingCanvas.getBuffer(),
                 countdownFrame::rowBytes(Display::WIDTH, shownHeight), y,
                 shownHeight);
+            snapshot.clears = screenClears.load(std::memory_order_relaxed);
             snapshot.counter = freezeDisplayVersion();
             if (freezeShown) {
                 strncpy(snapshot.reason, freezeReason,
@@ -730,6 +734,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
                 nextDisplay.displayElapsedTime &&
             lastFrozenDisplay.remainingTimeMs == nextDisplay.remainingTimeMs &&
             lastFrozenDisplay.frame == nextDisplay.frame &&
+            lastFrozenDisplay.clears == nextDisplay.clears &&
             lastFrozenDisplay.counter == nextDisplay.counter &&
             strcmp(lastFrozenDisplay.reason, nextDisplay.reason) == 0;
 
