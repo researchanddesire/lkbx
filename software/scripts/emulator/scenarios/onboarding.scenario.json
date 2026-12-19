@@ -1,0 +1,14 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "onboarding",
+  "name": "Onboarding to the home menu",
+  "description": "Second start of a calibrated box: Back on the welcome page ends onboarding, Enter on the Wi-Fi setup page carries on without a network, and the box reaches its home menu. Used to prepare the image every other scenario starts from; it expects the flash the first-boot scenario leaves.",
+  "boot": {"primed": false},
+  "limits": {"firmware_ms": 60000, "wall_s": 900},
+  "expect": {"milestones": ["hello", "welcome", "wifi setup", "menu"]},
+  "steps": [
+    {"after": "welcome", "chapter": "Welcome", "do": [{"at": 2000, "press": 150, "which": "back", "label": "back pressed", "retry_until": "wifi setup"}]},
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "chapter": "Home", "do": [{"at": 4000, "end": true}]}
+  ]
+}

@@ -10,6 +10,9 @@ namespace Keys {
     constexpr char base[] = "lockbox";
     constexpr char session[] = "session";
     constexpr char identity[] = "identity";
+    // The Bluetooth event log (services/eventLog, lib/LockboxEventLog): its
+    // head under "head" and one u64 per event under "e00" to "e31".
+    constexpr char events[] = "events";
 
     namespace Identity {
         constexpr char secret[] = "secret";
@@ -34,6 +37,9 @@ namespace Keys {
         constexpr char isLocalPlay[] = "isLocalPlay";
         constexpr char isLocked[] = "isLocked";
         constexpr char isLockTimer[] = "isLockTimer";
+        // The box holds a lock whose check has passed (utils/heldLock.h).
+        // Cleared whenever the paddle is told to open.
+        constexpr char lockHeld[] = "lockHeld";
         constexpr char isEBlocked[] = "isEBlocked";
 
         constexpr char isMotorCalibrated[] = "isMTRCalibrated";

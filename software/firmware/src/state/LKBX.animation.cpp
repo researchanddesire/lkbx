@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "Fonts/FreeSans9pt7b.h"
+#include "constants/menuPalette.h"
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
 #include "ui/loadingSpinner.h"
@@ -26,7 +27,7 @@ namespace {
         uint16_t w = 0;
         uint16_t h = 0;
         display.getTextBounds(word, 0, 0, &x1, &y1, &w, &h);
-        display.setTextColor(Colors::bgGray600);
+        display.setTextColor(MenuPalette::hint);
         display.setCursor((Display::WIDTH - w) / 2, Display::HEIGHT - 12);
         display.print(word);
     }
@@ -63,9 +64,17 @@ void drawLockAnimationTask(void* pvParameters) {
 
     ESP_LOGD(LKBX_TAG, "hueShiftAmount: %d", hueShiftAmount);
 
+    // The unlock at the end of a session's timer leaves the lock and the
+    // local flag stored until its paddle is seen open (utils/naturalUnlock.h).
+    // It is drawn as the unlock it is, as it was while both were cleared
+    // before the motor moved.
+    const bool endingSession =
+        naturalUnlock::tracker.isOpening(lkbx->motor.lockId);
+    if (endingSession) isLocalPlay = false;
+
     // Lock animation plays the frames forwards; unlock plays them in reverse
     // and therefore holds on the first frame instead of the last.
-    const bool animateAsLock = isLocked();
+    const bool animateAsLock = isLocked() && !endingSession;
     const int lastIndex = lock_icons_length - 1;
 
     const ui::FrameSequence sequence = {

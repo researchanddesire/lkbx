@@ -1,0 +1,12 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "boot-home",
+  "name": "Boot to the home menu, offline",
+  "description": "A box that has been set up and has no Wi-Fi network: it starts, stops at the Wi-Fi setup page, Enter carries on, and it sits on its home menu for 75 seconds.",
+  "limits": {"firmware_ms": 110000, "wall_s": 1500},
+  "expect": {"restarts": 0, "milestones": ["hello", "wifi setup", "menu"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "chapter": "Home", "do": [{"at": 75000, "end": true}]}
+  ]
+}

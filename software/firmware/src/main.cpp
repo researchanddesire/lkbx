@@ -71,10 +71,6 @@ __attribute__((weak)) void setup() {
     initIdleTask();
     initActivityLogTask();
 
-#ifdef MEMORY_LOGGING
-    initStackMonitor();
-#endif
-
     ESP_LOGD(MAIN_TAG, "Setup complete");
 };
 

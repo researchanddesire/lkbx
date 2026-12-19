@@ -12,21 +12,28 @@ on:
     types: [bom-schema-update]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Push the sync branch and open its pull request; nothing else.
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      # create-pull-request sets up its own git credentials for its push.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Fetch canonical schema
         run: |
           curl -fsSL \
             https://raw.githubusercontent.com/researchanddesire/dev-docs/main/schemas/bom.schema.json \
             -o .github/workflows/scripts/bom.schema.json
       - name: Open PR if schema changed
-        uses: peter-evans/create-pull-request@v6
+        uses: peter-evans/create-pull-request@c5a7806660adbe173f04e3e038b0ccdcd758773c # v6.1.0
         with:
           branch: chore/sync-bom-schema
           title: 'chore: sync BOM schema from dev-docs'

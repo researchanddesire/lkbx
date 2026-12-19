@@ -31,10 +31,29 @@ ORIGINS = {"main": "https://dashboard.researchanddesire.com",
 RIG_ROUTE = "/api/internal/firmware/v1/rig-queue"
 BENCH_ORIGIN = "http://127.0.0.1:8766"
 IDLE_SECONDS = 15
+RUNNER_SUFFIX = "-lkbx-rig-01"
+
+
+def default_runner(environ=os.environ):
+    """The rig name the dashboard expects, without naming the host here.
+
+    FIRMWARE_VALIDATION_RIG_NAME wins; otherwise the Windows computer name,
+    lowercased, followed by the runner suffix. Empty when neither is known.
+    """
+    configured = environ.get("FIRMWARE_VALIDATION_RIG_NAME", "").strip()
+    if configured:
+        return configured
+    host = environ.get("COMPUTERNAME", "").strip().lower()
+    return host + RUNNER_SUFFIX if host else ""
 # The OSSM answers a HAT setting within a second of its console starting. An armed
 # motor guard (a homing in progress) refuses the write until homing ends.
 HAT_ACK_SECONDS = 15
 HAT_REFUSED_SECONDS = 90
+# A restore of `hat auto` that a release could not finish (its guard latched) is
+# owed until it is done. The worker retries it before claiming work: at once
+# while another run holds the OSSM, and after this long once an attempt failed.
+HAT_RESTORE_RETRY_SECONDS = 15 * 60
+HAT_RESTORE_BUSY = "another run holds the OSSM or the Radar"
 RELEASE_VARIANTS = {"ossm": {"v1": "4mb", "v2": "16mb"}, "radr": {"default": "r8"}}
 PRODUCT_NAMES = {"lkbx": "Lockbox", "dtt": "DTT", "ossm": "OSSM", "radr": "Radar"}
 
@@ -460,6 +479,8 @@ class Worker:
         # ACL-protected directory outside the GitHub runner's writable directories.
         self.state = home / "release-worker" / "current.json"
         self.receipt = home / "release-admission" / "admitted.json"
+        # Present while the OSSM may still have `hat off` stored from a release.
+        self.hat_owed = home / "release-worker" / "hat-restore-owed.json"
 
     def call(self, action, **fields):
         return self.queue.request(RIG_ROUTE, dict(action=action, runner=self.runner, **fields))
@@ -722,6 +743,7 @@ class Worker:
         finally:
             # Also after a failure or a lost lease: PR runs and the next job expect HAT detection.
             restore_error = self.restore_hat(fixture, expected, guard, renew, evidence, log_path)
+            self.note_hat_restore(restore_error, evidence.name)
         outcomes = [outcome for _, _, outcome, _ in results]
         outcome = "failed" if "failed" in outcomes else "blocked" if "blocked" in outcomes else "success"
         checks = [readback_check()]
@@ -747,6 +769,116 @@ class Worker:
             outcome = "blocked" if outcome == "success" else outcome
         cases = [{"name": case.name, "hatMode": case.mode, "outcome": o} for case, _, o, _ in results]
         return outcome, detail, checks, cases
+
+    def note_hat_restore(self, error, source):
+        """Remember a restore that could not be done; forget it once one was."""
+        if error is None:
+            self.hat_owed.unlink(missing_ok=True)
+            return
+        now = time.time()
+        owed = {"since": now, "source": source, "reason": error[:400], "attempts": 0, "retryAt": now}
+        self.hat_owed.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.hat_owed.with_suffix(".tmp")
+        temp.write_text(json.dumps(owed), encoding="utf-8")
+        os.replace(temp, self.hat_owed)
+
+    def service_hat_restore(self, status, targets):
+        """Store `hat auto` on the OSSM when a release could not, before more work is claimed.
+
+        A release whose guard latched parks the OSSM with `hat off` still stored, so
+        every later run would measure it without its HAT. Once the guard is ready
+        again (a person or a PR run cleared it) and nobody holds the OSSM or the
+        Radar, the worker does the restore the release could not. It never clears a
+        latch and never preempts a holder. Returns why it did not, or None.
+        """
+        try:
+            owed = json.loads(self.hat_owed.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            owed = {"since": time.time(), "reason": "unreadable record", "attempts": 0}
+        if time.time() < owed.get("retryAt", 0):
+            return "waiting to retry"
+        try:
+            error = self.restore_owed_hat(status, targets)
+        except (Blocked, EvidenceError, RuntimeError, OSError, ValueError, KeyError,
+                subprocess.SubprocessError) as failure:
+            error = str(failure) or type(failure).__name__
+        if error is None:
+            self.hat_owed.unlink(missing_ok=True)
+            logging.info("Restored hat auto on the OSSM that a release left with hat off")
+            return None
+        busy = error == HAT_RESTORE_BUSY or error.startswith("RS-485 safety guard")
+        owed.update(lastError=error[:400], attempts=owed.get("attempts", 0) + (not busy),
+                    retryAt=time.time() + (IDLE_SECONDS if busy else HAT_RESTORE_RETRY_SECONDS))
+        temp = self.hat_owed.with_suffix(".tmp")
+        temp.write_text(json.dumps(owed), encoding="utf-8")
+        os.replace(temp, self.hat_owed)
+        if not busy:
+            logging.warning("The owed hat auto restore failed: %s", error)
+        return error
+
+    def restore_owed_hat(self, status, targets):
+        """One attempt at the owed restore, with the same locks, Radar hold and guard as a release."""
+        fixture = next((f for (family, _), f in sorted(targets.items()) if family == "ossm"), None)
+        radar_fixture = targets.get(("radr", "default"))
+        if not fixture or not radar_fixture:
+            return "the OSSM or the rig's Radar is not enrolled"
+        if self.families.refusal("ossm"):
+            return "OSSM work is paused on this rig"
+        if fixture["device_id"] not in self.motion:
+            return "homing is not enabled for the enrolled OSSM"
+        board = matching_board(status["devices"], "ossm", fixture)
+        if not board:
+            return "the enrolled OSSM is disconnected, ambiguous or unassigned in Test Bench"
+        try:
+            unsafe = unsafe_reason(read_status(self.home / "rs485-guard" / "status.json"))
+        except (OSError, ValueError, KeyError) as error:
+            unsafe = f"status unavailable: {error}"
+        if unsafe:
+            # Checked before any lock is taken; GuardWatch.require() checks again under them.
+            return "RS-485 safety guard: " + unsafe
+        locks = self.home / "locks"
+        owner = "release worker: restore hat auto"
+        evidence = self.state.parent / "hat-restore"
+        evidence.mkdir(parents=True, exist_ok=True)
+        hold_log = evidence / "radar-hold.log"
+        with ExitStack() as stack:
+            try:
+                # priority keeps the watchdog away; with no wait it never preempts a holder.
+                stack.enter_context(rig_lock(locks / (fixture["product"] + ".lock"), priority=True, owner=owner))
+                stack.enter_context(rig_lock(locks / (radar_fixture["product"] + ".lock"), priority=True, owner=owner))
+            except RuntimeError:
+                return HAT_RESTORE_BUSY
+            guard = GuardWatch(self.home / "rs485-guard" / "status.json", evidence)
+            stack.callback(guard.close)
+            guard.require()  # Never clears a latch: a latched guard raises, and the restore waits.
+            self.bench.command("control.claim")
+            stack.callback(self.bench.command, "control.release")
+            if bench_busy(self.bench.request("/status")):
+                return HAT_RESTORE_BUSY
+            def park_ossm():
+                with hold_log.open("a", encoding="utf-8") as log:
+                    park(fixture, policy("researchanddesire/OSSM", "16mb"), log)
+            radar = RadarHold(radar_fixture, self.bench, matching_board(status["devices"], "radr", radar_fixture),
+                              hold_log, park_ossm)
+            stack.callback(radar.release)
+            try:
+                radar.hold()
+            except RadarHold.FAILURES as error:
+                return f"the rig's Radar could not be held in its bootloader ({error})"
+            stack.callback(self.drain)
+            if board.get("monitoring"):
+                self.bench.command("monitor.stop", deviceId=board["id"])
+                def resume_monitoring():
+                    if not radar.parked:
+                        self.bench.command("monitor.start", deviceId=board["id"])
+                stack.callback(resume_monitoring)
+            expected = {"device_id": fixture["device_id"]}
+            error = self.restore_hat(fixture, expected, guard, lambda: None, evidence, hold_log)
+            if error is None and radar.release():
+                error = f"hat auto was stored, but the Radar was not released: {radar.error}"
+            return error
 
     def restore_hat(self, fixture, expected, guard, renew, evidence, log_path):
         """Leave the OSSM in `hat auto` and homed. Returns None, or why it could not."""
@@ -838,6 +970,9 @@ class Worker:
             return
         if status["operator"]:
             return
+        if self.hat_owed.exists():
+            # Before claiming: the next run, PR or release, expects HAT detection.
+            self.service_hat_restore(status, enrolled_devices(self.home / "fixture.json"))
         if not (self.receipt.parent / "enabled").is_file():
             # Empty lane advertisements record presence without reserving a job.
             self.call("claim", capabilities=[])
@@ -865,7 +1000,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=Path("C:/rad-hil"))
     parser.add_argument("--track", choices=ORIGINS, required=True)
-    parser.add_argument("--runner", default="desktop-sgs6goq-lkbx-rig-01")
+    parser.add_argument("--runner", default=default_runner())
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     directory = Path(os.environ.get("BENCH_DATA_DIR") or

@@ -48,11 +48,9 @@ struct StateLogger {
 
     template <class SM, class TAction, class TEvent>
     [[gnu::used]] void log_action(const TAction&, const TEvent&) {
-        // #region agent log
         ESP_LOGD(STATE_MACHINE_TAG, "action: %s (event: %s)",
                  sml::aux::get_type_name<TAction>(),
                  sml::aux::get_type_name<TEvent>());
-        // #endregion
     }
 
     template <class SM, class TSrcState, class TDstState>

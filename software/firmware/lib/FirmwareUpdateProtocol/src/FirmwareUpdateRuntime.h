@@ -176,30 +176,37 @@ inline bool installStreamedArtifact(const Artifact &artifact, int updateCommand,
     return success;
 }
 
-inline bool installApplicationAndFilesystem(const Decision &decision,
-                                            String &error) {
+// Installs the one application image of a verified offer. The signed
+// provenance covers only that image, so `signedApplicationSha256` (from
+// provenance::stageUpdate) must name it, and an offer that requires any other
+// image, a filesystem included, is refused before anything is downloaded. The
+// download itself is checked against the same hash.
+inline bool installSignedApplication(const Decision &decision,
+                                     const std::string &signedApplicationSha256,
+                                     String &error) {
     std::string planError;
     if (!validateInstallPlan(decision, planError)) {
         error = planError.c_str();
         return false;
     }
-
-    bool applicationInstalled = false;
-    for (std::size_t index = 0; index < decision.artifactCount; ++index) {
-        const Artifact &artifact = decision.artifacts[index];
-        if (!artifact.required) continue;
-        if (artifact.role == "filesystem") {
-            if (!installStreamedArtifact(artifact, U_SPIFFS, error)) return false;
-        } else if (artifact.role == "application") {
-            if (!installStreamedArtifact(artifact, U_FLASH, error)) return false;
-            applicationInstalled = true;
-        }
-    }
-    if (!applicationInstalled) {
+    const Artifact *application = requiredApplication(decision);
+    if (application == nullptr) {
         error = "release has no application artifact";
         return false;
     }
-    return true;
+    for (std::size_t index = 0; index < decision.artifactCount; ++index) {
+        const Artifact &artifact = decision.artifacts[index];
+        if (artifact.required && &artifact != application) {
+            error = "release requires an image its signature does not cover";
+            return false;
+        }
+    }
+    if (!isSha256(signedApplicationSha256) ||
+        application->sha256 != signedApplicationSha256) {
+        error = "application image is not the signed image";
+        return false;
+    }
+    return installStreamedArtifact(*application, U_FLASH, error);
 }
 
 }  // namespace firmware

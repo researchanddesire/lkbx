@@ -150,36 +150,34 @@ void LKBX::drawEmergencyMenu() {
         xSemaphoreGive(displayMutex);
     }
 
+    bool localLock = false;
     bool isEUnlock = false;
     bool isBreak = false;
 
     // get preferences access
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::base);
+        localLock = preferences.getBool(Keys::Base::isLocalPlay, false);
+        preferences.end();
         preferences.begin(Keys::session);
         isEUnlock = preferences.getBool(Keys::Session::isEUnlock, true);
-        isBreak = preferences.getBool(Keys::Session::isBreak, false);
+        isBreak = preferences.getBool(Keys::Session::isBreak,
+                                      kBreakAllowedWhenUnset);
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
 
-    if (isEUnlock && isBreak) {
-        activeMenu = lockedMenu;
-        menuSize = sizeof(lockedMenu) / sizeof(lockedMenu[0]);
-    } else if (isEUnlock) {
-        activeMenu = lockedMenuNoBreak;
-        menuSize = sizeof(lockedMenuNoBreak) / sizeof(lockedMenuNoBreak[0]);
-    } else if (isBreak) {
-        activeMenu = lockedMenuNoEUnlock;
-        menuSize = sizeof(lockedMenuNoEUnlock) / sizeof(lockedMenuNoEUnlock[0]);
-    } else {
-        activeMenu = lockedMenuNoBreakNoEUnlock;
-        menuSize = sizeof(lockedMenuNoBreakNoEUnlock) /
-                   sizeof(lockedMenuNoBreakNoEUnlock[0]);
-    }
+    // A local lock never takes the settings of a dashboard offer still in the
+    // session store (rad-app#3452).
+    const LockMenuSettings settings = lockMenuSettingsFor(
+        localLock, isEUnlock, isBreak, !readVoteUrl().isEmpty());
+    const MenuList menu = lockedMenuFor(settings.emergencyUnlock, settings.breaks);
+    activeMenu = menu.items;
+    menuSize = menu.size;
 
     // With a voting link the menu offers it right after Go Back.
     static MenuItem lockedMenuWithVote[maxLockedMenuItems];
-    if (!readVoteUrl().isEmpty() && menuSize < maxLockedMenuItems) {
+    if (settings.voteLink && menuSize < maxLockedMenuItems) {
         int size = 0;
         for (int i = 0; i < menuSize; i++) {
             lockedMenuWithVote[size++] = activeMenu[i];

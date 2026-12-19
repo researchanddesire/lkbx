@@ -16,7 +16,13 @@ namespace Tasks {
 
     constexpr TaskParams wifi = {
         .name = "wifiTask",
-        .stackSize = 10 * configMINIMAL_STACK_SIZE,
+        // The Wi-Fi setup portal (services/wm.cpp). Its stack is one block of
+        // internal RAM, and when a setup page opens on R8 the largest free
+        // block is 7,680 to 8,192 bytes (Test Rig, 2026-11-25). The former
+        // 8,280 bytes at times needed three tries there, and if every try
+        // fails the MQTT client's task is stopped to make room. Each portal
+        // logs what it left free ("Wi-Fi setup closed: at least N bytes").
+        .stackSize = 9 * configMINIMAL_STACK_SIZE,
         .priority = 1,
         .core = 1,
     };
@@ -43,35 +49,14 @@ namespace Tasks {
         .core = 0,
     };
 
-    constexpr TaskParams taskMonitor = {
-        .name = "taskMonitor",
-        .stackSize = 6 * configMINIMAL_STACK_SIZE,
-        .priority = 0,
-        .core = 1,
-    };
-
     // ── services
     // ────────────────────────────────────────────────────────────────
-
-    constexpr TaskParams nimble = {
-        .name = "nimbleTask",
-        .stackSize = 8 * configMINIMAL_STACK_SIZE,
-        .priority = 1,
-        .core = 1,
-    };
 
     constexpr TaskParams httpWorker = {
         .name = "httpWorker",
         // Measured peak on staging hardware is about 3 KB. Internal RAM is
         // short at boot, so keep this close to need.
         .stackSize = 10 * configMINIMAL_STACK_SIZE,
-        .priority = 1,
-        .core = 0,
-    };
-
-    constexpr TaskParams hourlyWeb = {
-        .name = "hourlyWebTasks",
-        .stackSize = 6 * configMINIMAL_STACK_SIZE,
         .priority = 1,
         .core = 0,
     };
@@ -250,6 +235,18 @@ namespace Tasks {
         .core = 0,
     };
 
+    // The check of the Updating page (Settings > Update Device, or an update
+    // the dashboard pushes): the same request as the check at boot, so the
+    // same stack. On R8 that check left 4,544 of its 9,936 bytes free
+    // (2026-12-19 rig run).
+    constexpr TaskParams updateCheck = {
+        .name = "updateCheck",
+        .stackSize = checkUpdates.stackSize,
+        .priority = 1,
+        .core = 1,
+    };
+
+    // The install. Started only for a verified release that is due.
     constexpr TaskParams update = {
         .name = "updateTask",
         .stackSize = 32 * configMINIMAL_STACK_SIZE,
@@ -259,6 +256,12 @@ namespace Tasks {
 
 }  // namespace Tasks
 
+// A request of up to the reported largest free block always fits it, and R8's
+// lowest when a Wi-Fi setup page opened was 7,680 bytes. A larger portal stack
+// does not always fit beside the MQTT client's task.
+static_assert(Tasks::wifi.stackSize <= 7680,
+              "the Wi-Fi setup task's stack must fit R8's 7,680-byte blocks");
+
 // ── Task handles (defined in TaskParams.cpp) ────────────────────────────────
 namespace TaskHandles {
 
@@ -267,12 +270,9 @@ namespace TaskHandles {
     extern TaskHandle_t button;
     extern TaskHandle_t idle;
     extern TaskHandle_t activityLog;
-    extern TaskHandle_t taskMonitor;
 
     // services
-    extern TaskHandle_t nimble;
     extern TaskHandle_t httpWorker;
-    extern TaskHandle_t hourlyWeb;
     extern TaskHandle_t mqttHello;
     extern TaskHandle_t headerBar;
 
@@ -301,6 +301,7 @@ namespace TaskHandles {
     extern TaskHandle_t syncClock;
     extern TaskHandle_t wifiConnect;
     extern TaskHandle_t mqttConnect;
+    extern TaskHandle_t updateCheck;
     extern TaskHandle_t update;
 
 }  // namespace TaskHandles

@@ -7,6 +7,7 @@
 
 #include "breakTiming.h"
 #include "freezeState.h"
+#include "printableText.h"
 
 // While Chaster controls a session, Chaster decides when the box may open. The
 // box therefore asks the dashboard before it opens for a break or unlocks at
@@ -22,6 +23,19 @@
 // malformed body, an answer for another question) is no answer, and the box
 // stays locked: offline, a Chaster session never opens on its own timer.
 // Emergency unlock and a clear from the dashboard do not ask.
+//
+// A session of the dashboard that Chaster does not control asks the unlock
+// question too. The box opens such a session on the end time it holds, and
+// that end time is only as new as the last message that reached it: time
+// added while the box was asleep or out of range is not on it yet, and a box
+// that was woken and unlocked before its Wi-Fi was up opened days early
+// (rad-app#2782). The dashboard answers "timer_running" when its own end time
+// has not passed, and publishes the session again.
+//
+// For such a session the dashboard is asked, not obeyed without limit: with
+// no answer (no Wi-Fi, a timeout, a dashboard that does not know the session)
+// the box opens on the end time it holds, as it always has. A box that has
+// only just started waits a little for its Wi-Fi first.
 //
 // This header has no Arduino dependencies so the rules are unit-tested
 // natively. See test/test_chaster_ask.
@@ -46,9 +60,45 @@ namespace chasterAsk {
     // once more after a short wait before it reports that it could not ask.
     constexpr uint8_t kSendAttempts = 2;
     constexpr uint32_t kSendRetryMs = 500;
+    // The unlock question for a session Chaster does not control: the
+    // dashboard answers from its own records, so the box waits less for it.
+    constexpr int kOwnRulesTimeoutMs = 8000;
+    // A box that started less than this long ago may still be joining its
+    // Wi-Fi: such a question waits for the station instead of going
+    // unanswered at once.
+    constexpr uint32_t kStartupWifiWaitMs = 20000;
+    constexpr uint32_t kWifiPollMs = 250;
 }  // namespace chasterAsk
 
 enum class AskAction : uint8_t { BREAK, UNLOCK };
+
+// Whether the box asks before it unlocks at the end of its timer: always for
+// a Chaster session, and for any other session the dashboard gave it. A timer
+// the wearer started on the box is the box's own and asks nobody.
+inline bool asksBeforeUnlock(bool chasterControlled,
+                             bool holdsDashboardSession) {
+    return chasterControlled || holdsDashboardSession;
+}
+
+// What the box does when the unlock question gets no answer.
+enum class NoAnswer : uint8_t {
+    STAY_LOCKED,  // Chaster decides: nobody said yes
+    OWN_RULES,    // the box's own end time decides, as it does offline
+};
+
+inline NoAnswer unlockWithoutAnswer(bool chasterControlled) {
+    return chasterControlled ? NoAnswer::STAY_LOCKED : NoAnswer::OWN_RULES;
+}
+
+// Whether a question that cannot be sent because the Wi-Fi station is down
+// waits for it. Only the unlock question of a session Chaster does not
+// control, and only on a box that has just started: later, a station that is
+// down means the box is offline, and it opens without waiting.
+inline bool askWaitsForWifi(bool chasterControlled, AskAction action,
+                            uint32_t uptimeMs) {
+    return !chasterControlled && action == AskAction::UNLOCK &&
+           uptimeMs < chasterAsk::kStartupWifiWaitMs;
+}
 
 inline const char* askActionText(AskAction action) {
     return action == AskAction::BREAK ? "break" : "unlock";
@@ -93,6 +143,10 @@ constexpr size_t kAskReasonBytes = 96;
 
 struct AskAnswer {
     AskOutcome outcome = AskOutcome::UNANSWERED;
+    // The dashboard answered, and could not ask Chaster (`unavailable`). The
+    // outcome stays UNANSWERED, so the box does what it does with no answer;
+    // only the page says who could not be reached (rad-app#3438).
+    bool chasterUnavailable = false;
     char reason[kAskReasonBytes] = "";
 };
 
@@ -123,11 +177,14 @@ inline AskAnswer classifyAskAnswer(int httpStatus, const TJsonObject& body,
         return answer;
     }
 
+    // The page fonts draw only printable ASCII: the dashboard's "…" at the
+    // end of a cut reason becomes "...", before the reason is bounded, so a
+    // reason the dashboard cut to 90 characters fits whole.
     const auto reason = body[chasterAsk::kReason];
-    copyBoundedString(answer.reason, sizeof(answer.reason),
-                      reason.template is<const char*>()
-                          ? reason.template as<const char*>()
-                          : nullptr);
+    printableText::copy(answer.reason, sizeof(answer.reason),
+                        reason.template is<const char*>()
+                            ? reason.template as<const char*>()
+                            : nullptr);
 
     if (allowed.template as<bool>()) {
         answer.outcome = AskOutcome::GRANTED;
@@ -141,10 +198,44 @@ inline AskAnswer classifyAskAnswer(int httpStatus, const TJsonObject& body,
         answer.outcome = AskOutcome::STALE_SESSION;
     } else if (strcmp(codeText, chasterAsk::kCodeUnavailable) == 0) {
         answer.outcome = AskOutcome::UNANSWERED;
+        answer.chasterUnavailable = true;
     } else {
         answer.outcome = AskOutcome::REFUSED;
     }
     return answer;
+}
+
+// The page an answer that did not open the box leads to (LKBX::drawAskAnswer).
+// It only words what already happened: the outcome alone decides what opens.
+enum class AskAnswerPage : uint8_t {
+    REFUSED,              // Chaster said no: its reason
+    STILL_LOCKED,         // the dashboard's own end time has not passed
+    CHASTER_UNAVAILABLE,  // the dashboard answered; Chaster could not be asked
+    CHECKING,             // the dashboard holds no such session: state is read
+    NO_ANSWER,            // nobody answered: no Wi-Fi, a timeout, a bad body
+};
+
+inline AskAnswerPage askAnswerPage(AskOutcome outcome, bool chasterUnavailable,
+                                   AskAction action, bool chasterSession) {
+    switch (outcome) {
+        case AskOutcome::REFUSED:
+            // An unlock of a session Chaster does not control was refused by
+            // the dashboard's own end time: time was added that the box had
+            // not heard of.
+            return action == AskAction::UNLOCK && !chasterSession
+                       ? AskAnswerPage::STILL_LOCKED
+                       : AskAnswerPage::REFUSED;
+        case AskOutcome::STALE_SESSION:
+            // The state read that follows replaces the page once it answers.
+            return AskAnswerPage::CHECKING;
+        case AskOutcome::UNANSWERED:
+            return chasterUnavailable ? AskAnswerPage::CHASTER_UNAVAILABLE
+                                      : AskAnswerPage::NO_ANSWER;
+        case AskOutcome::GRANTED:
+        default:
+            // A granted answer opens instead of drawing a page.
+            return AskAnswerPage::NO_ANSWER;
+    }
 }
 
 // What a granted unlock does when the answer lands. The question may have been

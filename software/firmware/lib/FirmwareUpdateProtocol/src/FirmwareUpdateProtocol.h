@@ -145,6 +145,31 @@ inline bool isTrustedArtifactHost(const std::string &host) {
     return false;
 }
 
+// The object name after the bucket's releases/ prefix: path segments of
+// letters, digits, '.', '_' and '-' only, none of them empty, "." or "..".
+// So a URL that passes the prefix test can never name an object outside the
+// release folder, however a server or proxy resolves dot segments or
+// percent-encoding.
+inline bool isPlainReleaseObjectPath(const std::string &path) {
+    if (path.empty()) return false;
+    size_t segmentStart = 0;
+    while (segmentStart <= path.size()) {
+        size_t segmentEnd = path.find('/', segmentStart);
+        if (segmentEnd == std::string::npos) segmentEnd = path.size();
+        const std::string segment =
+            path.substr(segmentStart, segmentEnd - segmentStart);
+        if (segment.empty() || segment == "." || segment == "..") return false;
+        for (const char c : segment) {
+            const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                               (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                               c == '-';
+            if (!plain) return false;
+        }
+        segmentStart = segmentEnd + 1;
+    }
+    return true;
+}
+
 inline bool isHttpsArtifactUrl(const std::string &url,
                                const std::string &expectedBucket) {
     const std::string prefix = "https://";
@@ -159,7 +184,8 @@ inline bool isHttpsArtifactUrl(const std::string &url,
     if (hostEnd == std::string::npos) return false;
     const std::string host = url.substr(prefix.size(), hostEnd - prefix.size());
     if (!isTrustedArtifactHost(host)) return false;
-    return url.compare(hostEnd, storagePath.size(), storagePath) == 0;
+    if (url.compare(hostEnd, storagePath.size(), storagePath) != 0) return false;
+    return isPlainReleaseObjectPath(url.substr(hostEnd + storagePath.size()));
 }
 
 inline std::string serializeReport(const DeviceReport &report) {
@@ -390,6 +416,101 @@ inline bool decisionMatchesReport(const DeviceReport &report,
     return !decision.shouldUpdate ||
            decision.assignedTrack != report.reportedTrack ||
            !buildIdentifiersMatch(report.currentBuild, decision.buildSha);
+}
+
+// The parts of a release that its signed provenance vouches for. They are
+// read from the verified token, never from the dashboard's answer.
+struct SignedRelease {
+    std::string track;
+    std::string deviceType;
+    std::string hardwareVariant;
+    std::string kind;
+    std::string version;
+    std::string buildSha;
+    std::string applicationSha256;
+    std::uint32_t applicationSizeBytes = 0;
+};
+
+// Why an offered update is not installed. A Wi-Fi update is installed only
+// when its signature verifies and covers exactly what the answer offers.
+enum class UpdateRefusal {
+    NONE,
+    // The answer carries no provenance token.
+    MISSING_PROVENANCE,
+    // The token is not signed by a trusted release key, or it names another
+    // track, device type, version or build.
+    INVALID_PROVENANCE,
+    // The token is genuine but does not cover the offered application image.
+    RELEASE_MISMATCH,
+    // The answer asks for an image the signature does not cover.
+    UNSIGNED_ARTIFACT,
+    // The release was built for another board (R2 or R8).
+    WRONG_HARDWARE,
+};
+
+inline const char *describeUpdateRefusal(UpdateRefusal refusal) {
+    switch (refusal) {
+        case UpdateRefusal::NONE:
+            return "accepted";
+        case UpdateRefusal::MISSING_PROVENANCE:
+            return "the release has no signed provenance";
+        case UpdateRefusal::INVALID_PROVENANCE:
+            return "the release's provenance does not verify";
+        case UpdateRefusal::RELEASE_MISMATCH:
+            return "the signed provenance does not cover the offered image";
+        case UpdateRefusal::UNSIGNED_ARTIFACT:
+            return "the release asks for an image that is not signed";
+        case UpdateRefusal::WRONG_HARDWARE:
+            return "the release was built for other hardware";
+    }
+    return "refused";
+}
+
+// The one required application image of an offer, or nullptr.
+inline const Artifact *requiredApplication(const Decision &decision) {
+    const Artifact *application = nullptr;
+    for (std::size_t index = 0; index < decision.artifactCount; ++index) {
+        const Artifact &artifact = decision.artifacts[index];
+        if (!artifact.required || artifact.role != "application") continue;
+        if (application != nullptr) return nullptr;
+        application = &artifact;
+    }
+    return application;
+}
+
+// Decides whether a verified signature covers an offered update. `release`
+// holds the claims of a token whose signature has already been verified
+// against a trusted release key. `hardwareVariant` is the board this firmware
+// was built for ("r2" or "r8").
+inline UpdateRefusal checkSignedOffer(const DeviceReport &running,
+                                      const Decision &decision,
+                                      const std::string &hardwareVariant,
+                                      const SignedRelease &release) {
+    const Artifact *application = requiredApplication(decision);
+    if (application == nullptr) return UpdateRefusal::RELEASE_MISMATCH;
+    for (std::size_t index = 0; index < decision.artifactCount; ++index) {
+        const Artifact &artifact = decision.artifacts[index];
+        if (artifact.required && &artifact != application) {
+            return UpdateRefusal::UNSIGNED_ARTIFACT;
+        }
+    }
+    if (release.track != decision.assignedTrack ||
+        release.deviceType != running.deviceType ||
+        release.version != decision.nextHopVersion ||
+        release.kind != decision.kind ||
+        (!decision.buildSha.empty() &&
+         !buildIdentifiersMatch(release.buildSha, decision.buildSha)) ||
+        !isSha256(release.applicationSha256) ||
+        release.applicationSha256 != application->sha256 ||
+        release.applicationSizeBytes != application->sizeBytes) {
+        return UpdateRefusal::RELEASE_MISMATCH;
+    }
+    if (hardwareVariant.empty() || release.hardwareVariant != hardwareVariant) {
+        return UpdateRefusal::WRONG_HARDWARE;
+    }
+    // An older version is accepted: a rollback set on the admin firmware page
+    // is a signed release like any other.
+    return UpdateRefusal::NONE;
 }
 
 inline bool runningReleaseMatchesAttempt(

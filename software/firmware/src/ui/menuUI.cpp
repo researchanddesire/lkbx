@@ -5,6 +5,7 @@
 #include "constants/Colors.h"
 #include "constants/LogTags.h"
 #include "constants/Sizes.h"
+#include "constants/menuPalette.h"
 #include "services/display.h"
 #include "ui/Animation.h"
 
@@ -47,9 +48,10 @@ void composeMenuItem(GFXcanvas16& canvas, int index, const MenuItem& option,
     auto text = option.name;
     auto bitmap = option.bitmap;
 
-    auto color = option.color > 0 ? option.color : Colors::white;
-    auto unfocusedColor =
-        option.unfocusedColor > 0 ? option.unfocusedColor : Colors::bgGray600;
+    auto color = option.color > 0 ? option.color : MenuPalette::focusedText;
+    auto unfocusedColor = option.unfocusedColor > 0
+                              ? option.unfocusedColor
+                              : MenuPalette::unfocusedText;
 
     int x = Display::Padding::P1;
     int y = Display::Padding::P2 + (kMenuItemHeight)*index;
@@ -113,9 +115,10 @@ void drawMenuItemDirect(Adafruit_ST7789& display, int index,
     auto text = option.name;
     auto bitmap = option.bitmap;
 
-    auto color = option.color > 0 ? option.color : Colors::white;
-    auto unfocusedColor =
-        option.unfocusedColor > 0 ? option.unfocusedColor : Colors::bgGray600;
+    auto color = option.color > 0 ? option.color : MenuPalette::focusedText;
+    auto unfocusedColor = option.unfocusedColor > 0
+                              ? option.unfocusedColor
+                              : MenuPalette::unfocusedText;
 
     int x = Display::Padding::P1;
     int y = Display::StatusbarHeight + Display::Padding::P2 +

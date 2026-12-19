@@ -50,6 +50,8 @@ namespace {
     // unchanged session comes back as NONE/TIMER_META and emits nothing, so a
     // flapping link can never replay the locking sequence.
     void applyReconciledEffect(LKBX *plkbx, SyncEffect effect) {
+        // The dashboard's state (services/eventLog).
+        eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
         switch (effect) {
             case SyncEffect::OFFER:
                 plkbx->sm->process_event(LockOffered{});
@@ -363,9 +365,14 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
         return;
     }
 
-    SyncResult result = pullSession();
+    SyncOutcome outcome;
+    SyncResult result = pullSession(&outcome);
     ESP_LOGI(SYNC_LOCK_STATE_TAG, "pullSession result: %d",
              static_cast<int>(result));
+    // What the dashboard's answer makes the box do is the dashboard's
+    // (services/eventLog); a failed or unchanged pull only carries on.
+    if (result != SyncResult::FAILED && result != SyncResult::NO_CHANGE)
+        eventLog::setTaskSource(eventLog::EventSource::cloud);
     switch (result) {
         case SyncResult::PENDING:
             plkbx->sm->process_event(LockOffered{});
@@ -375,6 +382,22 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
             plkbx->sm->process_event(LockTimer{});
             break;
         case SyncResult::BREAK:
+            // The dashboard can still show a break the box has finished: its
+            // report that it is locked again was lost, or has not been
+            // recorded yet. A restart must not open the box for that break a
+            // second time, so the same rule applies here as to a break that
+            // arrives while the box is running. The stored lock is restored
+            // through the home state, and its LOCKED report tells the
+            // dashboard again that the box is closed.
+            if (serverBreakIsStale(outcome)) {
+                ESP_LOGW(SYNC_LOCK_STATE_TAG,
+                         "Server reports a break the box has %s -- staying "
+                         "locked",
+                         outcome.breakAlreadyTaken ? "already taken"
+                                                   : "only just ended");
+                plkbx->sm->process_event(Done{});
+                break;
+            }
             ESP_LOGI(SYNC_LOCK_STATE_TAG, "Server reports active break");
             plkbx->sm->process_event(Break{});
             break;
@@ -399,6 +422,7 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
             break;
     }
 
+    eventLog::setTaskSource(eventLog::EventSource::unknown);
     bootHttpDone = true;
     vTaskDelete(nullptr);
 }
@@ -693,10 +717,19 @@ void LKBX::serviceStateRead() {
         // the box has ended a break, before the dashboard has heard of it.
         // That stale "break" must not open the box again: the same rule as
         // for a break that arrives by MQTT.
-        if (outcome.effect == SyncEffect::BREAK && serverBreakOnCooldown()) {
+        // Nor may a break the box has already taken and closed, which the
+        // dashboard still shows when the box's LOCKED report was lost. That
+        // report is repeated, so the dashboard hears again that the box is
+        // closed.
+        if (outcome.effect == SyncEffect::BREAK && serverBreakIsStale(outcome)) {
             ESP_LOGW(MQTT_TAG,
-                     "Ignoring the break in the state read -- within "
-                     "post-break cooldown");
+                     "Ignoring the break in the state read -- %s",
+                     outcome.breakAlreadyTaken
+                         ? "the box has already taken it"
+                         : "within post-break cooldown");
+            if (outcome.breakAlreadyTaken && isLocked() && !isOnActiveBreak()) {
+                sendMessage(Str::Protocol::LOCKED);
+            }
         } else {
             applyReconciledEffect(this, outcome.effect);
         }
@@ -751,17 +784,88 @@ void LKBX::serviceStateRead() {
 }
 
 // update methods
+//
+// The Updating page asks the dashboard first, on a small stack, and takes the
+// install task's 26.5 KB only when a verified release is due. Before, the
+// install task did the asking too: from Settings > Update Device on a box
+// that is online, its stack either could not be found in one piece (R8, the
+// largest block was 9 KB) or left too little internal RAM for the secure
+// connection of the check, and the page ended on "Update Check Failed"
+// (rad-app#3489).
 void LKBX::startUpdate() {
+    if (firmwareUpdateIsStaged()) {
+        // The check at boot (or an earlier visit of this page) has staged a
+        // verified release: nothing is left to ask.
+        startUpdateInstall();
+        return;
+    }
+    if (TaskHandles::updateCheck != nullptr) {
+        // A check from an earlier visit of this page is still waiting for
+        // its answer. Its result ends this visit.
+        return;
+    }
+    if (!startTaskWithRetry(updateCheckTask, Tasks::updateCheck, this,
+                            &TaskHandles::updateCheck)) {
+        TaskHandles::updateCheck = nullptr;
+        ESP_LOGE(OTA_TAG,
+                 "Could not start the update check; carrying on without it");
+        updateCheck::record(updateCheck::Outcome::NOT_STARTED);
+        sm->process_event(Error{.error = ErrorT::UPDATE_CHECK_FAILED});
+    }
+}
+
+void LKBX::updateCheckTask(void *pvParameters) {
+    static_cast<LKBX *>(pvParameters)->runUpdateCheck();
+    // Includes the page the result led to, which is drawn on this stack.
+    ESP_LOGI(UPDATE_TAG,
+             "Update check ended: at least %u bytes of its %u-byte stack have "
+             "stayed free",
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+             static_cast<unsigned>(Tasks::updateCheck.stackSize));
+    TaskHandles::updateCheck = nullptr;
+    vTaskDelete(nullptr);
+}
+
+void LKBX::runUpdateCheck() {
+    const bool staged = checkDatabaseForUpdate();
+    switch (updateCheck::afterCheck(staged, updateCheck::last())) {
+        case updateCheck::Next::INSTALL:
+            // The install task gets its stack from the delay task, a moment
+            // from now: this task has ended by then and given its own back
+            // (utils/bootStep.h).
+            ESP_LOGI(UPDATE_TAG, "A verified update is due; starting it");
+            bootHandover.ask(bootStep::Step::UPDATE_INSTALL, millis());
+            break;
+        case updateCheck::Next::UP_TO_DATE:
+            // "You're up to date!" only for the dashboard's answer that no
+            // update is due (rad-app#3398).
+            ESP_LOGI(UPDATE_TAG, "No firmware update is due");
+            sm->process_event(Error{.error = ErrorT::NO_UPDATE_AVAILABLE});
+            break;
+        case updateCheck::Next::CHECK_FAILED:
+            ESP_LOGW(UPDATE_TAG,
+                     "The update check got no answer it can use");
+            sm->process_event(Error{.error = ErrorT::UPDATE_CHECK_FAILED});
+            break;
+    }
+}
+
+// The install task, for a release a check has staged. Called from the page's
+// entry (the boot check staged it) or by the delay task after the page's own
+// check.
+void LKBX::startUpdateInstall() {
     if (!startTaskWithRetry(updateTask, Tasks::update, this,
                             &TaskHandles::update)) {
         // The Updating page has no buttons, and a locked box can be sent here
         // (forceUpdate), so it must not wait for a task that does not exist.
-        // Leave through the "no update" page: any button returns home, which
-        // restores a lock. Restarting instead (as a failed install does) could
-        // loop on a forced update while memory stays short.
+        // Leave through the "could not start" page: Back returns home, which
+        // restores a lock, and Retry tries again. Restarting instead (as a
+        // failed install does) could loop on a forced update while memory
+        // stays short. It is not "up to date": nothing was installed.
         TaskHandles::update = nullptr;
         ESP_LOGE(OTA_TAG, "Could not start the update; carrying on without it");
-        sm->process_event(Error{.error = ErrorT::NO_UPDATE_AVAILABLE});
+        updateCheck::record(updateCheck::Outcome::NOT_STARTED);
+        sm->process_event(Error{.error = ErrorT::UPDATE_CHECK_FAILED});
     }
 }
 
@@ -772,21 +876,22 @@ void LKBX::updateTask(void *pvParameters) {
     // the install fails, the next boot can skip this exact automatic retry and
     // finish startup; a manual retry or a different release remains available.
     if (!prepareSoftwareUpdate()) {
-        ESP_LOGW(OTA_TAG, "No safe firmware update is ready to install");
+        // "You're up to date!" only for the dashboard's answer that no update
+        // is due; no answer, a refused offer or an update that could not start
+        // get the page that says the box could not check (rad-app#3398).
+        const updateCheck::Outcome outcome = updateCheck::last();
+        const bool upToDate = updateCheck::showsUpToDate(outcome);
+        ESP_LOGW(OTA_TAG, "No safe firmware update is ready to install (%s)",
+                 upToDate ? "none is due" : "the check failed");
         plkbx->sm->process_event(
-            Error{.error = ErrorT::NO_UPDATE_AVAILABLE});
+            Error{.error = upToDate ? ErrorT::NO_UPDATE_AVAILABLE
+                                    : ErrorT::UPDATE_CHECK_FAILED});
         vTaskDelete(nullptr);
         return;
     }
 
     ESP_LOGI(OTA_TAG, "=== Pre-OTA cleanup (free heap: %lu) ===",
              (unsigned long)esp_get_free_heap_size());
-
-    if (TaskHandles::hourlyWeb) {
-        vTaskDelete(TaskHandles::hourlyWeb);
-        TaskHandles::hourlyWeb = nullptr;
-        ESP_LOGI(OTA_TAG, "Stopped hourlyWeb task");
-    }
 
     if (TaskHandles::mqttConnect) {
         vTaskDelete(TaskHandles::mqttConnect);
@@ -806,10 +911,6 @@ void LKBX::updateTask(void *pvParameters) {
 
     if (NimBLEDevice::isInitialized()) {
         radBleServer.end();
-        if (TaskHandles::nimble) {
-            vTaskDelete(TaskHandles::nimble);
-            TaskHandles::nimble = nullptr;
-        }
         NimBLEDevice::deinit(true);
         ESP_LOGI(OTA_TAG, "Stopped NimBLE");
     }
@@ -822,12 +923,6 @@ void LKBX::updateTask(void *pvParameters) {
         vTaskDelete(TaskHandles::headerBar);
         TaskHandles::headerBar = nullptr;
     }
-#ifdef MEMORY_LOGGING
-    if (TaskHandles::taskMonitor) {
-        vTaskDelete(TaskHandles::taskMonitor);
-        TaskHandles::taskMonitor = nullptr;
-    }
-#endif
 
     vTaskDelay(100 / portTICK_PERIOD_MS);
     ESP_LOGI(OTA_TAG, "=== Post-cleanup (free heap: %lu) ===",

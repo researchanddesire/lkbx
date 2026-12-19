@@ -7,8 +7,8 @@
 
 #include "Fonts/FreeSans9pt7b.h"
 #include "ui/Animation.h"
-#include "utils/clearDisplay.h"
 #include "utils/memory.h"
+#include "utils/timerDialLabel.h"
 
 void drawArc(GFXcanvas16 *canvas, int rawSteps, int value, int min, int max) {
     const int RADIUS = 64;
@@ -55,9 +55,14 @@ GFXcanvas16 *timerCanvas = nullptr;
 void drawTimerConfigTask(void *pvParameters) {
     auto *lkbx = static_cast<LKBX *>(pvParameters);
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(lkbx->display);
-        xSemaphoreGive(displayMutex);
+    // The title and hints at once, the dial once its canvas is there. The
+    // page this visit asked for (TimerPage::REDRAW) is then up, and the loop
+    // below only adds the dial to it. If the display was busy, the loop
+    // draws the whole page instead.
+    if (lkbx->drawTimerFrame()) {
+        LKBX::TimerPage expected = LKBX::TimerPage::REDRAW;
+        lkbx->timerPage.compare_exchange_strong(expected,
+                                                LKBX::TimerPage::DIAL);
     }
 
     auto isInCorrectState = [](LKBX *lkbx) { return lkbx->sm->is("timer"_s); };
@@ -106,15 +111,18 @@ void drawTimerConfigTask(void *pvParameters) {
             constrain(maxYears - lkbx->encoder.readEncoder(), 30, maxYears);
 
         // The page was entered again while this task was still running, or
-        // a notice was drawn over the dial: paint the whole page again. A
-        // notice stays up until the dial is turned.
+        // a notice was drawn over the dial: paint the whole page again, its
+        // title and hints included. A notice stays up until the dial is
+        // turned.
         const LKBX::TimerPage shown = lkbx->timerPage.load();
         const bool turned = encoderValue != lastEncoderValue;
         if (shown == LKBX::TimerPage::REDRAW ||
             (shown == LKBX::TimerPage::NOTICE && turned)) {
-            if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-                clearScreen(lkbx->display);
-                xSemaphoreGive(displayMutex);
+            if (!lkbx->drawTimerFrame()) {
+                // The display was busy: try again rather than leave the
+                // page without its title and hints.
+                vTaskDelay(100 / portTICK_PERIOD_MS);
+                continue;
             }
             lkbx->timerPage.store(LKBX::TimerPage::DIAL);
             isFirstRun = true;
@@ -136,55 +144,45 @@ void drawTimerConfigTask(void *pvParameters) {
         // all the remaining ticks are in units of years.
         using lockbox::security::DurationUnit;
         using lockbox::security::durationMilliseconds;
-        bool validDuration = false;
+        int count = 0;
+        DurationUnit unit = DurationUnit::Seconds;
         if (encoderValue < maxSeconds) {
-            validDuration = durationMilliseconds(encoderValue, DurationUnit::Seconds, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s", encoderValue, Str::Time::SUFFIX_SECONDS);
-
+            count = encoderValue;
+            unit = DurationUnit::Seconds;
             drawArc(timerCanvas, maxSeconds, encoderValue, 30, maxSeconds);
         } else if (encoderValue < maxMinutes) {
-            validDuration = durationMilliseconds(encoderValue - maxSeconds + offsetMinutes,
-                                                 DurationUnit::Minutes, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxSeconds + offsetMinutes, Str::Time::SUFFIX_MINUTES);
+            count = encoderValue - maxSeconds + offsetMinutes;
+            unit = DurationUnit::Minutes;
             drawArc(timerCanvas, maxMinutes - maxSeconds, encoderValue,
                     maxSeconds, maxMinutes);
         } else if (encoderValue < maxHours) {
-            validDuration = durationMilliseconds(encoderValue - maxMinutes + offsetHours,
-                                                 DurationUnit::Hours, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxMinutes + offsetHours, Str::Time::SUFFIX_HOURS);
+            count = encoderValue - maxMinutes + offsetHours;
+            unit = DurationUnit::Hours;
             drawArc(timerCanvas, maxHours - maxMinutes, encoderValue,
                     maxMinutes, maxHours);
         } else if (encoderValue < maxDays) {
-            validDuration = durationMilliseconds(encoderValue - maxHours + offsetDays,
-                                                 DurationUnit::Days, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxHours + offsetDays, Str::Time::SUFFIX_DAYS);
+            count = encoderValue - maxHours + offsetDays;
+            unit = DurationUnit::Days;
             drawArc(timerCanvas, maxDays - maxHours, encoderValue, maxHours,
                     maxDays);
         } else if (encoderValue < maxWeeks) {
-            validDuration = durationMilliseconds(encoderValue - maxDays + offsetWeeks,
-                                                 DurationUnit::Weeks, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxDays + offsetWeeks, Str::Time::SUFFIX_WEEKS);
+            count = encoderValue - maxDays + offsetWeeks;
+            unit = DurationUnit::Weeks;
             drawArc(timerCanvas, maxWeeks - maxDays, encoderValue, maxDays,
                     maxWeeks);
         } else if (encoderValue < maxMonths) {
-            validDuration = durationMilliseconds(encoderValue - maxWeeks + offsetMonths,
-                                                 DurationUnit::Months, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxWeeks + offsetMonths, Str::Time::SUFFIX_MONTHS);
+            count = encoderValue - maxWeeks + offsetMonths;
+            unit = DurationUnit::Months;
             drawArc(timerCanvas, maxMonths - maxWeeks, encoderValue, maxWeeks,
                     maxMonths);
         } else {
-            validDuration = durationMilliseconds(encoderValue - maxMonths + offsetYears,
-                                                 DurationUnit::Years, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxMonths + offsetYears, Str::Time::SUFFIX_YEARS);
+            count = encoderValue - maxMonths + offsetYears;
+            unit = DurationUnit::Years;
             drawArc(timerCanvas, maxYears - maxMonths, encoderValue, maxMonths,
                     maxYears);
         }
+        const bool validDuration = durationMilliseconds(count, unit, duration);
+        timerDial::formatLabel(durationString, sizeof(durationString), count, unit);
 
         if (!validDuration) {
             ESP_LOGW(TIMER_TAG, "Rejected invalid timer duration");

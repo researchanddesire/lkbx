@@ -33,6 +33,11 @@ enum class ErrorT : uint8_t {
     ASK_CHASTER,   // the box's own break rules passed: ask Chaster next
     ASK_ANSWERED,  // refused, or no answer: show the answer page
     ASK_RETURN,    // granted, but the session is no longer ready: go back
+    // The update check got no answer, refused the offer or could not start
+    // the update (utils/updateCheck.h). NO_UPDATE_AVAILABLE is only for the
+    // dashboard's answer that no update is due. Added last so the numbers
+    // above (a development build's Bluetooth `event.emit` takes them) stay.
+    UPDATE_CHECK_FAILED,
 };
 
 /**
@@ -58,6 +63,12 @@ struct Done {};
 struct ButtonCalibrated {};
 struct PairingConfirmed {};
 struct PairingCodeChanged {};
+// Bluetooth pairing (LKBX.BasicPages.cpp). The delay task sends these; the
+// pairing pages handle them as internal transitions. Changed: the code, the
+// result or the window changed, so the page draws it again. Reopen: the
+// welcome page's window closed before anything paired.
+struct BlePairingChanged {};
+struct BlePairingReopen {};
 
 struct Error {
     ErrorT error = ErrorT::UNDEFINED;
