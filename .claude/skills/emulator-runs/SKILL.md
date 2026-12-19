@@ -17,7 +17,7 @@ order.
 - Never edit `software/firmware/` to make an emulator run work. The stand-ins live in
   `software/scripts/emulator/` (`stubs-lkbx.json`, `gdbside/`); if the firmware needs a change, say
   so instead.
-- Never commit or upload an ELF, a flash image, `serial.log` or any other raw run file. They stay
+- Never commit or upload an ELF, a flash image, `serial.log`, `usb.jsonl` or any other raw run file. They stay
   under `~/.cache/lkbx-emulator` (`LKBX_EMU_HOME`). Run files are safe to share only after
   `lkbx_emu.py check` passes.
 - Never print, copy or quote a credential. `check` counts occurrences without showing a value.

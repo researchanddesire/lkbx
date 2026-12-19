@@ -18,7 +18,7 @@ python3 software/scripts/emulator/lkbx_emu.py check /tmp/runs
 ```
 
 Builds, tools and raw run folders live under `~/.cache/lkbx-emulator` (`LKBX_EMU_HOME`), never in
-the repository. Never commit or upload an ELF, a flash image or `serial.log`.
+the repository. Never commit or upload an ELF, a flash image, `serial.log` or `usb.jsonl`.
 
 ## Commands
 
@@ -38,7 +38,7 @@ the repository. Never commit or upload an ELF, a flash image or `serial.log`.
 | Part | In the emulator | Where |
 |---|---|---|
 | CPU, ROM, flash, eFuse, timers, UART, SHA/AES/RSA/HMAC, RNG | Espressif QEMU 9.2.2, `-M esp32s3`, instruction-counted clock (`-icount shift=3`) | `emulator.py` |
-| Console | all of the firmware's logs (ESP-IDF, Arduino, `LKBX_HEALTH`) arrive on UART0, kept as `serial.log` in the raw folder | |
+| Console | UART0 carries the boot log and `LKBX_HEALTH`, kept as `serial.log` in the raw folder. A staging build then moves every log line (ESP-IDF, Arduino, `RAD_HEALTH`) to its USB serial port, once its rig observer has started (`radHilStart`, about 3 s after power on). QEMU shows no USB serial port, so the world copies what the firmware writes there (`HWCDC::write`) to `usb.jsonl`, and the packer puts both back in the order they were written. The firmware's own write carries on as on a box with no cable | `gdbside/world.py`, `pack.py` |
 | PSRAM, 8 MB octal (R8) | QEMU's octal PSRAM model crashes QEMU on the first flash page program, so the machine runs its quad model (`-m 8M`) and the octal driver's set-up is replaced: `psram_enable` returns 0 and `psram_get_size` the R8's size. The firmware's own memory test and its 64 KB write/read check then pass on the modelled RAM | `stubs-lkbx.json` |
 | Flash reads | QEMU's flash answers a quad I/O read two bytes late (NVS then looks corrupt and is erased on every start). The flash driver is told to use fast read before it probes the chip; same data, one line | `stubs-lkbx.json` (`set`) |
 | App image hash | hashing the 4 MB image through QEMU's flash mapping takes minutes and the firmware does it several times at boot. The world answers `bootloader_sha256_flash_contents` for the running image with the digest it computed from the same bytes and checked against the image's appended SHA-256 | `emulator.py`, `gdbside/world.py` |
@@ -140,9 +140,10 @@ lowered to let a failing run through.
 - `summary`: `duration_ms`, `ram_free_min`, `ram_largest_min`, `ram_min_since_boot`,
   `psram_free_min`, `failed_allocs`, `restarts`, `panics`, `milestones`, `stack_peaks`, `verdict`,
   `notes`.
-- `health`: `[t, free, largest block, lowest ever]` from the firmware's `MemoryDiagnostics` line. An
-  offline box did not print it in 84 s on the menu, so today's runs carry none and
-  `ram_min_since_boot` is empty.
+- `health`: `[t, free, largest block, lowest ever]` from the firmware's `MemoryDiagnostics` line,
+  which the activity log task prints on its first pass and then once a minute; the last row's
+  "lowest ever" is the summary's `ram_min_since_boot`. A staging build prints it on its USB serial
+  port (see "How the box is booted", Console).
 - Lockbox keys: `motor` `{t, x, drive, ma}` (paddle position 0 open to 1 locked, drive -1/0/1,
   modelled current), `sensors` `[t, tmr1, tmr2, tmr3, hall1, hall2]` (pin levels),
   `inputs` `[t, name, value]`, `backlight` `[t, duty]`, `ram` `[t, free internal]`,
