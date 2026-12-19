@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import memdiag
-from lkbx_mem_session import KEEP, load_plan, redact, run_plan, run_steps
+from lkbx_mem_session import KEEP, Console, load_plan, redact, restore_choice, run_plan, run_steps
 
 PREFIX = '[ 12345][I][memoryDiag.cpp:90] serviceMemoryDiag(): [MemoryDiagnostics] '
 
@@ -97,6 +97,15 @@ class Summary(unittest.TestCase):
         last = {'m': {'up': 10000}, 'tasks': {'IDLE@0': {'run': 4_000_000}}}
         self.assertEqual(memdiag.cpu(first, last)['load'], {'0': 0.5})
 
+    def test_a_task_started_again_under_its_name_counts_from_its_start(self):
+        # A menu page's task ends and a new one starts with a counter at zero: the difference
+        # is negative, and as a wrapped counter it read as 21,445 % of a core.
+        first = {'m': {'up': 0}, 'tasks': {'IDLE@1': {'run': 1_000_000}, 'drawMenu@1': {'run': 465_867}}}
+        last = {'m': {'up': 10000}, 'tasks': {'IDLE@1': {'run': 6_000_000}, 'drawMenu@1': {'run': 200_000}}}
+        usage = memdiag.cpu(first, last)
+        self.assertEqual(usage['tasks']['drawMenu@1'], 0.02)
+        self.assertEqual(usage['load'], {'1': 0.5})
+
     def test_a_restart_starts_a_new_run(self):
         samples, _ = memdiag.read_samples(
             [{'t': 1, 'line': m(50000, 1, 1)}, {'t': 2, 'line': m(9000, 1, 1)}])
@@ -172,6 +181,81 @@ class Session(unittest.TestCase):
         self.assertEqual(len(console.sent), 3)
 
 
+class Restart(unittest.TestCase):
+    class Port:
+        def __init__(self, chunks):
+            self.chunks = list(chunks)
+            self.closed = False
+            self.written = []
+
+        def read(self, size):
+            import time
+            if self.closed:
+                raise OSError('closed')
+            if not self.chunks:
+                time.sleep(0.01)
+                return b''
+            chunk = self.chunks.pop(0)
+            if isinstance(chunk, Exception):
+                raise chunk
+            return chunk
+
+        def write(self, data):
+            if self.closed:
+                raise OSError('closed')
+            self.written.append(data)
+
+        def flush(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    def test_the_reader_follows_a_box_that_restarts(self):
+        import tempfile
+        import time
+        with tempfile.TemporaryDirectory() as folder:
+            first = self.Port([b'before the restart\nhalf a li', OSError('device gone')])
+            second = self.Port([b'BENCH_STATE state home.idle\n'])
+            opened = []
+
+            def reopen():
+                opened.append(1)
+                if len(opened) == 1:
+                    raise OSError('not back yet')
+                return second
+
+            console = Console(first, Path(folder) / 'serial.log', Path(folder) / 'diag.jsonl', time.monotonic(),
+                              reopen=reopen, reopen_for_s=5)
+            try:
+                self.assertTrue(console.wait_for('before the restart', 2, lambda: False))
+                self.assertTrue(console.wait_for(r'BENCH_STATE state home\.idle', 5, lambda: False))
+                console.send('bench-state')
+                self.assertEqual(second.written, [b'\nbench-state\n'])
+            finally:
+                console.close()
+            self.assertTrue(first.closed)
+            notes = [json.loads(line).get('note') for line in
+                     (Path(folder) / 'diag.jsonl').read_text(encoding='utf-8').splitlines()]
+            self.assertEqual([note for note in notes if note], ['serial port lost', 'serial port back'])
+            # The half line the restart cut is not joined to what follows it.
+            self.assertNotIn('half a li', (Path(folder) / 'serial.log').read_text(encoding='utf-8'))
+
+    def test_without_a_way_back_the_reader_ends_and_a_send_does_not_raise(self):
+        import tempfile
+        import time
+        with tempfile.TemporaryDirectory() as folder:
+            port = self.Port([OSError('device gone')])
+            console = Console(port, Path(folder) / 'serial.log', Path(folder) / 'diag.jsonl', time.monotonic())
+            try:
+                self.assertFalse(console.wait_for('anything', 0.2, lambda: False))
+                port.close()
+                console.send('bench-state')
+            finally:
+                console.close()
+            self.assertIn('not sent', (Path(folder) / 'serial.log').read_text(encoding='utf-8'))
+
+
 class Settle(unittest.TestCase):
     class Console:
         def __init__(self, answers):
@@ -220,6 +304,70 @@ class Settle(unittest.TestCase):
         ended = run_plan(late, [{'sleep': 0}], settle, lambda: True, lambda t: None, clock=lambda: next(ticks))
         self.assertTrue(ended.endswith('; not settled'))
         self.assertLessEqual(len(late.sent), 2)
+
+
+NM = """\
+3fcaa8f0 000003d4 b (anonymous namespace)::pendingFirmwareDecision
+3fca535c 000003d4 b (anonymous namespace)::pendingFirmwareDecision
+3fca930c 000003d4 b (anonymous namespace)::pendingFirmwareDecision
+3fca6aa0 00002004 b mqttFrame
+3fc9a000 00000058 d esp_flash_default_host
+3fc9a100 00000028 d esp_flash_default_host
+3c0f0000 00001000 d inFlash
+42001234 00000040 t someFunction()
+3fcb0000 00000100 B wm
+         U undefinedSymbol
+3fcb0200 b noSize
+"""
+
+
+class GivingTheBoxBack(unittest.TestCase):
+    def test_a_finished_session_writes_its_backups_back(self):
+        self.assertEqual(restore_choice(written=True, restored=False, wanted=False), 'write')
+
+    def test_a_wanted_lockbox_keeps_its_backups_for_later(self):
+        # The watchdog stops the session within about a second of the request; a write
+        # begun then would be cut off, possibly inside NVS.
+        self.assertEqual(restore_choice(written=True, restored=False, wanted=True), 'leave')
+
+    def test_nothing_is_written_back_twice_or_over_a_box_that_was_not_written(self):
+        self.assertEqual(restore_choice(written=True, restored=True, wanted=False), 'nothing')
+        self.assertEqual(restore_choice(written=False, restored=False, wanted=False), 'nothing')
+        self.assertEqual(restore_choice(written=False, restored=False, wanted=True), 'nothing')
+
+
+class Statics(unittest.TestCase):
+    def test_only_data_in_internal_ram_counts(self):
+        found = memdiag.read_statics(NM)
+        self.assertEqual(len(found), 7)
+        self.assertNotIn('inFlash', [name for _, name in found])
+        self.assertNotIn('someFunction()', [name for _, name in found])
+        self.assertEqual(memdiag.statics(found)['bytes'], 3 * 980 + 8196 + 88 + 40 + 256)
+
+    def test_an_object_built_into_several_files_is_named_with_what_it_wastes(self):
+        summary = memdiag.statics(memdiag.read_statics(NM))
+        self.assertEqual(summary['repeated'][0],
+                         {'name': '(anonymous namespace)::pendingFirmwareDecision', 'copies': 3,
+                          'bytes': 2940, 'wasted': 1960})
+        # Two different objects of one name: the larger one is the copy that counts.
+        self.assertEqual(summary['repeated'][1]['wasted'], 40)
+        self.assertEqual(summary['wasted'], 2000)
+        self.assertEqual(summary['largest'][0], {'name': 'mqttFrame', 'bytes': 8196})
+        text = memdiag.render_statics(summary)
+        self.assertIn('3 x (anonymous namespace)::pendingFirmwareDecision', text)
+        self.assertIn('2000 bytes beyond one copy each', text)
+
+    def test_the_limit_fails_the_command(self):
+        import contextlib
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            symbols = Path(folder) / 'symbols.txt'
+            symbols.write_text(NM, encoding='utf-8')
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(memdiag.main(['statics', str(symbols), '--fail-repeated', '2000']), 0)
+                self.assertEqual(memdiag.main(['statics', str(symbols), '--fail-repeated', '1999']), 1)
+            self.assertIn('one source file', errors.getvalue())
 
 
 if __name__ == '__main__':

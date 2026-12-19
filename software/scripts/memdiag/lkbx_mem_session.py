@@ -10,8 +10,15 @@ the box into it. It then follows the steps, keeping the box's `Diag` lines and
 its memory warnings, each with the time and the step's mark, in
 `<output>/diag.jsonl`: nothing in that file names a device or a network. The
 raw serial log stays in `<output>/serial.log` on the rig and is not for
-sharing. At the end, or when a pull-request run asks for the Lockbox, the
-backups are written back and the box is reset into its own firmware.
+sharing. At the end the backups are written back and the box is reset into
+its own firmware.
+
+A pull-request or release run that asks for the Lockbox ends the session: the
+rig's watchdog stops a manual holder within about a second, so nothing is
+written back then (a write cut off inside NVS would cost the unit its stored
+network and identity). The run writes its own firmware. The backups stay in
+`<output>`; `--restore-only --output <output>` writes them back later if the
+unit should have them (a pull-request run has given it newer firmware).
 
 Without --image nothing is written or reset: the session only listens to the
 firmware that is on the box.
@@ -28,10 +35,10 @@ lets it carry on). Leave the box unlocked: end the steps on a wait for the
 state that says so.
 
 The file may instead be {"steps": [...], "settle": [...]}. The settle steps
-run only when the session ends early (a step failed, a pull-request run wants
-the Lockbox, the time limit passed), before the backups are written back, and
-get at most 90 s: a wait for a short timer lock to end, so the paddle is open
-when the box goes back to its own firmware.
+run only when the session ends early (a step failed, the time limit passed;
+a run that wants the Lockbox leaves no time for them), before the backups are
+written back, and get at most 90 s: a wait for a short timer lock to end, so
+the paddle is open when the box goes back to its own firmware.
 """
 from __future__ import annotations
 
@@ -52,7 +59,8 @@ REGIONS = {'nvs': (0x9000, 0x5000), 'otadata': (0xe000, 0x2000), 'app0': (0x1000
 
 KEEP = re.compile(r'Diag [MTH] |Internal RAM:|Could not start|esp-aes|Error create|Wi-Fi setup closed|'
                   r'Network recovery|stack left|Guru Meditation|Backtrace:|abort\(\)|Rebooting|rst:0x|'
-                  r'BENCH_STATE|Stack canary|stack overflow')
+                  r'BENCH_STATE|Stack canary|stack overflow|[Uu]pdate check|firmware update|OTA|'
+                  r'Firmware check failed|secure connection')
 NOTES = {'"event":"boot"': 'boot', '"event":"wifi_connected"': 'wifi_connected',
          '"event":"mqtt_connected"': 'mqtt_connected'}
 REDACT = [(re.compile(r'([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}'), '<mac>'),
@@ -69,8 +77,10 @@ def redact(text):
 class Console:
     """USB serial reader: the raw log to one file, the lines worth keeping to another."""
 
-    def __init__(self, port, raw_path, diag_path, started):
+    def __init__(self, port, raw_path, diag_path, started, reopen=None, reopen_for_s=60):
         self.port = port
+        self.reopen = reopen
+        self.reopen_for_s = reopen_for_s
         self.started = started
         self.lines = queue.Queue()
         self.raw = raw_path.open('a', encoding='utf-8')
@@ -94,7 +104,11 @@ class Console:
             try:
                 chunk = self.port.read(4096)
             except Exception:
-                return
+                # A box that restarts takes its USB serial port away for a moment.
+                if not self._reopen():
+                    return
+                pending = b''
+                continue
             if not chunk:
                 continue
             pending += chunk
@@ -109,10 +123,32 @@ class Console:
                         self.record({'note': note})
                 self.lines.put(line)
 
+    def _reopen(self):
+        if self.reopen is None:
+            return False
+        self.record({'note': 'serial port lost'})
+        deadline = time.monotonic() + self.reopen_for_s
+        while not self._stop.is_set() and time.monotonic() < deadline:
+            try:
+                self.port.close()
+            except Exception:
+                pass
+            try:
+                self.port = self.reopen()
+                self.record({'note': 'serial port back'})
+                return True
+            except Exception:
+                time.sleep(1)
+        return False
+
     def send(self, text):
         self.raw.write(f'{self.now():.2f} >> {text!r}\n')
-        self.port.write(('\n' + text + '\n').encode('ascii'))
-        self.port.flush()
+        try:
+            self.port.write(('\n' + text + '\n').encode('ascii'))
+            self.port.flush()
+        except Exception:
+            # The port is away (a restart); the step's wait decides what that means.
+            self.raw.write(f'{self.now():.2f} !! not sent\n')
 
     def drain(self):
         while not self.lines.empty():
@@ -170,6 +206,17 @@ def run_steps(console, steps, stop, say):
     return None
 
 
+def restore_choice(written, restored, wanted):
+    """What the end of a session does with the backups: 'nothing', 'leave' or 'write'.
+
+    A run that wants the Lockbox has the watchdog stop this process within about a second,
+    so a write begun then would be cut off, possibly inside NVS: the backups are left.
+    """
+    if not written or restored:
+        return 'nothing'
+    return 'leave' if wanted else 'write'
+
+
 def load_plan(text):
     """The steps file: a list of steps, or {"steps": [...], "settle": [...]}."""
     plan = json.loads(text)
@@ -199,6 +246,8 @@ def main(argv=None):
     parser.add_argument('--steps', type=Path, help='JSON list of steps; without it the session listens for --listen s')
     parser.add_argument('--listen', type=float, default=180)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--restore-only', action='store_true',
+                        help='write the backups an ended session left in --output back, and nothing else')
     parser.add_argument('--harness', type=Path, default=Path(__file__).resolve().parents[1] / 'hil')
     parser.add_argument('--fixture', type=Path, default=Path(r'C:\rad-hil\fixture.json'))
     parser.add_argument('--lock-directory', type=Path, default=Path(r'C:\rad-hil\locks'))
@@ -220,9 +269,11 @@ def main(argv=None):
     def say(text):
         print(f'{time.strftime("%H:%M:%S")} {text}', flush=True)
 
+    def wanted():
+        return (args.lock_directory / 'lockbox.lock.preempt').exists()
+
     def stop():
-        return ((args.lock_directory / 'lockbox.lock.preempt').exists()
-                or time.monotonic() - started > SESSION_LIMIT_S)
+        return wanted() or time.monotonic() - started > SESSION_LIMIT_S
 
     device = load_fixture(args.fixture, LKBX)[args.variant]
     spec = policy(LKBX, args.variant)
@@ -246,7 +297,12 @@ def main(argv=None):
         state = {'written': False, 'restored': False}
 
         def restore():
-            if not state['written'] or state['restored']:
+            choice = restore_choice(state['written'], state['restored'], wanted())
+            if choice == 'leave':
+                summary['restored'] = 'left: the Lockbox is wanted'
+                say(f'the Lockbox is wanted: nothing written back; the backups stay in {args.output} '
+                    '(--restore-only writes them back)')
+            if choice != 'write':
                 return
             state['restored'] = True
             try:
@@ -266,6 +322,15 @@ def main(argv=None):
                 say(f'restore failed: {error}; the backups stay in {args.output}')
 
         stack.callback(restore)
+
+        if args.restore_only:
+            for name, (_, size) in REGIONS.items():
+                if not backup[name].is_file() or backup[name].stat().st_size != size:
+                    raise RuntimeError(f'{args.output} holds no complete {name} backup')
+            state['written'] = True
+            restore()
+            say(json.dumps(summary))
+            return 0 if summary['restored'] is True else 1
 
         if args.image:
             if args.image.stat().st_size > REGIONS['app0'][1]:
@@ -287,24 +352,29 @@ def main(argv=None):
                         log, timeout=300, after='hard_reset')
             say('bench image written to app0; booting')
 
-        port = serial.Serial(port=None, baudrate=115200, timeout=.1, write_timeout=1)
-        port.dtr = False
-        port.rts = False
+        def open_port():
+            # DTR and RTS stay low: raising them resets the box.
+            port = serial.Serial(port=None, baudrate=115200, timeout=.1, write_timeout=1)
+            port.dtr = False
+            port.rts = False
+            port.port = find_port(device)
+            port.open()
+            return port
+
         for attempt in range(20):
             try:
-                port.port = find_port(device)
-                port.open()
+                port = open_port()
                 break
             except Exception:
                 time.sleep(1)
         else:
             raise RuntimeError('the Lockbox serial port did not come back')
-        console = Console(port, args.output / 'serial.log', args.output / 'diag.jsonl', started)
+        console = Console(port, args.output / 'serial.log', args.output / 'diag.jsonl', started, reopen=open_port)
         try:
             summary['ended'] = run_plan(console, steps, settle, stop, say)
         finally:
             console.close()
-            port.close()
+            console.port.close()
         say(summary['ended'])
 
     summary['seconds'] = round(time.monotonic() - started)

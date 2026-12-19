@@ -11,7 +11,7 @@ emulator runs (`../emulator/`) do not have.
 | `pio_memdiag.py` | PlatformIO pre-script for a bench build with the diagnostics |
 | `sdkconfig.memdiag.defaults` | the SDK settings that build adds (task run times and cores) |
 | `lkbx_mem_session.py` | Test Rig session: writes the bench image, follows a list of steps, keeps the `Diag` lines, writes the unit's own firmware back |
-| `memdiag.py` | turns a session's `diag.jsonl` into figures per step, or compares two sessions |
+| `memdiag.py` | turns a session's `diag.jsonl` into figures per step, compares two sessions, or lists a build's static objects in internal RAM |
 | `test_memdiag.py` | `python -m unittest discover -s software/scripts/memdiag -p 'test_*.py'` |
 
 ## The bench build
@@ -55,7 +55,7 @@ C:\rad-hil\venv\Scripts\python.exe -u lkbx_mem_session.py --variant r8 ^
 A manual, preemptible bench session, like the other bench tools: it holds
 `lockbox.lock`, checks the unit's factory MAC and flash size, backs up NVS,
 otadata and app0, writes the image to app0, follows the steps and writes the
-backups back. It stops at once when a pull-request run asks for the Lockbox.
+backups back.
 The image is a staging build, so the unit joins the bench network and the
 staging dashboard with its own stored credentials and identity.
 
@@ -63,6 +63,26 @@ staging dashboard with its own stored credentials and identity.
 the marks of the steps; nothing in it names a device or a network. The raw
 serial log (`serial.log`) stays on the rig: do not copy it into the
 repository, a pull request or an issue.
+
+A pull-request or release run that asks for the Lockbox ends the session:
+the rig's watchdog stops a manual holder within about a second. Nothing is
+written back then, because a write cut off inside NVS would cost the unit its
+stored network and identity; the run writes its own firmware, and the backups
+stay in `<output>`. After a pull-request run the unit has newer firmware than
+the backup and needs nothing more. When it does need its backup (a release
+run that used the other unit), write it back once the rig is free:
+
+```
+C:\rad-hil\venv\Scripts\python.exe -u lkbx_mem_session.py --variant r8 ^
+    --harness C:\rad-hil\harness --restore-only --output out1
+```
+
+Either way delete the backups afterwards: the NVS backup holds the bench
+network's credentials. A session that ends by itself deletes them.
+
+A box that restarts during a session takes its USB serial port away for a
+moment; the reader opens it again for up to a minute and notes both in
+`diag.jsonl` (`serial port lost`, `serial port back`).
 
 Steps are a JSON list (the script's docstring has the forms). Without a list
 the session listens for three minutes: boot, sign-in and the idle home menu.
@@ -72,8 +92,11 @@ says the box is unlocked with its paddle open (`"ready":true` in the
 `RAD_HEALTH` heartbeat): the NVS written back holds no lock, and a unit left
 with its paddle closed fails the next hardware validation. A session that
 locks the box gives its file as `{"steps": [...], "settle": [...]}`: the
-settle steps run only when the session ends early, for 90 s at most, before
-the backups are written back (a wait for a one-minute timer lock to end).
+settle steps run only when the session ends early (a step failed or the time
+limit passed), for 90 s at most, before the backups are written back (a wait
+for a one-minute timer lock to end). A run that wants the Lockbox leaves no
+time for them, so keep any lock in the steps to a minute: the box opens by
+itself when its timer runs out.
 
 ## Reading a session
 
@@ -105,3 +128,18 @@ What a figure means:
   after the kind. On the USB port a long line is at times cut by another
   task's log line; `memdiag.py` drops a line whose check does not match, so a
   sample can miss a few tasks but never names one that does not exist.
+
+## What stands in internal RAM before anything runs
+
+```bash
+~/.platformio/packages/toolchain-xtensa-esp32s3/bin/xtensa-esp32s3-elf-nm -S -C \
+    software/firmware/.pio/build/staging-r8/firmware.elf \
+  | python software/scripts/memdiag/memdiag.py statics -
+```
+
+`statics` reads the symbol table of any build (no bench image needed) and
+prints the static objects in internal RAM, largest first, and the objects that
+are built in more than once with what the further copies take. An object
+defined in a header is built into every source file that includes it; that is
+how one 980-byte record came to stand in internal RAM 17 times. `Firmware CI`
+runs it on every profile with `--fail-repeated 4096`.

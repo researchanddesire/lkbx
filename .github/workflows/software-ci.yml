@@ -144,6 +144,18 @@ jobs:
         # rad_ble.cpp alone takes about 5 GB to compile; at the default four
         # jobs an R8 build can exhaust the runner's memory and stop the runner.
         run: pio run -e "$PROFILE" -j 2
+      # An object defined in a header is built into every source file that
+      # includes it. The staged update record stood in internal RAM 17 times
+      # that way (16 KB). A few hundred bytes of SDK and state machine
+      # strings repeat by design.
+      - name: Check static objects in internal RAM
+        working-directory: software/firmware
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          "$HOME/.platformio/packages/toolchain-xtensa-esp32s3/bin/xtensa-esp32s3-elf-nm" \
+            -S -C ".pio/build/$PROFILE/firmware.elf" > "$RUNNER_TEMP/symbols.txt"
+          python ../scripts/memdiag/memdiag.py statics "$RUNNER_TEMP/symbols.txt" --fail-repeated 4096
       - name: Verify pinned SDK DHCP backport
         run: python software/scripts/test_sdk_security.py --regression
       # Development binaries contain per-run fixture credentials. Build outputs
