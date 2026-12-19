@@ -198,6 +198,8 @@ bool LKBX::wantsBootStep(bootStep::Step step) const {
             return sm->is("init.preflight.pairingCheck"_s);
         case Step::SESSION_SYNC:
             return sm->is("init.preflight.syncLockState"_s);
+        case Step::UPDATE_INSTALL:
+            return sm->is("update"_s);
         case Step::NONE:
             break;
     }
@@ -261,6 +263,11 @@ void LKBX::startBootStep(bootStep::Step step) {
                 bootHttpDone = true;
                 delayTimeout = 1000;
             }
+            break;
+        case Step::UPDATE_INSTALL:
+            // Leaves through the "could not start" page when there is no
+            // memory for the task (LKBX.wifi.cpp).
+            startUpdateInstall();
             break;
         case Step::NONE:
             break;

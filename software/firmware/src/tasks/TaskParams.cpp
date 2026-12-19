@@ -33,6 +33,7 @@ TaskHandle_t syncLockState = nullptr;
 TaskHandle_t syncClock = nullptr;
 TaskHandle_t wifiConnect = nullptr;
 TaskHandle_t mqttConnect = nullptr;
+TaskHandle_t updateCheck = nullptr;
 TaskHandle_t update = nullptr;
 
 }  // namespace TaskHandles

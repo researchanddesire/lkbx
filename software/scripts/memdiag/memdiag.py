@@ -129,7 +129,12 @@ def cpu(first, last):
         before = first['tasks'].get(key)
         if before is None:
             continue
-        shares[key] = ((task['run'] - before['run']) % WRAP) / wall_us
+        ran = (task['run'] - before['run']) % WRAP
+        if ran > wall_us:
+            # More than the time that passed: a task that ended and was started again under
+            # the same name (a menu page's), whose counter began at zero. Count the new one.
+            ran = task['run'] if task['run'] <= wall_us else 0
+        shares[key] = ran / wall_us
     if not any(shares.values()):
         return None  # the build keeps no run times
     load = {}
@@ -240,6 +245,56 @@ def compare(before, after):
     return '\n'.join(lines)
 
 
+# Internal RAM of the ESP32-S3 as data addresses (SOC_DRAM_LOW..SOC_DRAM_HIGH).
+INTERNAL_RAM = (0x3FC88000, 0x3FD00000)
+DATA_SYMBOLS = 'bBdD'
+
+
+def read_statics(text):
+    """The static objects in internal RAM from `nm -S -C firmware.elf`: [(bytes, name)]."""
+    found = []
+    for line in text.splitlines():
+        parts = line.rstrip().split(' ', 3)
+        if len(parts) < 4 or parts[2] not in DATA_SYMBOLS:
+            continue
+        try:
+            address, size = int(parts[0], 16), int(parts[1], 16)
+        except ValueError:
+            continue
+        if INTERNAL_RAM[0] <= address < INTERNAL_RAM[1] and size > 0:
+            found.append((size, parts[3]))
+    return found
+
+
+def statics(found, top=15):
+    """What stands in internal RAM for as long as the box is up, and what stands there more
+    than once: an object defined in a header (a `static`, or one in an anonymous namespace)
+    is built into every source file that includes it."""
+    by_name = {}
+    for size, name in found:
+        by_name.setdefault(name, []).append(size)
+    repeated = [{'name': name, 'copies': len(sizes), 'bytes': sum(sizes), 'wasted': sum(sizes) - max(sizes)}
+                for name, sizes in by_name.items() if len(sizes) > 1]
+    repeated.sort(key=lambda item: (-item['wasted'], item['name']))
+    largest = sorted(found, key=lambda item: (-item[0], item[1]))[:top]
+    return {
+        'bytes': sum(size for size, _ in found),
+        'objects': len(found),
+        'largest': [{'name': name, 'bytes': size} for size, name in largest],
+        'repeated': repeated,
+        'wasted': sum(item['wasted'] for item in repeated),
+    }
+
+
+def render_statics(summary, top=15):
+    lines = [f"static objects in internal RAM: {summary['bytes']} bytes in {summary['objects']} objects",
+             'largest:']
+    lines += [f"  {item['bytes']:>7}  {item['name']}" for item in summary['largest']]
+    lines.append(f"built in more than once: {summary['wasted']} bytes beyond one copy each")
+    lines += [f"  {item['wasted']:>7}  {item['copies']} x {item['name']}" for item in summary['repeated'][:top]]
+    return '\n'.join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -250,7 +305,25 @@ def main(argv=None):
     both = commands.add_parser('compare', help='two sessions with the same steps, side by side')
     both.add_argument('before', type=Path)
     both.add_argument('after', type=Path)
+    held = commands.add_parser('statics', help='static objects in internal RAM, from `nm -S -C firmware.elf`')
+    held.add_argument('symbols', type=Path, help="the nm output, or - for standard input")
+    held.add_argument('--json', action='store_true', help='print the summary as JSON')
+    held.add_argument('--fail-repeated', type=int, metavar='BYTES',
+                      help='fail when objects built in more than once take more than this beyond one copy each')
     args = parser.parse_args(argv)
+    if args.command == 'statics':
+        if str(args.symbols) == '-':
+            text = sys.stdin.read()
+        else:
+            text = args.symbols.read_text(encoding='utf-8', errors='replace')
+        summary = statics(read_statics(text))
+        print(json.dumps(summary, indent=1) if args.json else render_statics(summary))
+        if args.fail_repeated is not None and summary['wasted'] > args.fail_repeated:
+            print(f"FAIL: {summary['wasted']} bytes of internal RAM hold further copies of the same objects "
+                  f"(limit {args.fail_repeated}). Define the object in one source file, not in a header.",
+                  file=sys.stderr)
+            return 1
+        return 0
     if args.command == 'report':
         sizes = json.loads(args.stack_sizes.read_text(encoding='utf-8')) if args.stack_sizes else None
         summary = summarise(*load(args.diag), stack_sizes=sizes)

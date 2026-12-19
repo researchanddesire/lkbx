@@ -235,6 +235,18 @@ namespace Tasks {
         .core = 0,
     };
 
+    // The check of the Updating page (Settings > Update Device, or an update
+    // the dashboard pushes): the same request as the check at boot, so the
+    // same stack. On R8 that check left 4,544 of its 9,936 bytes free
+    // (2026-12-19 rig run).
+    constexpr TaskParams updateCheck = {
+        .name = "updateCheck",
+        .stackSize = checkUpdates.stackSize,
+        .priority = 1,
+        .core = 1,
+    };
+
+    // The install. Started only for a verified release that is due.
     constexpr TaskParams update = {
         .name = "updateTask",
         .stackSize = 32 * configMINIMAL_STACK_SIZE,
@@ -289,6 +301,7 @@ namespace TaskHandles {
     extern TaskHandle_t syncClock;
     extern TaskHandle_t wifiConnect;
     extern TaskHandle_t mqttConnect;
+    extern TaskHandle_t updateCheck;
     extern TaskHandle_t update;
 
 }  // namespace TaskHandles

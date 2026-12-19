@@ -42,6 +42,7 @@ the repository. Never commit or upload an ELF, a flash image, `serial.log` or `u
 | PSRAM, 8 MB octal (R8) | QEMU's octal PSRAM model crashes QEMU on the first flash page program, so the machine runs its quad model (`-m 8M`) and the octal driver's set-up is replaced: `psram_enable` returns 0 and `psram_get_size` the R8's size. The firmware's own memory test and its 64 KB write/read check then pass on the modelled RAM | `stubs-lkbx.json` |
 | Flash reads | QEMU's flash answers a quad I/O read two bytes late (NVS then looks corrupt and is erased on every start). The flash driver is told to use fast read before it probes the chip; same data, one line | `stubs-lkbx.json` (`set`) |
 | App image hash | hashing the 4 MB image through QEMU's flash mapping takes minutes and the firmware does it several times at boot. The world answers `bootloader_sha256_flash_contents` for the running image with the digest it computed from the same bytes and checked against the image's appended SHA-256 | `emulator.py`, `gdbside/world.py` |
+| Debug info | The Xtensa toolchain at times gives an inlined call that holds no code a length of -1 (`DW_AT_high_pc` 0xffffffff). GDB then takes every address above its start, in any other source file, for a part of that call: a stop in `digitalRead` looks like a stop eleven template calls deep in the state machine, a look-up of a name from there takes more than a minute, and call sites get the wrong names. `build` sets such a length to zero in the build folder's copy of the ELF and writes how many it found to `build.json` (`debug_info_repairs`); a folder from before is checked at its next run. The image that is flashed holds no debug info | `debuginfo.py` |
 | Sketch MD5 | `EspClass::getSketchSize` returns 0, so the MD5 the firmware logs is the MD5 of no data (reading the image back over SPI takes over an hour) | `stubs-lkbx.json` |
 | Backlight (LEDC) | `ledcSetup`, `ledcAttachPin` return; `ledcWrite` records the duty | |
 | Display (ST7789 on SPI2) | not modelled: the firmware draws into nothing. Pages are known by milestones (the functions that draw them), not by pixels | |
@@ -155,7 +156,11 @@ lowered to let a failing run through.
 - Emulator figures compare two builds of the firmware. They are not what a box reports: there is no
   Wi-Fi association, TLS session, MQTT client or display traffic, and those are where a real R8 runs
   out of internal RAM. Confirm on the Test Rig before quoting a figure as fact.
-- Speed: about 300 to 450 firmware milliseconds per wall second with the scenario's hooks.
+- Speed: about 300 to 450 firmware milliseconds per wall second with the scenario's hooks. A run that
+  crawls instead, with stalls of about a minute, is the debugger and not the firmware: it happened when
+  the debug info held a block with a negative length ("Debug info" above; boot-home then played 65 s
+  of firmware in 1,526 s and ran into its wall time limit). `LKBX_EMU_GDB_EXTRA` takes GDB commands
+  for looking into such a run.
 - R2 (`staging-r2`, 2 MB quad PSRAM) is wired in (`--env staging-r2`) but has not been run.
 - `Dockerfile` holds the same tools for machines that are not Linux x86_64; no workflow builds it yet.
 - No live mode and no screen capture yet; the OSSM tooling has both.
