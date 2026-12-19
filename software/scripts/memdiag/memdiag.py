@@ -18,15 +18,38 @@ import sys
 from pathlib import Path
 
 DIAG = re.compile(r'Diag ([MTH]) (.*?)\s*$')
+COLOUR = re.compile(r'\x1b\[[0-9;]*m')        # the log's colour codes wrap every line of a release build
+CHECK = re.compile(r'^(.*)\*([0-9A-F]{2})$')
+NAME = re.compile(r'^[A-Za-z0-9_ .:/-]{1,15}$')
 WRAP = 1 << 32
 
 
-def parse_diag(text):
+def checked(payload):
+    """(payload without its check, True | False | None): None for a line of a build that sent no check."""
+    match = CHECK.match(payload)
+    if not match:
+        return payload, None
+    body, value = match.groups()
+    total = 0
+    for char in body.encode('utf-8', 'replace'):
+        total ^= char
+    return body, total == int(value, 16)
+
+
+def has_check(text):
+    match = DIAG.search(COLOUR.sub('', text))
+    return bool(match) and checked(match.group(2))[1] is not None
+
+
+def parse_diag(text, require_check=False):
     """One log line -> ('M', {...}) | ('T', [task, ...]) | ('H', [owner, ...]) | None."""
-    match = DIAG.search(text)
+    match = DIAG.search(COLOUR.sub('', text))
     if not match:
         return None
     kind, payload = match.groups()
+    payload, good = checked(payload)
+    if good is False or (good is None and require_check):
+        return None                         # another task's log line landed in the middle of this one
     if kind == 'M':
         fields = dict(part.split('=', 1) for part in payload.split() if '=' in part)
         try:
@@ -37,7 +60,9 @@ def parse_diag(text):
     for entry in payload.split(';'):
         parts = entry.rsplit(',', 4 if kind == 'T' else 2)
         try:
-            if kind == 'T' and len(parts) == 5:
+            if not NAME.match(parts[0]):
+                continue
+            if kind == 'T' and len(parts) == 5 and parts[1] in ('0', '1', '-', '?'):
                 entries.append({'name': parts[0], 'core': parts[1], 'priority': int(parts[2]),
                                 'left': int(parts[3]), 'run': int(parts[4])})
             elif kind == 'H' and len(parts) == 3:
@@ -55,11 +80,14 @@ def task_key(task):
 def read_samples(records):
     """`diag.jsonl` records -> (samples, marks). A sample is one `Diag M` with its T and H lines."""
     samples, marks = [], []
+    records = list(records)
+    # A build that sends checks sends one on every line: a line without one was cut.
+    strict = any(has_check(record.get('line', '')) for record in records)
     for record in records:
         if 'mark' in record:
             marks.append({'t': record['t'], 'name': record['mark']})
             continue
-        parsed = parse_diag(record.get('line', ''))
+        parsed = parse_diag(record.get('line', ''), require_check=strict)
         if parsed is None:
             continue
         kind, value = parsed

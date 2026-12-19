@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import memdiag
-from lkbx_mem_session import KEEP, redact, run_steps
+from lkbx_mem_session import KEEP, load_plan, redact, run_plan, run_steps
 
 PREFIX = '[ 12345][I][memoryDiag.cpp:90] serviceMemoryDiag(): [MemoryDiagnostics] '
 
@@ -28,6 +28,39 @@ class Parsing(unittest.TestCase):
         self.assertEqual(memdiag.parse_diag(PREFIX + 'Diag H wifi,8584,31;boot,34372,120')[1][1]['bytes'], 34372)
         self.assertIsNone(memdiag.parse_diag('Internal RAM: largest free block 1 bytes'))
         self.assertIsNone(memdiag.parse_diag(PREFIX + 'Diag M up=abc'))
+
+    def test_colour_codes_around_a_line_are_ignored(self):
+        kind, value = memdiag.parse_diag('\x1b[0;32mI (4438) MemoryDiagnostics: Diag M up=4430 free=51039 '
+                                         'largest=43008 lowest=50983 failed=0 ext=8351963 tasks=26 run=4432888\x1b[0m')
+        self.assertEqual((kind, value['free'], value['run']), ('M', 51039, 4432888))
+        kind, tasks = memdiag.parse_diag('\x1b[0;32mI (1) x: Diag T Tmr Svc,0,1,1304,14\x1b[0m')
+        self.assertEqual(tasks, [{'name': 'Tmr Svc', 'core': '0', 'priority': 1, 'left': 1304, 'run': 14}])
+
+    def test_a_line_with_a_check_is_kept_only_when_it_matches(self):
+        body = 'drawMenu,1,1,644,123;wifi,0,23,3740,9'
+        check = 0
+        for char in body.encode():
+            check ^= char
+        good = f'I (1) MemoryDiagnostics: Diag T {body}*{check:02X}'
+        self.assertEqual([task['name'] for task in memdiag.parse_diag(good)[1]], ['drawMenu', 'wifi'])
+        self.assertIsNone(memdiag.parse_diag(good.replace('drawMenu', 'headedrawMenu')))
+        self.assertTrue(memdiag.has_check(good))
+        # Without a check a line is taken as it is, unless the file's other lines carry one.
+        plain = f'Diag T {body}'
+        self.assertIsNotNone(memdiag.parse_diag(plain))
+        self.assertIsNone(memdiag.parse_diag(plain, require_check=True))
+        memory = 'up=1 free=2 largest=3 lowest=4 failed=0 ext=5 tasks=2 run=0'
+        check = 0
+        for char in memory.encode():
+            check ^= char
+        samples, _ = memdiag.read_samples([{'t': 1, 'line': f'Diag M {memory}*{check:02X}'}, {'t': 1, 'line': good},
+                                           {'t': 1, 'line': 'Diag T cut,1,1,5,5'}])
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(sorted(samples[0]['tasks']), ['drawMenu@1', 'wifi@0'])
+
+    def test_an_entry_that_is_no_task_is_left_out(self):
+        _, tasks = memdiag.parse_diag('Diag T httpWorker,0,1,39yDiagnostics: Diag T tiT,-,18,2740,5;ok,7,1,5,5;fine,1,1,5,5')
+        self.assertEqual([task['name'] for task in tasks], ['fine'])
 
     def test_a_cut_entry_is_left_out(self):
         self.assertEqual(len(memdiag.parse_diag(PREFIX + 'Diag T a,0,1,100,5;b,1,2')[1]), 1)
@@ -137,6 +170,56 @@ class Session(unittest.TestCase):
         steps = [{'send': 'bench-state', 'expect': 'home', 'tries': 5}]
         self.assertIsNone(run_steps(console, steps, lambda: False, lambda text: None))
         self.assertEqual(len(console.sent), 3)
+
+
+class Settle(unittest.TestCase):
+    class Console:
+        def __init__(self, answers):
+            self.sent, self.records, self.answers = [], [], answers
+
+        def record(self, entry):
+            self.records.append(entry)
+
+        def drain(self):
+            pass
+
+        def send(self, text):
+            self.sent.append(text)
+
+        def wait_for(self, pattern, timeout, stop):
+            return self.answers.get(pattern, False)
+
+    def test_a_plan_is_a_list_or_steps_with_settle(self):
+        self.assertEqual(load_plan('[{"sleep": 1}]'), ([{'sleep': 1}], []))
+        self.assertEqual(load_plan('{"steps": [{"sleep": 1}], "settle": [{"send": "x"}]}'),
+                         ([{'sleep': 1}], [{'send': 'x'}]))
+
+    def test_settle_steps_run_only_when_the_session_ends_early(self):
+        settle = [{'send': 'bench-state', 'expect': 'open'}]
+        done = self.Console({'home': True})
+        self.assertEqual(run_plan(done, [{'send': 'a', 'expect': 'home'}], settle, lambda: False, lambda t: None),
+                         'all steps done')
+        self.assertEqual(done.sent, ['a'])
+
+        cut = self.Console({'open': True})
+        ended = run_plan(cut, [{'send': 'a', 'expect': 'home'}], settle, lambda: False, lambda t: None)
+        self.assertEqual(ended, 'step 0 did not get what it waited for; settled')
+        self.assertEqual(cut.sent, ['a', 'bench-state'])
+        self.assertIn({'mark': 'settle'}, cut.records)
+
+    def test_settle_runs_although_the_lockbox_is_wanted_and_ends_at_its_limit(self):
+        settle = [{'send': 'bench-state', 'expect': 'open', 'tries': 5}]
+        wanted = self.Console({'open': True})
+        ended = run_plan(wanted, [{'sleep': 0}], settle, lambda: True, lambda t: None)
+        self.assertTrue(ended.startswith('stopped'))
+        self.assertTrue(ended.endswith('; settled'))
+        self.assertEqual(wanted.sent, ['bench-state'])
+
+        ticks = iter(range(0, 100000, 60))                    # every look at the clock is a minute later
+        late = self.Console({})
+        ended = run_plan(late, [{'sleep': 0}], settle, lambda: True, lambda t: None, clock=lambda: next(ticks))
+        self.assertTrue(ended.endswith('; not settled'))
+        self.assertLessEqual(len(late.sent), 2)
 
 
 if __name__ == '__main__':

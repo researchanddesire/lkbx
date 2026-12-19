@@ -26,6 +26,12 @@ the samples that follow):
 A step that does not get what it waits for ends the session ("optional": true
 lets it carry on). Leave the box unlocked: end the steps on a wait for the
 state that says so.
+
+The file may instead be {"steps": [...], "settle": [...]}. The settle steps
+run only when the session ends early (a step failed, a pull-request run wants
+the Lockbox, the time limit passed), before the backups are written back, and
+get at most 90 s: a wait for a short timer lock to end, so the paddle is open
+when the box goes back to its own firmware.
 """
 from __future__ import annotations
 
@@ -41,6 +47,7 @@ from pathlib import Path
 
 LKBX = 'researchanddesire/lkbx'
 SESSION_LIMIT_S = 25 * 60
+SETTLE_LIMIT_S = 90
 REGIONS = {'nvs': (0x9000, 0x5000), 'otadata': (0xe000, 0x2000), 'app0': (0x10000, 0x640000)}
 
 KEEP = re.compile(r'Diag [MTH] |Internal RAM:|Could not start|esp-aes|Error create|Wi-Fi setup closed|'
@@ -163,6 +170,28 @@ def run_steps(console, steps, stop, say):
     return None
 
 
+def load_plan(text):
+    """The steps file: a list of steps, or {"steps": [...], "settle": [...]}."""
+    plan = json.loads(text)
+    if isinstance(plan, dict):
+        return list(plan.get('steps', [])), list(plan.get('settle', []))
+    return list(plan), []
+
+
+def run_plan(console, steps, settle, stop, say, clock=time.monotonic):
+    """Follows the steps and, when they end early, the settle steps for SETTLE_LIMIT_S at most."""
+    ended = run_steps(console, steps, stop, say)
+    if ended is None:
+        return 'all steps done'
+    if settle:
+        console.record({'mark': 'settle'})
+        say(f'{ended}; settling before the box is given back')
+        limit = clock() + SETTLE_LIMIT_S
+        settled = run_steps(console, settle, lambda: clock() > limit, say)
+        ended += '; settled' if settled is None else '; not settled'
+    return ended
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--variant', choices=('r2', 'r8'), required=True)
@@ -175,8 +204,8 @@ def main(argv=None):
     parser.add_argument('--lock-directory', type=Path, default=Path(r'C:\rad-hil\locks'))
     parser.add_argument('--legacy-lock', type=Path, default=Path(r'C:\lkbx-hil\fixture.lock'))
     args = parser.parse_args(argv)
-    steps = json.loads(args.steps.read_text(encoding='utf-8')) if args.steps else [
-        {'mark': 'listen', 'sleep': args.listen}]
+    steps, settle = load_plan(args.steps.read_text(encoding='utf-8')) if args.steps else (
+        [{'mark': 'listen', 'sleep': args.listen}], [])
 
     sys.path.insert(0, str(args.harness))
     import serial
@@ -272,7 +301,7 @@ def main(argv=None):
             raise RuntimeError('the Lockbox serial port did not come back')
         console = Console(port, args.output / 'serial.log', args.output / 'diag.jsonl', started)
         try:
-            summary['ended'] = run_steps(console, steps, stop, say) or 'all steps done'
+            summary['ended'] = run_plan(console, steps, settle, stop, say)
         finally:
             console.close()
             port.close()

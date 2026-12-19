@@ -70,7 +70,10 @@ the session listens for three minutes: boot, sign-in and the idle home menu.
 repository does. Whatever the steps do, end them on a wait for the state that
 says the box is unlocked with its paddle open (`"ready":true` in the
 `RAD_HEALTH` heartbeat): the NVS written back holds no lock, and a unit left
-with its paddle closed fails the next hardware validation.
+with its paddle closed fails the next hardware validation. A session that
+locks the box gives its file as `{"steps": [...], "settle": [...]}`: the
+settle steps run only when the session ends early, for 90 s at most, before
+the backups are written back (a wait for a one-minute timer lock to end).
 
 ## Reading a session
 
@@ -98,3 +101,7 @@ What a figure means:
 - **Lowest ever** is the heap's low-water mark since boot; it only goes down.
 - Figures of two sessions compare only when the steps, the unit and the
   network were the same.
+- Every `Diag` line ends in `*` and two hex digits, the XOR of its characters
+  after the kind. On the USB port a long line is at times cut by another
+  task's log line; `memdiag.py` drops a line whose check does not match, so a
+  sample can miss a few tasks but never names one that does not exist.

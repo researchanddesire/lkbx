@@ -38,9 +38,17 @@ struct Scratch {
 };
 Scratch *scratch = nullptr;
 
+// Every line ends in '*' and two hex digits: the XOR of the characters
+// between the kind and the '*'. Log lines of other tasks land in the middle
+// of a long line on the USB port, and a reader must be able to tell.
 void flush(const char *kind) {
     if (scratch->used == 0) return;
-    ESP_LOGI(MEMORY_TAG, "Diag %s %s", kind, scratch->line);
+    uint8_t check = 0;
+    for (size_t i = 0; i < scratch->used; i++) {
+        check ^= static_cast<uint8_t>(scratch->line[i]);
+    }
+    ESP_LOGI(MEMORY_TAG, "Diag %s %s*%02X", kind, scratch->line,
+             static_cast<unsigned>(check));
     scratch->used = 0;
     scratch->line[0] = '\0';
 }
@@ -88,19 +96,25 @@ void serviceMemoryDiag() {
     uint32_t runTotal = 0;
     const UBaseType_t count =
         uxTaskGetSystemState(scratch->tasks, kMaxTasks, &runTotal);
-    ESP_LOGI(MEMORY_TAG,
-             "Diag M up=%u free=%u largest=%u lowest=%u failed=%u ext=%u "
-             "tasks=%u run=%u",
-             static_cast<unsigned>(now),
-             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-             static_cast<unsigned>(
-                 heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
-             static_cast<unsigned>(
-                 heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
-             static_cast<unsigned>(internalAllocationFailures()),
-             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
-             static_cast<unsigned>(uxTaskGetNumberOfTasks()),
-             static_cast<unsigned>(runTotal));
+    const int written = snprintf(
+        scratch->line, kLineBytes,
+        "up=%u free=%u largest=%u lowest=%u failed=%u ext=%u tasks=%u run=%u",
+        static_cast<unsigned>(now),
+        static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+        static_cast<unsigned>(
+            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
+        static_cast<unsigned>(
+            heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+        static_cast<unsigned>(internalAllocationFailures()),
+        static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+        static_cast<unsigned>(uxTaskGetNumberOfTasks()),
+        static_cast<unsigned>(runTotal));
+    if (written > 0 && static_cast<size_t>(written) < kLineBytes) {
+        scratch->used = static_cast<size_t>(written);
+        flush("M");
+    }
+    scratch->used = 0;
+    scratch->line[0] = '\0';
     // Zero means more tasks than the table holds: say so rather than print
     // a picture with tasks missing.
     if (count == 0) {
