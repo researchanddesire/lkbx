@@ -784,7 +784,76 @@ void LKBX::serviceStateRead() {
 }
 
 // update methods
+//
+// The Updating page asks the dashboard first, on a small stack, and takes the
+// install task's 26.5 KB only when a verified release is due. Before, the
+// install task did the asking too: from Settings > Update Device on a box
+// that is online, its stack either could not be found in one piece (R8, the
+// largest block was 9 KB) or left too little internal RAM for the secure
+// connection of the check, and the page ended on "Update Check Failed"
+// (rad-app#3489).
 void LKBX::startUpdate() {
+    if (firmwareUpdateIsStaged()) {
+        // The check at boot (or an earlier visit of this page) has staged a
+        // verified release: nothing is left to ask.
+        startUpdateInstall();
+        return;
+    }
+    if (TaskHandles::updateCheck != nullptr) {
+        // A check from an earlier visit of this page is still waiting for
+        // its answer. Its result ends this visit.
+        return;
+    }
+    if (!startTaskWithRetry(updateCheckTask, Tasks::updateCheck, this,
+                            &TaskHandles::updateCheck)) {
+        TaskHandles::updateCheck = nullptr;
+        ESP_LOGE(OTA_TAG,
+                 "Could not start the update check; carrying on without it");
+        updateCheck::record(updateCheck::Outcome::NOT_STARTED);
+        sm->process_event(Error{.error = ErrorT::UPDATE_CHECK_FAILED});
+    }
+}
+
+void LKBX::updateCheckTask(void *pvParameters) {
+    static_cast<LKBX *>(pvParameters)->runUpdateCheck();
+    // Includes the page the result led to, which is drawn on this stack.
+    ESP_LOGI(UPDATE_TAG,
+             "Update check ended: at least %u bytes of its %u-byte stack have "
+             "stayed free",
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+             static_cast<unsigned>(Tasks::updateCheck.stackSize));
+    TaskHandles::updateCheck = nullptr;
+    vTaskDelete(nullptr);
+}
+
+void LKBX::runUpdateCheck() {
+    const bool staged = checkDatabaseForUpdate();
+    switch (updateCheck::afterCheck(staged, updateCheck::last())) {
+        case updateCheck::Next::INSTALL:
+            // The install task gets its stack from the delay task, a moment
+            // from now: this task has ended by then and given its own back
+            // (utils/bootStep.h).
+            ESP_LOGI(UPDATE_TAG, "A verified update is due; starting it");
+            bootHandover.ask(bootStep::Step::UPDATE_INSTALL, millis());
+            break;
+        case updateCheck::Next::UP_TO_DATE:
+            // "You're up to date!" only for the dashboard's answer that no
+            // update is due (rad-app#3398).
+            ESP_LOGI(UPDATE_TAG, "No firmware update is due");
+            sm->process_event(Error{.error = ErrorT::NO_UPDATE_AVAILABLE});
+            break;
+        case updateCheck::Next::CHECK_FAILED:
+            ESP_LOGW(UPDATE_TAG,
+                     "The update check got no answer it can use");
+            sm->process_event(Error{.error = ErrorT::UPDATE_CHECK_FAILED});
+            break;
+    }
+}
+
+// The install task, for a release a check has staged. Called from the page's
+// entry (the boot check staged it) or by the delay task after the page's own
+// check.
+void LKBX::startUpdateInstall() {
     if (!startTaskWithRetry(updateTask, Tasks::update, this,
                             &TaskHandles::update)) {
         // The Updating page has no buttons, and a locked box can be sent here
@@ -792,7 +861,7 @@ void LKBX::startUpdate() {
         // Leave through the "could not start" page: Back returns home, which
         // restores a lock, and Retry tries again. Restarting instead (as a
         // failed install does) could loop on a forced update while memory
-        // stays short. It is not "up to date": nothing was checked.
+        // stays short. It is not "up to date": nothing was installed.
         TaskHandles::update = nullptr;
         ESP_LOGE(OTA_TAG, "Could not start the update; carrying on without it");
         updateCheck::record(updateCheck::Outcome::NOT_STARTED);

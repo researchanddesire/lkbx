@@ -86,6 +86,17 @@ void test_the_clock_wrapping_does_not_hold_a_step_back() {
     TEST_ASSERT_TRUE(handover.take(0xFFFFFFF0u + 40) == Step::CLOCK_SYNC);
 }
 
+void test_the_install_task_waits_for_the_check_tasks_stack() {
+    // The Updating page's check asks for the install as its own task ends
+    // (LKBX::runUpdateCheck). The delay task starts it on its next pass, not
+    // in the millisecond it was asked for.
+    Handover handover;
+    handover.ask(Step::UPDATE_INSTALL, 90000);
+    TEST_ASSERT_TRUE(handover.take(90000) == Step::NONE);
+    TEST_ASSERT_TRUE(handover.take(90100) == Step::UPDATE_INSTALL);
+    TEST_ASSERT_TRUE(handover.take(90200) == Step::NONE);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_nothing_waits_at_first);
@@ -94,5 +105,6 @@ int main(int, char **) {
     RUN_TEST(test_the_delay_tasks_passes_start_every_step_of_a_start);
     RUN_TEST(test_a_newer_step_replaces_one_that_still_waits);
     RUN_TEST(test_the_clock_wrapping_does_not_hold_a_step_back);
+    RUN_TEST(test_the_install_task_waits_for_the_check_tasks_stack);
     return UNITY_END();
 }

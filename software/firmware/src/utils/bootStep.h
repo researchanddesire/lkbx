@@ -32,6 +32,11 @@ enum class Step : uint8_t {
     MQTT_CONNECT,
     PAIRING_CHECK,
     SESSION_SYNC,
+    // Not a step of a start, but the same handover: the install task of the
+    // Updating page, asked for by the page's own check task as it ends
+    // (LKBX::runUpdateCheck). Its 26.5 KB stack is the largest the firmware
+    // creates, so it is taken once the check's stack has come back.
+    UPDATE_INSTALL,
 };
 
 constexpr uint32_t kSettleMs = 30;

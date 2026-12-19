@@ -165,6 +165,9 @@ class LKBX {
     String offerSessionId;
     uint32_t decisionPublishedMs = 0;
     void startUpdate();
+    static void updateCheckTask(void *pvParameters);
+    void runUpdateCheck();
+    void startUpdateInstall();
     static void updateTask(void *pvParameters);
     void startWifiConnection();
     void startMqttConnection();

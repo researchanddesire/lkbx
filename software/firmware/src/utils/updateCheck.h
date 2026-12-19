@@ -35,9 +35,26 @@ inline bool showsUpToDate(Outcome outcome) {
     return outcome == Outcome::UP_TO_DATE;
 }
 
+// What the Updating page does once its check has an outcome. The check runs
+// on a small task of its own (LKBX::runUpdateCheck); only a verified release
+// that is due goes on to the install task, whose stack is 26.5 KB.
+enum class Next : std::uint8_t {
+    INSTALL,       // hand over to the install task
+    UP_TO_DATE,    // the page ends on "You're up to date!"
+    CHECK_FAILED,  // the page ends on "Update Check Failed"
+};
+
+// `staged` is what the check itself returned: a verified release that is due
+// is staged. Without one, an outcome of UPDATE_READY is not a reason to
+// install (it is another check's), and it is not "up to date" either.
+inline Next afterCheck(bool staged, Outcome outcome) {
+    if (staged) return Next::INSTALL;
+    return showsUpToDate(outcome) ? Next::UP_TO_DATE : Next::CHECK_FAILED;
+}
+
 // The last outcome, kept for the page that explains a failed check. Written
-// by the update task (or the task that could not start it) before it sends
-// the event that draws the page.
+// by the check or the update task (or the task that could not start one)
+// before it sends the event that draws the page.
 inline std::atomic<Outcome> &lastOutcome() {
     static std::atomic<Outcome> outcome{Outcome::NO_ANSWER};
     return outcome;
