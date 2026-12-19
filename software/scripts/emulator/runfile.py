@@ -103,6 +103,26 @@ def internal_failures(failures):
     return [f for f in failures if f.get("kind") == "task" or not f.get("caps", 0) & MALLOC_CAP_SPIRAM]
 
 
+MEMORY_MARK = "memory mark"
+MARK_WINDOW_MS = 2000
+
+
+def memory_marks(d):
+    """[[t, free internal RAM]] for every `memory mark` event of a scenario: the median of the
+    samples in the two seconds before it. A scenario leaves a mark each time the box is back at
+    the same place (the home menu after a lock, say), so the first minus the last is what the
+    rounds between them cost for good (`ram_free_drift`; a leak shows as a positive figure)."""
+    samples = sorted((r[0], r[1]) for r in list(d.get("ram", [])) + list(d.get("heap", [])))
+    marks = []
+    for e in d.get("events", []):
+        if e.get("msg") != MEMORY_MARK:
+            continue
+        window = sorted(free for t, free in samples if e["t"] - MARK_WINDOW_MS <= t <= e["t"])
+        if window:
+            marks.append([e["t"], window[len(window) // 2]])
+    return marks
+
+
 def summarize(d, facts, result, scenario=None, mode="recorded"):
     """The numbers a reviewer compares between two builds, and a verdict.
 
@@ -137,6 +157,11 @@ def summarize(d, facts, result, scenario=None, mode="recorded"):
     if facts.get("psram_low") is not None:
         psram.append(facts["psram_low"])
     s["psram_free_min"] = min(psram, default=None)
+    marks = memory_marks(d)
+    if marks:
+        s["ram_free_marks"] = marks
+        if len(marks) > 1:
+            s["ram_free_drift"] = marks[0][1] - marks[-1][1]
     seen_failures = internal_failures(d["failures"])
     reported = int(facts.get("firmware_alloc_failed") or 0)
     s["failed_allocs"] = max(len(seen_failures), reported) if recorded else (reported if d["health"] else None)
@@ -309,6 +334,7 @@ def check_file(path, needles=None):
 METRICS = [("duration_ms", "Duration (ms)"), ("ram_free_min", "Free internal RAM, lowest (B)"),
            ("ram_largest_min", "Largest internal block, lowest (B)"),
            ("ram_min_since_boot", "Firmware's lowest ever (B)"), ("psram_free_min", "Free PSRAM, lowest (B)"),
+           ("ram_free_drift", "Free internal RAM lost between memory marks (B)"),
            ("failed_allocs", "Failed internal allocations"), ("restarts", "Restarts"), ("panics", "Panics"),
            ("verdict", "Verdict")]
 

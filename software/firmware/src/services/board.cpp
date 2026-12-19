@@ -69,14 +69,12 @@ void initPowerDetect() {
 
 void initServices() {
     initNimble(lkbx);
-    ESP_LOGD(TASKDEBUG_TAG, "Creating nimble task");
-    xTaskCreatePinnedToCore(
-        nimbleTask, Tasks::nimble.name, Tasks::nimble.stackSize, lkbx,
-        Tasks::nimble.priority, &TaskHandles::nimble, Tasks::nimble.core);
 
     initWM();
     initHttpWorker();
 }
+
+void serviceLegacyBle() { serviceLegacyBleQueue(); }
 
 void initButtonGPIO() {
     rtc_gpio_deinit(gpio_num_t(Pins::Buttons::buttonBack));

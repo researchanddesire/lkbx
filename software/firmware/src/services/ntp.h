@@ -41,22 +41,4 @@ static void updateTime() {
     }
 }
 
-[[noreturn]] static void hourlyWebTasks(void* pvParameters) {
-    // TODO: checking if we actually need this.
-    vTaskDelete(nullptr);
-    return;
-}
-
-static void initNTP() {
-    // The clock is never restored from flash. Only the dashboard's verified
-    // HTTPS time (updateTime) sets it; a box that lost power keeps an unset
-    // clock until then, and its local timers run on that clock.
-
-    ESP_LOGD(TASKDEBUG_TAG, "Creating hourly web tasks task");
-    xTaskCreatePinnedToCore(hourlyWebTasks, Tasks::hourlyWeb.name,
-                            Tasks::hourlyWeb.stackSize, nullptr,
-                            Tasks::hourlyWeb.priority, &TaskHandles::hourlyWeb,
-                            Tasks::hourlyWeb.core);
-}
-
 #endif  // LOCKBOX_NTP_H

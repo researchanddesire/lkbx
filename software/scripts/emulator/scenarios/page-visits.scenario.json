@@ -1,0 +1,383 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "page-visits",
+  "name": "Settings pages three times: memory after each round",
+  "description": "From the home menu: Settings, Wi-Fi Settings (its setup portal opens), Back, Settings again, Bluetooth Pairing (a pairing window opens), Back, Back. Three rounds, with a memory mark on the home menu after each: the pages start and end tasks, a portal and a pairing window, and none of it may stay allocated.",
+  "limits": {
+    "firmware_ms": 240000,
+    "wall_s": 3600
+  },
+  "milestones": [
+    {
+      "symbol": "LKBX::drawBlePairingPage",
+      "label": "bluetooth pairing"
+    }
+  ],
+  "expect": {
+    "restarts": 0,
+    "milestones": [
+      "hello",
+      "wifi setup",
+      "menu",
+      "bluetooth pairing"
+    ],
+    "ram_free_drift_at_most": 512
+  },
+  "steps": [
+    {
+      "after": "wifi setup",
+      "chapter": "Wi-Fi setup",
+      "do": [
+        {
+          "at": 3000,
+          "press": 150,
+          "label": "enter pressed",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Home, round 1",
+      "do": [
+        {
+          "at": 3000,
+          "encoder": 8,
+          "label": "dial to Settings"
+        },
+        {
+          "at": 4000,
+          "press": 150,
+          "label": "enter pressed: Settings",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Settings 1",
+      "do": [
+        {
+          "at": 2500,
+          "encoder": 4,
+          "label": "dial to Wi-Fi Settings"
+        },
+        {
+          "at": 3500,
+          "press": 150,
+          "label": "enter pressed: Wi-Fi Settings",
+          "retry_until": "wifi setup"
+        }
+      ]
+    },
+    {
+      "after": "wifi setup",
+      "chapter": "Wi-Fi Settings 1",
+      "do": [
+        {
+          "at": 8000,
+          "press": 150,
+          "which": "back",
+          "label": "back pressed: home",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Home again 1",
+      "do": [
+        {
+          "at": 3000,
+          "encoder": 8,
+          "label": "dial to Settings"
+        },
+        {
+          "at": 4000,
+          "press": 150,
+          "label": "enter pressed: Settings",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Settings again 1",
+      "do": [
+        {
+          "at": 2500,
+          "encoder": 12,
+          "label": "dial to Bluetooth Pairing"
+        },
+        {
+          "at": 3500,
+          "press": 150,
+          "label": "enter pressed: Bluetooth Pairing",
+          "retry_until": "bluetooth pairing"
+        }
+      ]
+    },
+    {
+      "after": "bluetooth pairing",
+      "chapter": "Bluetooth Pairing 1",
+      "do": [
+        {
+          "at": 6000,
+          "press": 150,
+          "which": "back",
+          "label": "back pressed: Settings",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Settings, leaving 1",
+      "do": [
+        {
+          "at": 2500,
+          "press": 150,
+          "which": "back",
+          "label": "back pressed: home",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Home, round 2",
+      "do": [
+        {
+          "at": 5000,
+          "label": "memory mark"
+        },
+        {
+          "at": 6000,
+          "encoder": 8,
+          "label": "dial to Settings"
+        },
+        {
+          "at": 7000,
+          "press": 150,
+          "label": "enter pressed: Settings",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Settings 2",
+      "do": [
+        {
+          "at": 2500,
+          "encoder": 4,
+          "label": "dial to Wi-Fi Settings"
+        },
+        {
+          "at": 3500,
+          "press": 150,
+          "label": "enter pressed: Wi-Fi Settings",
+          "retry_until": "wifi setup"
+        }
+      ]
+    },
+    {
+      "after": "wifi setup",
+      "chapter": "Wi-Fi Settings 2",
+      "do": [
+        {
+          "at": 8000,
+          "press": 150,
+          "which": "back",
+          "label": "back pressed: home",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Home again 2",
+      "do": [
+        {
+          "at": 3000,
+          "encoder": 8,
+          "label": "dial to Settings"
+        },
+        {
+          "at": 4000,
+          "press": 150,
+          "label": "enter pressed: Settings",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Settings again 2",
+      "do": [
+        {
+          "at": 2500,
+          "encoder": 12,
+          "label": "dial to Bluetooth Pairing"
+        },
+        {
+          "at": 3500,
+          "press": 150,
+          "label": "enter pressed: Bluetooth Pairing",
+          "retry_until": "bluetooth pairing"
+        }
+      ]
+    },
+    {
+      "after": "bluetooth pairing",
+      "chapter": "Bluetooth Pairing 2",
+      "do": [
+        {
+          "at": 6000,
+          "press": 150,
+          "which": "back",
+          "label": "back pressed: Settings",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Settings, leaving 2",
+      "do": [
+        {
+          "at": 2500,
+          "press": 150,
+          "which": "back",
+          "label": "back pressed: home",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Home, round 3",
+      "do": [
+        {
+          "at": 5000,
+          "label": "memory mark"
+        },
+        {
+          "at": 6000,
+          "encoder": 8,
+          "label": "dial to Settings"
+        },
+        {
+          "at": 7000,
+          "press": 150,
+          "label": "enter pressed: Settings",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Settings 3",
+      "do": [
+        {
+          "at": 2500,
+          "encoder": 4,
+          "label": "dial to Wi-Fi Settings"
+        },
+        {
+          "at": 3500,
+          "press": 150,
+          "label": "enter pressed: Wi-Fi Settings",
+          "retry_until": "wifi setup"
+        }
+      ]
+    },
+    {
+      "after": "wifi setup",
+      "chapter": "Wi-Fi Settings 3",
+      "do": [
+        {
+          "at": 8000,
+          "press": 150,
+          "which": "back",
+          "label": "back pressed: home",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Home again 3",
+      "do": [
+        {
+          "at": 3000,
+          "encoder": 8,
+          "label": "dial to Settings"
+        },
+        {
+          "at": 4000,
+          "press": 150,
+          "label": "enter pressed: Settings",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Settings again 3",
+      "do": [
+        {
+          "at": 2500,
+          "encoder": 12,
+          "label": "dial to Bluetooth Pairing"
+        },
+        {
+          "at": 3500,
+          "press": 150,
+          "label": "enter pressed: Bluetooth Pairing",
+          "retry_until": "bluetooth pairing"
+        }
+      ]
+    },
+    {
+      "after": "bluetooth pairing",
+      "chapter": "Bluetooth Pairing 3",
+      "do": [
+        {
+          "at": 6000,
+          "press": 150,
+          "which": "back",
+          "label": "back pressed: Settings",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Settings, leaving 3",
+      "do": [
+        {
+          "at": 2500,
+          "press": 150,
+          "which": "back",
+          "label": "back pressed: home",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Home, after the last round",
+      "do": [
+        {
+          "at": 5000,
+          "label": "memory mark"
+        },
+        {
+          "at": 5500,
+          "end": true
+        }
+      ]
+    }
+  ]
+}

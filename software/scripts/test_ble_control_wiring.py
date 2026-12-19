@@ -63,7 +63,7 @@ class RadBleHandler(unittest.TestCase):
 class LegacyCharacteristic(unittest.TestCase):
     def test_task_hands_over_only_wifi_setup(self):
         text = (SOURCE / "nimble.h").read_text(encoding="utf-8")
-        task = function_body(text, "void nimbleTask(")
+        task = function_body(text, "static void serviceLegacyBleQueue(")
         self.assertEqual(re.findall(r"process_event\((\w+)", task), ["wifiCredentials"])
         for retired in ("Unlock{", "Lock{", "LockTimer{", "SetTimeOfDay", "lockEnd",
                         "lastUpdated", "preferences"):

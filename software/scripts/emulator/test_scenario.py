@@ -81,7 +81,8 @@ class BuiltInScenarios(unittest.TestCase):
         for name in names:
             sc = load(name[:-len(".scenario.json")])
             self.assertEqual(sc["id"] + ".scenario.json", name)
-            self.assertLessEqual(set(sc.get("expect", {}).get("milestones", [])), known, name)
+            own = {m["label"] for m in sc.get("milestones", [])}       # milestones the scenario adds itself
+            self.assertLessEqual(set(sc.get("expect", {}).get("milestones", [])), known | own, name)
 
     def test_first_boot_presses_enter_and_ends_at_the_restart(self):
         w, p = play(load("first-boot"), {2000: "hello", 4700: "calibration", 6500: "motor calibration",

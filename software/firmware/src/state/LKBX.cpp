@@ -9,10 +9,12 @@
 #include "constants/Colors.h"
 #include "constants/fonts/Workbench_20pt7b.h"
 #include "constants/strings.h"
+#include "services/board.h"
 #include "services/display.h"
 #include "services/hardwareHealth.h"
 #include "services/ntp.h"
 #include "structs/Version.h"
+#include "ui/countdownFrame.h"
 #include "ui/lockoutTimeLine.h"
 #include "ui/timeLine.h"
 #include "utils/clearDisplay.h"
@@ -38,11 +40,6 @@ LKBX::LKBX(Adafruit_ST7789 &display, AiEsp32RotaryEncoder &encoder,
       sm(std::make_unique<
           sml::sm<InnerStateMachine, sml::thread_safe<ESP32RecursiveMutex>,
                   sml::logger<StateLogger>>>(logger, *this)) {}
-
-void LKBX::startDeferredServices() {
-    ESP_LOGI(BOOT_TAG, "Update check passed, starting deferred services");
-    initNTP();
-}
 
 // Boot-time clock sync. Always runs during preflight so isTimeSynced is set
 // before the lock timer UI and MQTT timestamps rely on it. When online, sync
@@ -169,6 +166,107 @@ void LKBX::drawHello() {
     }
 }
 
+// A boot step's task is started here, on the delay task, a moment after its
+// page asked for it: the step before has ended by then and its stack is free
+// again (utils/bootStep.h). A page the box has left since does not get its
+// task: the step's Done would arrive on another page.
+void LKBX::serviceBootSteps() {
+    const bootStep::Step step = bootHandover.take(millis());
+    if (step == bootStep::Step::NONE) return;
+    if (!wantsBootStep(step)) {
+        ESP_LOGW(BOOT_TAG, "Boot step %d not started: its page was left",
+                 static_cast<int>(step));
+        return;
+    }
+    startBootStep(step);
+}
+
+bool LKBX::wantsBootStep(bootStep::Step step) const {
+    using bootStep::Step;
+    switch (step) {
+        case Step::WIFI_CHECK:
+            return sm->is("init.preflight.wifiCheck"_s);
+        case Step::WIFI_CONNECT:
+            return sm->is("init.preflight.wifiConnecting"_s);
+        case Step::UPDATE_CHECK:
+            return sm->is("init.preflight.updateCheck"_s);
+        case Step::CLOCK_SYNC:
+            return sm->is("init.preflight.datetimeSync"_s);
+        case Step::MQTT_CONNECT:
+            return sm->is("init.preflight.mqttConnecting"_s);
+        case Step::PAIRING_CHECK:
+            return sm->is("init.preflight.pairingCheck"_s);
+        case Step::SESSION_SYNC:
+            return sm->is("init.preflight.syncLockState"_s);
+        case Step::NONE:
+            break;
+    }
+    return false;
+}
+
+// A step whose task cannot be created must not hold the box on the loading
+// page: a locked box that restarts has to reach its locked page. Such a step
+// is reported as done through the delay task (delayTimeout), which is how
+// each of these steps ends when the box is offline; the Wi-Fi and sign-in
+// steps report the error their pages know.
+void LKBX::startBootStep(bootStep::Step step) {
+    using bootStep::Step;
+    switch (step) {
+        case Step::WIFI_CHECK:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating check wifi task");
+            if (!startTaskWithRetry(checkWifiTask, Tasks::checkWifi, this,
+                                    &TaskHandles::checkWifi)) {
+                delayTimeout = 100;
+            }
+            break;
+        case Step::WIFI_CONNECT:
+            startWifiConnection();
+            break;
+        case Step::UPDATE_CHECK:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating check for updates task");
+            if (!startTaskWithRetry(checkForUpdatesTask, Tasks::checkUpdates,
+                                    this, &TaskHandles::checkUpdates)) {
+                delayTimeout = 100;
+            }
+            break;
+        case Step::CLOCK_SYNC:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating sync clock on boot task");
+            if (!startTaskWithRetry(syncClockOnBootTask, Tasks::syncClock,
+                                    this, &TaskHandles::syncClock)) {
+                // Offline, a clock kept through sleep or a restart still
+                // counts, as it does in the task. Online the clock stays
+                // unverified; a held LOCKED report retries the sync
+                // (startClockRetry).
+                if (isOffline() && isWallClockSet()) isTimeSynced = true;
+                delayTimeout = 100;
+            }
+            break;
+        case Step::MQTT_CONNECT:
+            startMqttConnection();
+            break;
+        case Step::PAIRING_CHECK:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating pairing check task");
+            if (!startTaskWithRetry(startPairingCheckTask, Tasks::pairingCheck,
+                                    this, &TaskHandles::pairingCheck)) {
+                delayTimeout = 100;
+            }
+            break;
+        case Step::SESSION_SYNC:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating sync lock state on boot task");
+            if (!startTaskWithRetry(syncLockStateOnBootTask,
+                                    Tasks::syncLockState, this,
+                                    &TaskHandles::syncLockState)) {
+                // No memory for the task: carry on as after a failed pull,
+                // through the delay task, instead of waiting here forever.
+                bootHttpDone = true;
+                delayTimeout = 1000;
+            }
+            break;
+        case Step::NONE:
+            break;
+    }
+}
+
 void LKBX::delayTask(void *pvParameters) {
     LKBX *plkbx = (LKBX *)pvParameters;
     long lastLoopTime = millis();
@@ -186,6 +284,9 @@ void LKBX::delayTask(void *pvParameters) {
             }
         }
 
+        // The task of the boot step a page asked for.
+        plkbx->serviceBootSteps();
+
         // A Chaster session's question runs here, one step per pass, so
         // asking never depends on memory for a task of its own. So does the
         // state read from the dashboard.
@@ -196,6 +297,8 @@ void LKBX::delayTask(void *pvParameters) {
         plkbx->serviceCountdownWatch();
         // The Bluetooth pairing pages draw what rad-ble reported.
         plkbx->serviceBlePairing();
+        // The Wi-Fi network a phone sent during first setup.
+        serviceLegacyBle();
 
         vTaskDelay(100 / portTICK_PERIOD_MS);
     }
@@ -384,17 +487,24 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     uint32_t seenCorrectionVersion = UINT32_MAX;
     uint32_t seenFreezeVersion = freezeDisplayVersion();
     uint32_t refreshedAt = 0;
-    // Snapshot of the last frame actually blitted. While frozen the countdown is
-    // static, so a repaint is a no-op unless one of these changed. This keeps a
-    // periodic poll (or a duplicate freeze sync) from redrawing the frozen page
-    // every second.
+    // Snapshot of the last frame actually blitted. The band is worked out on
+    // every pass and put on the screen only when one of these changed: a held
+    // countdown is static, and a running one changes once a second, while a
+    // pass comes every 100 ms (ui/countdownFrame.h).
     struct FrozenDisplay {
         bool valid = false;
         bool isEmergencyBlocked = false;
         bool freezeHolds = false;
         bool isTimeDisp = true;
         bool displayElapsedTime = false;
+        // The paused value while a freeze is shown; zero for a running
+        // countdown, whose band changes only when `frame` does.
         uint64_t remainingTimeMs = 0;
+        // What the band looks like and where it goes.
+        uint32_t frame = 0;
+        // Page clears seen when the band was sent (utils/clearDisplay.h): a
+        // page drawn again since then has wiped it, whatever task drew it.
+        uint32_t clears = 0;
         // Only meaningful while frozen. Zero whenever the live countdown is
         // drawn, so leaving the freeze always forces one repaint.
         uint32_t counter = 0;
@@ -692,9 +802,10 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             timeRemainingCanvas.println(timeStr);
         }
 
-        // A held countdown is static, so compare what would be drawn with the
-        // last frame. A duplicate freeze sync (or the once-a-second poll) must
-        // not keep redrawing the same frozen page.
+        // Compare what would be drawn with the last frame. A held countdown
+        // is static, and a running one changes once a second: a duplicate
+        // freeze sync, the once-a-second poll and the nine passes between two
+        // seconds must not send the same band to the display again.
         const FrozenDisplay nextDisplay = [&]() {
             FrozenDisplay snapshot;
             snapshot.valid = true;
@@ -705,7 +816,12 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             snapshot.remainingTimeMs = freezeShown
                 ? frozenPausedDisplayMs(frozenAtMs, lockEndDatetimeMs,
                                         lockStartDatetimeMs, displayElapsedTime)
-                : remainingTimeMs;
+                : 0;
+            snapshot.frame = countdownFrame::fingerprint(
+                timeRemainingCanvas.getBuffer(),
+                countdownFrame::rowBytes(Display::WIDTH, shownHeight), y,
+                shownHeight);
+            snapshot.clears = screenClears.load(std::memory_order_relaxed);
             snapshot.counter = freezeDisplayVersion();
             if (freezeShown) {
                 strncpy(snapshot.reason, freezeReason,
@@ -721,6 +837,8 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             lastFrozenDisplay.displayElapsedTime ==
                 nextDisplay.displayElapsedTime &&
             lastFrozenDisplay.remainingTimeMs == nextDisplay.remainingTimeMs &&
+            lastFrozenDisplay.frame == nextDisplay.frame &&
+            lastFrozenDisplay.clears == nextDisplay.clears &&
             lastFrozenDisplay.counter == nextDisplay.counter &&
             strcmp(lastFrozenDisplay.reason, nextDisplay.reason) == 0;
 
