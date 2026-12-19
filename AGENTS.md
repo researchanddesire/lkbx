@@ -135,7 +135,7 @@ src/
 │   ├── ina.h               # INA219 power monitor
 │   ├── magnetics.h         # Hall effect + TMR sensors (paddle detection)
 │   ├── mqtt.h/cpp          # MQTT client (esp_mqtt_client, QoS 2)
-│   ├── nimble.h            # BLE server, service, characteristic, queue task
+│   ├── nimble.h            # BLE server, service, characteristic, legacy write queue
 │   ├── ntp.h               # NTP time sync
 │   ├── wm.h                # WiFi Manager (captive portal)
 │   ├── machine.h           # State machine container
@@ -213,10 +213,22 @@ Tasks created in `setup()` (`main.cpp`) that run for as long as the box is up:
 
 | Task    | Core | Purpose                                      |
 |---------|------|----------------------------------------------|
-| Delay   | 1    | Timed steps (`Done`), the Chaster question, the state read, the deadline of a locked page whose countdown task is missing |
+| Delay   | 1    | Timed steps (`Done`), the start of each boot step's task, the Chaster question, the state read, the deadline of a locked page whose countdown task is missing, the Bluetooth pairing pages, the legacy Bluetooth Wi-Fi setup write |
 | Button  | 0    | Process button inputs (25ms tick, max prio)  |
 | Idle    | 0    | Power management (idle → sleep transitions)  |
 | Activity log | 0 | Sensor and state logs, countdown restore, report retries (the emergency report included), Wi-Fi setup portal, MQTT restart, Wi-Fi station keeper, network recovery |
+
+### Internal RAM and task load
+
+Internal RAM is what the box runs out of (task stacks, TLS, AES DMA blocks, Wi-Fi and Bluetooth buffers); PSRAM is plentiful. These rules came out of the 2026-12-18 memory work (`software/scripts/memdiag/`, emulator scenarios `lock-cycles` and `page-visits`); keep them when adding code.
+
+- **No task for a poll.** A task that only looks at a queue or a flag every so often costs its whole stack for as long as the box is up. The legacy Bluetooth write queue had one (6.6 KB for one Wi-Fi setup message in a box's life); the delay task serves it now (`serviceLegacyBle`). Give new periodic work to the delay task (100 ms) or the activity log task before creating a task, and keep each pass non-blocking.
+- **A task that ends clears its handle, and nothing deletes a task by a handle it did not just check.** `hourlyWebTasks` deleted itself at boot and left its handle set; every firmware update then called `vTaskDelete` on it again. It is gone (it had nothing left to do), and so is the old `MEMORY_LOGGING` stack monitor.
+- **Boot steps get their tasks from the delay task** (`utils/bootStep.h`, `LKBX::serviceBootSteps`, `test_boot_step`). A step's page only asks for its task; the delay task starts it 30 to 130 ms later, when the step before has ended and the idle task has given its stack back. Started from the entry action, as before, each new stack was taken while the old one was still held, and offline (every step ends at once) three or four stacks stood at the same time. A new boot step is added to `bootStep::Step`, `wantsBootStep` and `startBootStep`, never started from its entry action.
+- **The countdown band is sent to the display only when it changes** (`ui/countdownFrame.h`, `test_countdown_frame`). The countdown task still works the band out every 100 ms, so it follows a freeze, added time and the deadline as closely as before, but the 320 x 48 pixels go out one at a time and drawing them on every pass kept core 1 busy and the display held. A page that clears the screen counts it (`screenClears` in `utils/clearDisplay.h`), which is how the countdown learns that its band is gone: clear a page through `clearScreen`, never with a `fillRect` of your own.
+- **NimBLE's host pools come from PSRAM** (`services/bleHostMemory.cpp`, the two `-Wl,--wrap=nimble_platform_mem_*` flags in `ble_flags`). NimBLE-Arduino asks for internal RAM by name, about 12 KB for packet buffers, GATT tables and connection records that only the host task reads. The controller's own memory is not touched. Without PSRAM the wrap falls back to internal RAM.
+- **The MQTT client has no WebSocket transports** (`CONFIG_MQTT_TRANSPORT_WEBSOCKET*` off in `sdkconfig.defaults`): the broker is reached over `mqtts://` on every profile, and each transport kept a 1 KB buffer for the client's lifetime.
+- **Measure before changing a stack.** `software/scripts/memdiag/` builds a staging or development image that logs free internal RAM, the largest block, every task's core, stack headroom and run time, and (with heap task tracking) internal bytes per task, every 10 s; `lkbx_mem_session.py` plays a session on a rig unit and `memdiag.py` reports and compares. Emulator figures are offline figures: they show what a change frees, not what R8 has left under TLS.
 
 ### Idle/Sleep States
 
@@ -396,7 +408,7 @@ The platform is `espressif32@6.12.0` (Arduino core 2.x on ESP-IDF 4.4.7). ESP-ID
 ## Testing
 
 - Native firmware (from `software/firmware/`): `pio test -e test` and `pio test -e test_native` (Unity + ArduinoFake; suites under `test/`).
-- Tooling: `python -m unittest discover -s software/scripts -p 'test_*.py'`, `python -m unittest discover -s software/dev -p 'test_*.py'`, `python -m unittest discover -s software/scripts/hil -p 'test_*.py'`, and `python -m unittest discover -s .github/scripts -p 'test_*.py'`.
+- Tooling: `python -m unittest discover -s software/scripts -p 'test_*.py'`, `python -m unittest discover -s software/scripts/memdiag -p 'test_*.py'`, `python -m unittest discover -s software/scripts/emulator -p 'test_*.py'`, `python -m unittest discover -s software/dev -p 'test_*.py'`, `python -m unittest discover -s software/scripts/hil -p 'test_*.py'`, and `python -m unittest discover -s .github/scripts -p 'test_*.py'`.
 - Local services: `python software/dev/fixture/test_http_fixture.py` and `python software/dev/fixture/test_rad_app_front.py`, then with `software/dev/dev_services.py up --backend fixture --lan-ip 127.0.0.1 --device-id AA:BB:CC:DD:EE:FF --device-id AA:BB:CC:DD:EE:FE`, `python software/dev/fixture/test_compose_integration.py`.
 - Sanitizer suites: `python software/scripts/test_http_worker_security.py` and `python software/scripts/test_firmware_runtime.py`.
 - Secret/boundary scan: `python software/scripts/check_software.py` (needs gitleaks). CI also scans the whole repository and its history (`gitleaks dir .` and `gitleaks git . --log-opts=--all`) with `.gitleaks.toml`, which waives only the `jwt` rule on the provenance test vector. Allowlist only verified false positives, with a comment.
@@ -473,9 +485,10 @@ When editing any `hardware/<product>/bom.csv`, follow the RAD BOM standard (fixe
 ## Emulator runs
 
 - `software/scripts/emulator/` boots the unchanged `staging-r8` image under Espressif's QEMU (`-M esp32s3`) with a modelled motor, paddle, TMR and hall sensors, INA219, dial and buttons, plays a scenario and writes a run file (`*.radrun.json`, `rad-run/1`). Use the `$emulator-runs` skill; `software/scripts/emulator/README.md` is the reference.
-- The `Emulator runs` workflow runs `boot-home`, `timer-lock` and `first-boot` on pull requests and pushes that touch the firmware or the tooling, and uploads `emulator-runs-<sha>`. It uses no secrets, gives the emulated box no network, takes no Test Rig turn and is not a required check.
+- The `Emulator runs` workflow runs `boot-home`, `timer-lock`, `lock-cycles`, `page-visits` and `first-boot` on pull requests and pushes that touch the firmware or the tooling, and uploads `emulator-runs-<sha>`. It uses no secrets, gives the emulated box no network, takes no Test Rig turn and is not a required check.
 - Never change `software/firmware/` to make a run work: stand-ins are debugger-side (`stubs-lkbx.json`, `gdbside/`). Never commit or upload an ELF, a flash image or a raw serial log.
 - Three things about QEMU's ESP32-S3 that the tooling works around, each listed with its stand-in in `stubs-lkbx.json`: its octal PSRAM model crashes on a flash write (the quad model runs instead), a quad I/O flash read comes back two bytes late (NVS then looks corrupt and is erased at every start, so the driver is set to fast read), and hashing the app image through the flash mapping takes minutes (the world answers with the digest of the same bytes).
+- `lock-cycles` (four local timer locks) and `page-visits` (three rounds of Wi-Fi Settings and Bluetooth Pairing) leave a `memory mark` on the home menu after each round and fail when the free internal RAM at the last mark is more than 512 bytes under the first (`ram_free_drift_at_most`): a canvas, a task stack or a portal that a page did not give back. A new page that allocates gets a visit in `page-visits`.
 - Emulator figures compare builds; they are not rig figures. There is no Wi-Fi association, TLS, MQTT or display traffic in a run, which is where R8 runs short of internal RAM. Never lower a floor in a scenario's `expect` to make a failing run pass.
 
 ## Development display capture

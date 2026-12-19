@@ -66,6 +66,8 @@ setup page on every start, so every scenario presses Enter there first.
 |---|---|---|
 | `boot-home` | start, Enter on the Wi-Fi setup page, 75 s on the home menu | the image boots to its home menu offline with no panic, restart or failed internal allocation |
 | `timer-lock` | home menu, timer page, dial to the shortest timer (30 s), Enter | the local timer is stored, the motor drives the paddle to locked, two of three TMR sensors agree, the countdown runs and the box opens again at the deadline and returns to the menu |
+| `lock-cycles` | the local timer four times in one start, with a memory mark on the home menu after each | a lock, its countdown and its unlock leave no internal RAM allocated: the first and the last mark differ by less than a page canvas |
+| `page-visits` | Settings, Wi-Fi Settings (the setup portal opens), Back, Settings, Bluetooth Pairing (a pairing window opens), Back, Back; three rounds, a memory mark after each | the pages' tasks, the portal and the pairing window give back what they took |
 | `first-boot` | blank flash: calibration page, Enter, motor calibration | calibration is stored and the firmware restarts exactly once |
 | `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
 
@@ -92,6 +94,17 @@ wakes the screen), `encoder` (counts) or `encoder_ramp` (`steps`, `each`, `every
 `locked`, `ready to unlock`, `lock menu`, `motor lock`, `motor unlock`, `restart`; a scenario can
 add its own with `"milestones": [{"symbol": "LKBX::drawSettings", "label": "settings"}]`.
 `"world"` sets the model: `{"paddle": "locked", "backplate": 0, "usb": 0, "expect_restart": true}`.
+
+### Memory marks
+
+An action that is only `{"at": ..., "label": "memory mark"}` notes the free internal RAM at that
+moment (the median of the two seconds before it). Leave one each time the box is back at the same
+place, the home menu after a lock, say. The summary then carries `ram_free_marks` (`[[t, bytes]]`)
+and `ram_free_drift`, the first mark minus the last: what the rounds between them cost for good. A
+leak is a positive figure that grows with the number of rounds; `"ram_free_drift_at_most": 512` in
+`expect` fails the run on one. Put the first mark after the first round, not before it: the first
+visit to a page allocates things that are meant to stay (`lock-cycles` loses 116 bytes between its
+first and second mark and nothing after).
 
 ## Verdict
 

@@ -1,0 +1,227 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "lock-cycles",
+  "name": "Local timer four times: memory after each lock",
+  "description": "The timer-lock scenario four times in one start: lock for the shortest timer, let the box release itself, and back on the home menu note the free internal RAM (a memory mark). What a lock and its countdown leave behind for good shows as the difference between the first and the last mark.",
+  "limits": {
+    "firmware_ms": 260000,
+    "wall_s": 3600
+  },
+  "expect": {
+    "restarts": 0,
+    "milestones": [
+      "hello",
+      "menu",
+      "timer page",
+      "locking",
+      "motor lock",
+      "locked",
+      "motor unlock"
+    ],
+    "ram_free_drift_at_most": 512
+  },
+  "steps": [
+    {
+      "after": "wifi setup",
+      "chapter": "Wi-Fi setup",
+      "do": [
+        {
+          "at": 3000,
+          "press": 150,
+          "label": "enter pressed",
+          "retry_until": "menu"
+        }
+      ]
+    },
+    {
+      "after": "menu",
+      "chapter": "Home, before lock 1",
+      "do": [
+        {
+          "at": 3000,
+          "press": 150,
+          "label": "enter pressed: timer page",
+          "retry_until": "timer page"
+        }
+      ]
+    },
+    {
+      "after": "timer page",
+      "chapter": "Timer page 1",
+      "do": [
+        {
+          "at": 1500,
+          "encoder_ramp": {
+            "steps": 48,
+            "each": 12,
+            "every_ms": 50
+          },
+          "label": "dial turned down to the shortest timer"
+        },
+        {
+          "at": 5500,
+          "press": 150,
+          "label": "enter pressed: lock",
+          "retry_until": "locking"
+        }
+      ]
+    },
+    {
+      "after": "locked",
+      "chapter": "Locked 1"
+    },
+    {
+      "after": "motor unlock",
+      "chapter": "Unlock 1"
+    },
+    {
+      "after": "menu",
+      "chapter": "Home, before lock 2",
+      "do": [
+        {
+          "at": 5000,
+          "label": "memory mark"
+        },
+        {
+          "at": 6000,
+          "press": 150,
+          "label": "enter pressed: timer page",
+          "retry_until": "timer page"
+        }
+      ]
+    },
+    {
+      "after": "timer page",
+      "chapter": "Timer page 2",
+      "do": [
+        {
+          "at": 1500,
+          "encoder_ramp": {
+            "steps": 48,
+            "each": 12,
+            "every_ms": 50
+          },
+          "label": "dial turned down to the shortest timer"
+        },
+        {
+          "at": 5500,
+          "press": 150,
+          "label": "enter pressed: lock",
+          "retry_until": "locking"
+        }
+      ]
+    },
+    {
+      "after": "locked",
+      "chapter": "Locked 2"
+    },
+    {
+      "after": "motor unlock",
+      "chapter": "Unlock 2"
+    },
+    {
+      "after": "menu",
+      "chapter": "Home, before lock 3",
+      "do": [
+        {
+          "at": 5000,
+          "label": "memory mark"
+        },
+        {
+          "at": 6000,
+          "press": 150,
+          "label": "enter pressed: timer page",
+          "retry_until": "timer page"
+        }
+      ]
+    },
+    {
+      "after": "timer page",
+      "chapter": "Timer page 3",
+      "do": [
+        {
+          "at": 1500,
+          "encoder_ramp": {
+            "steps": 48,
+            "each": 12,
+            "every_ms": 50
+          },
+          "label": "dial turned down to the shortest timer"
+        },
+        {
+          "at": 5500,
+          "press": 150,
+          "label": "enter pressed: lock",
+          "retry_until": "locking"
+        }
+      ]
+    },
+    {
+      "after": "locked",
+      "chapter": "Locked 3"
+    },
+    {
+      "after": "motor unlock",
+      "chapter": "Unlock 3"
+    },
+    {
+      "after": "menu",
+      "chapter": "Home, before lock 4",
+      "do": [
+        {
+          "at": 5000,
+          "label": "memory mark"
+        },
+        {
+          "at": 6000,
+          "press": 150,
+          "label": "enter pressed: timer page",
+          "retry_until": "timer page"
+        }
+      ]
+    },
+    {
+      "after": "timer page",
+      "chapter": "Timer page 4",
+      "do": [
+        {
+          "at": 1500,
+          "encoder_ramp": {
+            "steps": 48,
+            "each": 12,
+            "every_ms": 50
+          },
+          "label": "dial turned down to the shortest timer"
+        },
+        {
+          "at": 5500,
+          "press": 150,
+          "label": "enter pressed: lock",
+          "retry_until": "locking"
+        }
+      ]
+    },
+    {
+      "after": "locked",
+      "chapter": "Locked 4"
+    },
+    {
+      "after": "motor unlock",
+      "chapter": "Unlock 4"
+    },
+    {
+      "after": "menu",
+      "chapter": "Home, after the last lock",
+      "do": [
+        {
+          "at": 5000,
+          "label": "memory mark"
+        },
+        {
+          "at": 5500,
+          "end": true
+        }
+      ]
+    }
+  ]
+}
