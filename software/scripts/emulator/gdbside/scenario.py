@@ -37,6 +37,7 @@ ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "press", "ti
                "which", "backplate", "usb", "end", "retry_until", "retry_ms", "retries"}
 BUTTONS = ("enter", "back")
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
+BOOT_KEYS = {"primed", "after"}
 
 
 class ScenarioError(ValueError):
@@ -57,6 +58,19 @@ def validate(sc):
         if not isinstance(m, dict) or not isinstance(m.get("symbol"), str) or not isinstance(m.get("label"), str):
             raise ScenarioError("each milestone needs a 'symbol' and a 'label'")
         labels.add(m["label"])
+    boot = sc.get("boot", {})
+    if not isinstance(boot, dict) or set(boot) - BOOT_KEYS:
+        raise ScenarioError(f"'boot' may hold {sorted(BOOT_KEYS)} only")
+    if not isinstance(boot.get("primed", True), bool):
+        raise ScenarioError("boot.primed is true or false")
+    if "after" in boot:
+        if not isinstance(boot["after"], str) or not boot["after"] or boot["after"] == sc["id"]:
+            raise ScenarioError("boot.after names another scenario")
+        if not boot.get("primed", True):
+            raise ScenarioError("boot.after starts from the flash another scenario left, not from an unprimed image")
+    never = sc.get("expect", {}).get("never", [])
+    if not isinstance(never, list) or not set(never) <= labels:
+        raise ScenarioError(f"expect.never lists milestones: {sorted(labels)}")
     steps = sc.get("steps", [])
     if not isinstance(steps, list):
         raise ScenarioError("'steps' must be a list")

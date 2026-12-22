@@ -240,6 +240,32 @@ def prime(path, log=print, scenarios=None):
     return info["flash_primed"]
 
 
+def flash_after(info, scenario, text, log=print):
+    """The flash `scenario` leaves behind, played from the primed image: its end is a power cut, and a
+    run from this image is the next start of the same box. Kept in the build folder under the
+    scenario's own digest, so an edited scenario is played again."""
+    path = info["dir"]
+    primed = prime(path, log)
+    dest = os.path.join(path, f"flash-after-{scenario['id']}-{hashlib.sha256(text.encode()).hexdigest()[:12]}.bin")
+    if os.path.exists(dest):
+        return dest
+    log(f"playing {scenario['id']} first, for the flash it leaves")
+    raw = os.path.join(path, f"after-{scenario['id']}")
+    kept = dest + ".tmp"
+    session = emulator.Session(emulator.find_tools(), primed, info["elf"], raw, scenario=scenario,
+                               end_tick=int(scenario.get("limits", {}).get("firmware_ms", 0)),
+                               wall_s=scenario.get("limits", {}).get("wall_s", 1800), keep_flash=kept,
+                               variant=emulator.variant_of(info.get("env")), world=scenario.get("world"))
+    result = session.start().wait()
+    if not result.get("finished"):
+        if os.path.exists(kept):
+            os.remove(kept)
+        raise BuildError(f"{scenario['id']} ended early ({result.get('outcome')}, {result.get('phase')}); "
+                         f"see {raw}/gdb.log")
+    os.replace(kept, dest)
+    return dest
+
+
 def _load_prime_scenarios():
     here = os.path.join(emulator.HERE, "scenarios")
     out = []

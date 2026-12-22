@@ -70,6 +70,8 @@ setup page on every start, so every scenario presses Enter there first.
 | `lock-cycles` | the local timer four times in one start, with a memory mark on the home menu after each | a lock, its countdown and its unlock leave no internal RAM allocated: the first and the last mark differ by less than a page canvas |
 | `page-visits` | Settings, Wi-Fi Settings (the setup portal opens), Back, Settings, Bluetooth Pairing (a pairing window opens), Back, Back; three rounds, a memory mark after each | the pages' tasks, the portal and the pairing window give back what they took |
 | `first-boot` | blank flash: calibration page, Enter, motor calibration | calibration is stored and the firmware restarts exactly once |
+| `held-lock-restart` | the next start of a box that lost its power while locked (`locked-box`), with both hall sensors reporting the backplate off | the check at the end of the start fails and the box still presses the paddle home, goes to its locked page and never drives the motor towards open |
+| `locked-box` | home menu, timer page, Enter; ends eight seconds into the lock | leaves the flash of a box that holds a confirmed lock, for scenarios that start after it |
 | `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
 
 ### Write a scenario
@@ -96,6 +98,15 @@ wakes the screen), `encoder` (counts) or `encoder_ramp` (`steps`, `each`, `every
 add its own with `"milestones": [{"symbol": "LKBX::drawSettings", "label": "settings"}]`.
 `"world"` sets the model: `{"paddle": "locked", "backplate": 0, "usb": 0, "expect_restart": true}`.
 
+`"boot": {"after": "<id>"}` starts from the flash another scenario left instead of the primed image:
+`run` plays that scenario first (once per build and scenario file), its end is the power cut, and the
+run is the next start of the same box. The model starts new, so `"world"` has to say where the paddle
+stands; the box's clock starts at zero again, as after a power cut without a network.
+
+`"never"` in `expect` lists milestones that fail the run when they are seen, for what a box must not
+do: `"never": ["motor unlock"]` for a lock that has to stay closed. It also fails a run that did not
+reach its end.
+
 ### Memory marks
 
 An action that is only `{"at": ..., "label": "memory mark"}` notes the free internal RAM at that
@@ -119,6 +130,7 @@ first and second mark and nothing after).
   (`heap_caps_alloc_failed`, `xTaskCreate*` returning an error) or counted by the firmware's own
   `MemoryDiagnostics` line; a failed PSRAM request is not counted, as in `services/memoryWatch`;
 - `Error create mqtt task` or another task-creation failure line;
+- a milestone listed in `expect.never`;
 - the scenario reached its end without one of `expect.milestones`;
 - an `expect` such as `ram_free_min_at_least` is not met.
 

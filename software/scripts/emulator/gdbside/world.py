@@ -162,8 +162,8 @@ class World:
         # inputs
         self.button = 0               # Enter
         self.back = 0
-        self.backplate = 0 if options.get("backplate") is False else 1
-        self.usb = 0 if options.get("usb") is False else 1
+        self.backplate = 1 if options.get("backplate", True) else 0
+        self.usb = 1 if options.get("usb", True) else 0
         self.enc_total = 0
         self.enc_addr = None
         try:
