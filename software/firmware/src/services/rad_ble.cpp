@@ -1198,9 +1198,10 @@ bool initRadBle(NimBLEServer* server) {
         .pairingFinished = pairingFinished,
         .windowChanged = pairingWindowChanged,
     };
-    // queueDepth stays at its default (16): each of the two request queues is
-    // one 8 KB block, which comes from PSRAM. A depth under 8 would bring them
-    // back into internal RAM.
+    // queueDepth stays at its default (16): the request queue is one 8 KB
+    // block, which comes from PSRAM; a depth under 8 would bring it back into
+    // internal RAM. The queue of refused requests holds 12-byte entries, under
+    // 200 bytes of internal RAM.
     return radBleServer.begin(server, config);
 }
 
