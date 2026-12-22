@@ -59,11 +59,12 @@ class TheDashboardsWord(unittest.TestCase):
             r"ownerSession::holdsLocked\(\);")
 
     def test_nothing_else_can_store_a_session_over_it(self):
-        """The two functions every other way ends in."""
+        """The two functions every other way ends in. Not for the moment
+        either until what is left of it has gone."""
         text = read("utils/syncState.h")
         for name in ("static SyncResult clearState(", "static SyncResult saveState("):
             body = block(text, name)
-            held = body.index("ownerSession::holdsLocked()")
+            held = body.index("ownerSession::storedLocked()")
             taken = body.index("xSemaphoreTake(preferencesMutex")
             self.assertLess(taken, held, name)
             for change in ("preferences.put", "preferences.clear(",

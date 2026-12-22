@@ -147,7 +147,7 @@ Request setTime(uint64_t duration, const char* id = "s-1") {
   return request;
 }
 Verdict send(const Request& request, bool paddleLocked = false) {
-  return apply(request, true, paddleLocked);
+  return apply(request, paddleLocked);
 }
 
 void lockFor(uint64_t duration, const char* id = "s-1") {
@@ -463,6 +463,112 @@ void anOfferMeetsTheWearersOwnLock() {
   assert(!reportLocked().owners && read().timeDisplay && left() == kHour);
 }
 
+// The wearer declined an offer of the dashboard's, or opened the box at the
+// end of its time, and the dashboard has not said yet that it knows.
+constexpr char kDashboards[] = "f0e1d2c3-0000-4000-8000-00000000abcd";
+constexpr uint64_t kItsStart = kNow - 5 * kHour, kItsEnd = kNow - kHour;
+
+void endedAtTheDashboards(const char* state) {
+  setText(Keys::session, Keys::Session::sessionId, kDashboards);
+  setText(Keys::session, Keys::Session::lockName, "Of the dashboard");
+  setNumber(Keys::Session::lockStart, kItsStart);
+  setNumber(Keys::Session::lockEnd, kItsEnd);
+  setText(Keys::session, Keys::Session::lockState, state);
+}
+bool storedAs(const char* state) {
+  return text(Keys::session, Keys::Session::sessionId) == kDashboards &&
+         text(Keys::session, Keys::Session::lockState) == state &&
+         !storedLocked();
+}
+bool datesStand() {
+  return number(Keys::Session::lockStart) == kItsStart &&
+         number(Keys::Session::lockEnd) == kItsEnd;
+}
+bool nothingAside() {
+  return text(Keys::owner, Keys::Owner::aside).empty();
+}
+
+void theDashboardsEndedSessionWaits() {
+  for (const char* state : {"abandoned", "completed"}) {
+    // It comes back when the offer has gone, with what its report says.
+    newBox(kNow);
+    endedAtTheDashboards(state);
+    assert(send(offer()) == Verdict::GO);
+    assert(holds() && storedLocked() && !datesStand());
+    assert(endLocked(End::DECLINED));
+    // Until then nothing of the dashboard's is stored either (saveState).
+    assert(!holds() && storedLocked());
+    // The next offer can come first: there is still only one to put back.
+    assert(send(offer("s-2")) == Verdict::GO);
+    assert(endLocked(End::TIMEOUT));
+    assert(tidy());
+    assert(storedAs(state) && datesStand() && nothingAside());
+    assert(text(Keys::session, Keys::Session::lockName).empty());
+    assert(!tidy());
+
+    // Over a whole session, a restart included.
+    assert(send(offer("s-3")) == Verdict::GO && accept());
+    lockConfirmed();
+    start(wallMs);
+    assert(holds());
+    assert(send(command(Action::UNLOCK, "s-3"), true) == Verdict::GO);
+    motorOpens();
+    paddleOpened();
+    assert(tidy());
+    assert(storedAs(state) && datesStand() && nothingAside());
+
+    // The dashboard clears it (clearState): nothing comes back.
+    preferences.begin(Keys::session);
+    preferences.clear();
+    preferences.end();
+    assert(send(offer("s-4")) == Verdict::GO && end(End::DECLINED) && tidy());
+    assert(!sessionStored() && nothingAside());
+
+    // The owner is removed.
+    endedAtTheDashboards(state);
+    assert(send(offer("s-5")) == Verdict::GO);
+    assert(dropLocked());
+    assert(storedAs(state) && datesStand() && nothingAside());
+
+    // The wearer starts a lock right after the offer. Its times are its own.
+    assert(send(offer("s-6")) == Verdict::GO && end(End::DECLINED));
+    assert(saveLocalLockTimerDuration(kHour));
+    assert(storedAs(state) && left() == kHour && nothingAside());
+  }
+
+  // The wearer's own lock beside the offer keeps its times as well.
+  for (const bool declined : {true, false}) {
+    newBox(kNow);
+    endedAtTheDashboards("abandoned");
+    lockByTheWearerDuringAnOffer();
+    declined ? declineTheOffer() : withdrawTheOffer();
+    assert(storedAs("abandoned") && left() == kHour && nothingAside());
+    assert(holderOf(read()) == Holder::WEARER);
+  }
+
+  // Not a word is written over it when it could not be set aside.
+  newBox(kNow);
+  endedAtTheDashboards("completed");
+  const auto before = preferences.values;
+  preferences.failWrite = true;
+  assert(send(offer()) == Verdict::NOT_STORED);
+  preferences.failWrite = false;
+  assert(preferences.values == before);
+
+  // What is aside never takes the place of another session.
+  newBox(kNow);
+  endedAtTheDashboards("abandoned");
+  assert(send(offer()) == Verdict::GO);
+  preferences.begin(Keys::session);
+  preferences.clear();
+  preferences.end();
+  setText(Keys::session, Keys::Session::sessionId, "another");
+  setText(Keys::session, Keys::Session::lockState, "pending");
+  start(wallMs);
+  assert(text(Keys::session, Keys::Session::sessionId) == "another");
+  assert(nothingAside());
+}
+
 void removingTheOwner() {
   newBox(kNow);
   assert(dropLocked());
@@ -617,11 +723,18 @@ void powerGoesAtAnyWrite() {
   static const Step steps[] = {
       {"offer", [] {}, [] { send(offer()); }},
       {"offer after a session of the dashboard's",
+       [] { endedAtTheDashboards("completed"); }, [] { send(offer()); }},
+      {"decline after a session of the dashboard's",
+       [] { endedAtTheDashboards("completed"); send(offer()); },
+       [] { end(End::DECLINED); tidy(); }},
+      {"unlock after a session of the dashboard's",
+       [] { endedAtTheDashboards("completed"); lockFor(3 * kHour); },
        [] {
-         setText(Keys::session, Keys::Session::sessionId, "dashboard");
-         setText(Keys::session, Keys::Session::lockState, "completed");
-       },
-       [] { apply(offer(), false, false); }},
+         send(command(Action::UNLOCK, "s-1"), true);
+         motorOpens();
+         paddleOpened();
+         tidy();
+       }},
       {"accept", [] { send(offer()); }, [] { accept(); }},
       {"withdraw", [] { send(offer()); },
        [] { send(command(Action::UNLOCK, "s-1")); tidy(); }},
@@ -682,10 +795,15 @@ void powerGoesAtAnyWrite() {
           complain(phaseOf(text(Keys::session, Keys::Session::lockState)
                                .c_str()) != Phase::OFFERED);
           complain(!reportLocked().owners);
-          complain(apply(offer("s-2"), false, false) == Verdict::GO);
+          // What the dashboard has not heard yet is there again.
+          if (std::strstr(step.name, "of the dashboard's") != nullptr) {
+            complain(storedAs("completed") && datesStand() && nothingAside());
+          }
+          complain(send(offer("s-2")) == Verdict::GO);
         }
         // The answer is never lost: how a session that is gone has ended.
-        if (!locked && !holds() && std::strcmp(step.name, "unlock") == 0) {
+        if (!locked && !box.byOwner &&
+            std::strncmp(step.name, "unlock", 6) == 0) {
           complain(box.lastEnd == End::OWNER);
         }
         if (!lost) break;
@@ -695,12 +813,16 @@ void powerGoesAtAnyWrite() {
   }
 }
 // The same for an offer beside the wearer's own lock. That lock stands with
-// its end, and it is beside a whole offer or alone.
+// its end, and it is beside a whole offer or alone, or beside the session of
+// the dashboard's that had ended before.
 void powerGoesWhileTheOfferBesideALockEnds() {
-  for (void (*const end)() : {declineTheOffer, withdrawTheOffer}) {
+  for (const int row : {0, 1, 2, 3}) {
+    void (*const end)() = row % 2 == 0 ? declineTheOffer : withdrawTheOffer;
+    const bool aside = row >= 2;
     for (const int64_t clock : {kNow + kMinute, int64_t(0)}) {
       for (int writes = 0;; ++writes) {
         newBox(kNow);
+        if (aside) endedAtTheDashboards("abandoned");
         lockByTheWearerDuringAnOffer();
         const uint64_t lockEnd = read().lockEnd;
         preferences.writesLeft = writes;
@@ -715,6 +837,9 @@ void powerGoesWhileTheOfferBesideALockEnds() {
         if (holds()) {
           assert(lost && !read().timeDisplay);
           assert(text(Keys::session, Keys::Session::lockName) == "Evening");
+        } else if (aside) {
+          assert(storedAs("abandoned") && nothingAside());
+          assert(holderOf(read()) == Holder::WEARER && read().timeDisplay);
         } else {
           assert(onlyTheWearersLockIsLeft());
         }
@@ -735,6 +860,7 @@ int main() {
   breaks();
   nobodyElsesSessionIsTouched();
   anOfferMeetsTheWearersOwnLock();
+  theDashboardsEndedSessionWaits();
   removingTheOwner();
   theClockIsLost();
   theClockWasNeverSet();

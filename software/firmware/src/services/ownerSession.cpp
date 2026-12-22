@@ -89,6 +89,70 @@ Stored readLocked() {
     return box;
 }
 
+// The offer takes the place of the stored session. One of the dashboard's
+// that has ended is set aside (Aside). What is aside already stays: the
+// owner's last session is still in its place then.
+bool setAsideLocked(const Stored &box) {
+    if (box.byOwner || box.phase != Phase::ENDED || box.id[0] == '\0')
+        return true;
+    Aside aside;
+    std::snprintf(aside.id, sizeof(aside.id), "%s", box.id);
+    aside.lockEnd = box.lockEnd;
+    preferences.begin(Keys::session);
+    aside.completed = preferences.getStoredString(Keys::Session::lockState) ==
+                      Str::Protocol::COMPLETED;
+    aside.lockStart = preferences.getULong64(Keys::Session::lockStart, 0);
+    preferences.end();
+
+    char text[kAsideTextBytes];
+    writeAside(aside, text);
+    preferences.begin(Keys::owner, false);
+    const bool stored = preferences.putString(Keys::Owner::aside, text) > 0;
+    preferences.end();
+    return stored;
+}
+
+// Nothing of the owner's session is stored any more. Power can go at any
+// write, so this can be repeated from the start (checkAtStart), and it leaves
+// a session alone that came in the meantime. The dates beside a lock of the
+// wearer's are that lock's.
+void putBackLocked(bool besideLock) {
+    preferences.begin(Keys::owner);
+    const String text = preferences.getStoredString(Keys::Owner::aside);
+    preferences.end();
+    if (text.length() == 0) return;
+
+    Aside aside;
+    const bool readable = readAside(text.c_str(), aside);
+    bool settled = true;
+    preferences.begin(Keys::session, false);
+    const String state = preferences.getStoredString(Keys::Session::lockState);
+    // Without a state there is no session, only what a removal that was cut
+    // short has left behind.
+    const bool vacant =
+        state.length() == 0 ||
+        (phaseOf(state.c_str()) == Phase::ENDED &&
+         preferences.getStoredString(Keys::Session::sessionId) == aside.id);
+    if (readable && vacant) {
+        if (!besideLock) {
+            if (state.length() == 0) preferences.clear();
+            preferences.putULong64(Keys::Session::lockStart, aside.lockStart);
+            preferences.putULong64(Keys::Session::lockEnd, aside.lockEnd);
+        }
+        settled =
+            preferences.putString(Keys::Session::sessionId, aside.id) > 0 &&
+            preferences.putString(Keys::Session::lockState,
+                                  aside.completed ? Str::Protocol::COMPLETED
+                                                  : Str::Protocol::ABANDONED) >
+                0;
+    }
+    preferences.end();
+    if (!settled) return;
+    preferences.begin(Keys::owner, false);
+    preferences.remove(Keys::Owner::aside);
+    preferences.end();
+}
+
 // Flash drops the keys one by one. An offer that loses its mark first would
 // pass for one of the dashboard's, so it stops being an offer before that.
 void clearSessionLocked() {
@@ -163,7 +227,8 @@ void restartTimesAfterClockLoss(const Stored &box) {
 
 // --- What a command changes ---
 
-bool storeOfferLocked(const Request &offer) {
+bool storeOfferLocked(const Request &offer, const Stored &box) {
+    if (!setAsideLocked(box)) return false;
     preferences.begin(Keys::owner);
     String app = preferences.getStoredString(Keys::Owner::name);
     preferences.end();
@@ -201,6 +266,7 @@ bool storeOfferLocked(const Request &offer) {
                                              Str::Protocol::PENDING) > 0;
     if (!stored) preferences.clear();
     preferences.end();
+    if (!stored) putBackLocked(false);
     return stored;
 }
 
@@ -246,6 +312,7 @@ bool closeOfferLocked(const Stored &box) {
         if (preferences.isKey(key)) removed = preferences.remove(key) && removed;
     }
     preferences.end();
+    if (removed) putBackLocked(true);
     return removed;
 }
 
@@ -254,6 +321,7 @@ bool closeOfferLocked(const Stored &box) {
 bool removeLocked(const Stored &box) {
     if (box.localPlay) return closeOfferLocked(box);
     clearSessionLocked();
+    putBackLocked(false);
     return true;
 }
 
@@ -270,7 +338,7 @@ void finishLocked(const Stored &box, End end) {
 bool storeLocked(const Request &request, const Stored &box,
                  std::uint64_t nowMs) {
     switch (request.action) {
-        case Action::OFFER: return storeOfferLocked(request);
+        case Action::OFFER: return storeOfferLocked(request, box);
         case Action::SET_TIME: return storeTimeLocked(request, nowMs);
         // The break page stores the break.
         case Action::BREAK: return true;
@@ -288,12 +356,12 @@ bool storeLocked(const Request &request, const Stored &box,
 
 }  // namespace
 
-Verdict apply(const Request &request, bool connected, bool paddleLocked) {
+Verdict apply(const Request &request, bool paddleLocked) {
     if (!takePreferences()) return Verdict::STORAGE_BUSY;
     const ClockMark mark = markClock();
     const auto nowMs = static_cast<std::uint64_t>(currentWallClockMs());
     const Stored box = readLocked();
-    Verdict verdict = decide(request, box, {nowMs, connected, paddleLocked});
+    Verdict verdict = decide(request, box, {nowMs, paddleLocked});
     if (changes(verdict)) {
         if (!storeLocked(request, box, nowMs)) {
             verdict = Verdict::NOT_STORED;
@@ -323,6 +391,8 @@ bool holdsLocked() {
     return phase == Phase::OFFERED || phase == Phase::RUNNING ||
            preferences.getLockedState();
 }
+
+bool storedLocked() { return reportLocked().owners; }
 
 bool holds() {
     if (!takePreferences()) return false;
@@ -458,8 +528,10 @@ void checkAtStart() {
         // Accepted without getting as far as the lock, or opened.
         if (!noted) noteLocked(box.id, End::DECLINED);
         removeLocked(box);
-    } else {
-        dropEndedLocked();
+    } else if (box.read && box.byOwner) {
+        removeLocked(box);
+    } else if (box.read) {
+        putBackLocked(box.localPlay);
     }
     xSemaphoreGive(preferencesMutex);
 }

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 // Sessions the owner's app starts over Bluetooth (protocol/lkbx-owner-v1.json
@@ -146,8 +147,6 @@ inline Holder holderOf(const Stored &box) {
 // What the box is doing besides, for the decision.
 struct Now {
     std::uint64_t ms = 0;
-    // Connected to the dashboard's broker.
-    bool connected = false;
     bool paddleLocked = false;
 };
 
@@ -158,7 +157,6 @@ enum class Verdict : std::uint8_t {
     STORAGE_BUSY,   // the stored state could not be read
     NO_OWNER,       // nobody to take commands from
     HELD_BY_OTHER,  // the dashboard's session, or the wearer's own
-    UNSETTLED,      // the dashboard still has to hear how its session ended
     OCCUPIED,       // the page on the screen does not take it now
     SESSION_RUNS,   // another offer while the owner's session is not over
     LOCKOUT,        // the day after an emergency unlock
@@ -187,14 +185,7 @@ inline Verdict decide(const Request &request, const Stored &box,
         // fine, also once it has ended: the status says how.
         if (held || over) return Verdict::DONE;
         if (holder == Holder::OWNER) return Verdict::SESSION_RUNS;
-        if (box.lockout) return Verdict::LOCKOUT;
-        // The offer would replace a session of the dashboard that ended on
-        // the box and whose report is still on its way. Without a connection
-        // the owner does not have to wait for it.
-        if (now.connected && box.phase == Phase::ENDED && !box.byOwner &&
-            box.id[0] != '\0')
-            return Verdict::UNSETTLED;
-        return Verdict::GO;
+        return box.lockout ? Verdict::LOCKOUT : Verdict::GO;
     }
 
     if (request.action == Action::UNLOCK) {
@@ -244,7 +235,6 @@ inline const char *code(Verdict verdict) {
         case Verdict::DONE: return "";
         case Verdict::STORAGE_BUSY:
         case Verdict::HELD_BY_OTHER:
-        case Verdict::UNSETTLED:
         case Verdict::OCCUPIED: return "busy";
         case Verdict::TOO_LONG: return "invalid_value";
         case Verdict::NOT_STORED: return "storage_failed";
@@ -262,8 +252,6 @@ inline const char *message(Verdict verdict) {
         case Verdict::NO_OWNER: return "This Lockbox has no owner";
         case Verdict::HELD_BY_OTHER:
             return "The box holds a session that is not the owner's";
-        case Verdict::UNSETTLED:
-            return "The box is still reporting its last session; try again";
         case Verdict::OCCUPIED:
             return "The box is busy; open its home menu and try again";
         case Verdict::SESSION_RUNS:
@@ -280,6 +268,43 @@ inline const char *message(Verdict verdict) {
         case Verdict::NOT_STORED: return "Could not save the change";
     }
     return "Refused";
+}
+
+// --- What the dashboard has not heard yet ---
+
+// A session of the dashboard's that ended on this box: the wearer declined
+// it, or opened the box at the end of its time. The box repeats its report
+// until the dashboard clears the session (utils/decisionReport.h), however
+// long that takes, and does not take the session up again (boxEndedSession).
+// An offer of the owner takes its place in flash, so the box sets it aside
+// for as long, and puts it back when the owner's session is over.
+struct Aside {
+    bool completed = false;  // or declined
+    std::uint64_t lockStart = 0;
+    std::uint64_t lockEnd = 0;
+    char id[kIdChars + 1] = "";
+};
+
+// In one text, because flash takes each write as a whole or not at all.
+constexpr std::size_t kAsideTextBytes = 1 + 20 + 1 + 20 + 1 + kIdChars + 1;
+
+inline void writeAside(const Aside &aside, char (&text)[kAsideTextBytes]) {
+    std::snprintf(text, sizeof(text), "%c%llu,%llu,%s",
+                  aside.completed ? 'c' : 'd',
+                  static_cast<unsigned long long>(aside.lockStart),
+                  static_cast<unsigned long long>(aside.lockEnd), aside.id);
+}
+
+inline bool readAside(const char *text, Aside &aside) {
+    if (text == nullptr || (text[0] != 'c' && text[0] != 'd')) return false;
+    aside.completed = text[0] == 'c';
+    char *next = nullptr;
+    aside.lockStart = std::strtoull(text + 1, &next, 10);
+    if (*next != ',') return false;
+    aside.lockEnd = std::strtoull(next + 1, &next, 10);
+    if (*next != ',') return false;
+    std::snprintf(aside.id, sizeof(aside.id), "%s", next + 1);
+    return aside.id[0] != '\0';
 }
 
 // --- The status ---

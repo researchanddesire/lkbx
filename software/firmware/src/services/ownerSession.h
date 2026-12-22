@@ -49,7 +49,7 @@ struct Report {
 
 // Decides on an owner.session command and stores what it changes, in one go.
 // On GO and WITHDRAWN the caller tells the state machine.
-Verdict apply(const Request &request, bool connected, bool paddleLocked);
+Verdict apply(const Request &request, bool paddleLocked);
 
 // For owner.status.
 Stored read();
@@ -59,6 +59,11 @@ Stored read();
 // Whether the box holds a session the owner started, or shows its offer.
 bool holdsLocked();
 bool holds();
+
+// Whether the stored session is the owner's, or was until a moment ago. None
+// of the dashboard's is stored over it, and none is cleared: the reports about
+// its end come first, and then the box asks the dashboard again (tidy).
+bool storedLocked();
 
 Report reportLocked();
 
@@ -105,13 +110,14 @@ bool moveTimesLocked(std::int64_t jumpMs, bool madeInThisRun);
 
 #else
 
-inline Verdict apply(const Request &, bool, bool) {
+inline Verdict apply(const Request &, bool) {
     return Verdict::STORAGE_BUSY;
 }
 // Named, because GCC 8.4 cannot build a Stored from a bare {} here.
 inline Stored read() { return Stored{}; }
 inline bool holdsLocked() { return false; }
 inline bool holds() { return false; }
+inline bool storedLocked() { return false; }
 inline Report reportLocked() { return {}; }
 inline bool accept() { return false; }
 inline bool end(End) { return false; }

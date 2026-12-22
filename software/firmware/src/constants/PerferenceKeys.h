@@ -25,6 +25,9 @@ namespace Keys {
         // and its id in one text (services/ownerSession), so that the two
         // always belong together.
         constexpr char lastSession[] = "lastSession";
+        // The dashboard's session that had ended when the owner's offer took
+        // its place, until that one is over (utils/ownerSession.h, Aside).
+        constexpr char aside[] = "aside";
     }
 
     namespace Identity {

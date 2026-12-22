@@ -127,7 +127,6 @@ Stored wearersBox() {
 Now at(std::uint64_t ms = kNow) {
     Now now;
     now.ms = ms;
-    now.connected = true;
     return now;
 }
 
@@ -567,22 +566,44 @@ void test_no_offer_within_a_day_of_an_emergency_unlock() {
     assertVerdict(Verdict::LOCKOUT, requestFor(Action::OFFER), box);
 }
 
-// The box repeats what the wearer decided until the dashboard has heard it.
-// An offer would replace that session.
-void test_an_offer_waits_for_the_dashboards_last_session() {
-    const Request offer = requestFor(Action::OFFER);
-    Now now = at();
-    assertVerdict(Verdict::UNSETTLED, offer, dashboardBox(Phase::ENDED), now);
-    now.connected = false;
-    assertVerdict(Verdict::GO, offer, dashboardBox(Phase::ENDED), now);
-    // Nothing of the owner's last session has to go anywhere.
-    now.connected = true;
+// The box repeats what the wearer decided until the dashboard has heard it,
+// which can take for ever. The owner does not wait for that.
+void test_an_offer_does_not_wait_for_the_dashboard() {
+    assertVerdict(Verdict::GO, requestFor(Action::OFFER),
+                  dashboardBox(Phase::ENDED));
     assertVerdict(Verdict::GO, requestFor(Action::OFFER, "another"),
-                  endedBox(End::TIMER), now);
-    // Nor of a lock without a dashboard.
-    Stored box = dashboardBox(Phase::ENDED);
-    box.id[0] = '\0';
-    assertVerdict(Verdict::GO, offer, box, now);
+                  endedBox(End::TIMER));
+}
+
+void test_the_dashboards_ended_session_is_set_aside_in_one_text() {
+    Aside aside;
+    aside.completed = true;
+    aside.lockStart = kNow;
+    aside.lockEnd = UINT64_MAX;
+    std::strcpy(aside.id, "f0e1d2c3-0000-4000-8000-00000000abcd");
+    char text[kAsideTextBytes];
+    for (const bool completed : {true, false}) {
+        aside.completed = completed;
+        writeAside(aside, text);
+        Aside back;
+        back.completed = !completed;
+        TEST_ASSERT_TRUE(readAside(text, back));
+        TEST_ASSERT_EQUAL(completed, back.completed);
+        TEST_ASSERT_TRUE(back.lockStart == aside.lockStart);
+        TEST_ASSERT_TRUE(back.lockEnd == aside.lockEnd);
+        TEST_ASSERT_EQUAL_STRING(aside.id, back.id);
+    }
+    // The longest text fits.
+    aside.lockStart = UINT64_MAX;
+    writeAside(aside, text);
+    TEST_ASSERT_EQUAL_size_t(kAsideTextBytes - 1, std::strlen(text));
+
+    for (const char* damaged :
+         {static_cast<const char*>(nullptr), "", "c", "d1", "d1,2", "d1,2,",
+          "x1,2,id", "1,2,id", "c,id", "c1;2;id"}) {
+        Aside back;
+        TEST_ASSERT_FALSE(readAside(damaged, back));
+    }
 }
 
 void test_only_the_named_session_is_changed() {
@@ -1009,7 +1030,8 @@ int main() {
     RUN_TEST(test_the_same_offer_again_changes_nothing);
     RUN_TEST(test_one_session_at_a_time);
     RUN_TEST(test_no_offer_within_a_day_of_an_emergency_unlock);
-    RUN_TEST(test_an_offer_waits_for_the_dashboards_last_session);
+    RUN_TEST(test_an_offer_does_not_wait_for_the_dashboard);
+    RUN_TEST(test_the_dashboards_ended_session_is_set_aside_in_one_text);
     RUN_TEST(test_only_the_named_session_is_changed);
     RUN_TEST(test_an_offer_can_only_be_withdrawn);
     RUN_TEST(test_an_unlock_can_be_sent_again);

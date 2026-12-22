@@ -342,7 +342,7 @@ inline FreezeState readStoredFreezeLocked() {
 static SyncResult clearState() {
     // clear settings
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-        if (ownerSession::holdsLocked()) {
+        if (ownerSession::storedLocked()) {
             // Not the dashboard's to end.
             xSemaphoreGive(preferencesMutex);
             return SyncResult::NO_CHANGE;
@@ -385,8 +385,9 @@ static SyncResult saveState(SyncMessage lockSession,
         return SyncResult::NO_CHANGE;
     }
     // The first session wins: while the box holds one of its owner's, or
-    // shows its offer, the dashboard's is not taken up.
-    if (ownerSession::holdsLocked()) {
+    // shows its offer, the dashboard's is not taken up. Nor for the moment
+    // until what is left of it has gone; the box asks again then.
+    if (ownerSession::storedLocked()) {
         xSemaphoreGive(preferencesMutex);
         return SyncResult::NO_CHANGE;
     }

@@ -557,8 +557,7 @@ radble::Result applyOwnerCommand(JsonObjectConst args) {
     if (problem != nullptr)
         return radble::Result::failure("invalid_value", problem);
 
-    Verdict verdict = ownerSession::apply(request, mqttConnected,
-                                          getStablePaddleLocked());
+    Verdict verdict = ownerSession::apply(request, getStablePaddleLocked());
     if (ownerSession::changes(verdict) && request.action != Action::SET_TIME)
         setNotIdle(Str::Input::OWNER_COMMAND);
     if (verdict == Verdict::WITHDRAWN) {
