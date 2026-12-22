@@ -150,6 +150,7 @@ class World:
         self.expect_restart = bool(options.get("expect_restart"))
         # paddle and motor
         self.paddle = 1.0 if options.get("paddle") == "locked" else 0.0
+        self.stuck = False            # the paddle does not move, whatever the motor does
         self.pins = {}                # output pin -> level, as the firmware last wrote it
         self.drive = 0
         self.paddle_t = 0             # when the paddle was last advanced
@@ -162,8 +163,8 @@ class World:
         # inputs
         self.button = 0               # Enter
         self.back = 0
-        self.backplate = 0 if options.get("backplate") is False else 1
-        self.usb = 0 if options.get("usb") is False else 1
+        self.backplate = 1 if options.get("backplate", True) else 0
+        self.usb = 1 if options.get("usb", True) else 0
         self.enc_total = 0
         self.enc_addr = None
         try:
@@ -245,6 +246,10 @@ class World:
         self.backplate = 1 if on else 0
         self.emit("i", self.tick(), input="backplate", v=self.backplate)
 
+    def set_stuck(self, on):
+        self.advance_paddle(self.tick())
+        self.stuck = bool(on)
+
     def set_usb(self, on):
         self.usb = 1 if on else 0
         self.emit("i", self.tick(), input="usb", v=self.usb)
@@ -262,12 +267,14 @@ class World:
         if self.drive == 0:
             self.stalled = False
             return
-        if dt > 0:
+        if dt > 0 and not self.stuck:
             self.paddle = min(max(self.paddle + self.drive * dt / PADDLE_TRAVEL_MS, 0.0), 1.0)
         at_stop = self.paddle >= 1.0 if self.drive > 0 else self.paddle <= 0.0
         if at_stop and not self.stalled:
             self.event("paddle reached its stop", stop="locked" if self.drive > 0 else "open")
-        self.stalled = at_stop
+        elif self.stuck and not self.stalled:
+            self.event("paddle is stuck", paddle=round(self.paddle, 2))
+        self.stalled = at_stop or self.stuck
 
     def tmr(self):
         return [1 if self.paddle >= th else 0 for th in TMR_THRESHOLDS]

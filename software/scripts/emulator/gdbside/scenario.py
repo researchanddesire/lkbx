@@ -34,9 +34,10 @@ RETRY_HELD_MS = 150
 RETRY_LABEL = "button pressed again: the click before was not registered"
 PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "press", "times", "gap_ms", "button",
-               "which", "backplate", "usb", "end", "retry_until", "retry_ms", "retries"}
+               "which", "backplate", "paddle", "usb", "end", "retry_until", "retry_ms", "retries"}
 BUTTONS = ("enter", "back")
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
+BOOT_KEYS = {"primed", "after"}
 
 
 class ScenarioError(ValueError):
@@ -57,6 +58,19 @@ def validate(sc):
         if not isinstance(m, dict) or not isinstance(m.get("symbol"), str) or not isinstance(m.get("label"), str):
             raise ScenarioError("each milestone needs a 'symbol' and a 'label'")
         labels.add(m["label"])
+    boot = sc.get("boot", {})
+    if not isinstance(boot, dict) or set(boot) - BOOT_KEYS:
+        raise ScenarioError(f"'boot' may hold {sorted(BOOT_KEYS)} only")
+    if not isinstance(boot.get("primed", True), bool):
+        raise ScenarioError("boot.primed is true or false")
+    if "after" in boot:
+        if not isinstance(boot["after"], str) or not boot["after"] or boot["after"] == sc["id"]:
+            raise ScenarioError("boot.after names another scenario")
+        if not boot.get("primed", True):
+            raise ScenarioError("boot.after starts from the flash another scenario left, not from an unprimed image")
+    never = sc.get("expect", {}).get("never", [])
+    if not isinstance(never, list) or not set(never) <= labels:
+        raise ScenarioError(f"expect.never lists milestones: {sorted(labels)}")
     steps = sc.get("steps", [])
     if not isinstance(steps, list):
         raise ScenarioError("'steps' must be a list")
@@ -83,6 +97,8 @@ def validate(sc):
             for key in ("backplate", "usb"):
                 if key in act and not isinstance(act[key], bool):
                     raise ScenarioError(f"{here}: {key} is true or false")
+            if "paddle" in act and act["paddle"] not in ("stuck", "free"):
+                raise ScenarioError(f"{here}: paddle is 'stuck' or 'free'")
             if "button" in act and act["button"] not in ("down", "up"):
                 raise ScenarioError(f"{here}: button is 'down' or 'up'")
             if "retry_until" in act and ("press" not in act or act["retry_until"] not in labels):
@@ -172,6 +188,8 @@ class Player:
                                                            act.get("which", "enter"))
         elif "backplate" in act:
             fn = (lambda v: lambda: w.set_backplate(v))(act["backplate"])
+        elif "paddle" in act:
+            fn = (lambda v: lambda: w.set_stuck(v))(act["paddle"] == "stuck")
         elif "usb" in act:
             fn = (lambda v: lambda: w.set_usb(v))(act["usb"])
         elif act.get("end"):

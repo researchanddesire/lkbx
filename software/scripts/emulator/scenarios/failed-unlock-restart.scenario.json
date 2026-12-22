@@ -1,0 +1,16 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "failed-unlock-restart",
+  "name": "Restart after a failed unlock",
+  "description": "The next start of a box whose paddle stuck at the end of its timer (failed-unlock), with the paddle free again. The session was never finished, so the box must come back locked and not on its home menu. Its clock starts at zero after the power cut, so the timer has time left; at its end the paddle opens and the box goes home. A box that goes home at once takes the repeated Enter as a visit to the timer page, which fails the run.",
+  "boot": {"after": "failed-unlock"},
+  "world": {"paddle": "locked"},
+  "limits": {"firmware_ms": 120000, "wall_s": 2400},
+  "expect": {"restarts": 0, "never": ["timer page"], "milestones": ["hello", "locking", "motor lock", "locked", "motor unlock", "menu"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "locking"}]},
+    {"after": "locked", "chapter": "Locked again"},
+    {"after": "motor unlock", "chapter": "Unlock at the end of the timer"},
+    {"after": "menu", "chapter": "Home", "do": [{"at": 5000, "end": true}]}
+  ]
+}
