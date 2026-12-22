@@ -4,7 +4,7 @@ title: Lockbox Assembly Guide
 
 ## Purpose
 
-This work instruction documents the current Lockbox assembly process from printed parts through final mechanical assembly.
+This work instruction documents the current Lockbox assembly process from printed parts through final mechanical assembly and the first start.
 
 Use these instructions with the active PCB and CAD release for the build.
 
@@ -380,7 +380,21 @@ Use these photos while inspecting printed parts.
     </Photo>
     </PhotoGrid>
 
-2. Assembly is complete. Continue to functional testing.
+2. Assembly is complete. Continue with the firmware.
+
+## Flash the firmware
+
+A new circuit board has no firmware yet.
+
+1. Connect the Lockbox to a computer with a USB-C cable that carries data.
+
+2. Open the [web flasher](https://docs.researchanddesire.com/lockbox/tools/web-flasher) in Chrome or Edge, select **Connect & Flash** and choose the Lockbox from the list. This installs the official firmware. To run firmware you built yourself, follow [Build your own firmware](https://github.com/researchanddesire/lkbx/blob/main/developer-docs/docs/build-your-own.md) instead.
+
+3. Hold the Enter button, the right one, when the screen asks for it. The Lockbox then calibrates its motor and restarts. Do not switch it off before that.
+
+4. Follow the screen to connect the Lockbox to Wi-Fi.
+
+5. Continue to functional testing: lock and unlock the Lockbox with the backplate on, before you put anything inside.
 
 ## QC checklist
 
@@ -402,3 +416,4 @@ Use these photos while inspecting printed parts.
 - Confirm the `pcb-cover` is secured with 5x `torx-screw`.
 - Confirm 4x `rubber-foot` are installed on the backplate.
 - Confirm the backplate slides onto the main housing.
+- Confirm the Lockbox starts, finishes its calibration, and locks and unlocks with the backplate on.
