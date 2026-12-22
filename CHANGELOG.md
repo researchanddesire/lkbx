@@ -16,6 +16,10 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 
 - **Build your own firmware.** One command builds the firmware from this repository and puts it on your own Lockbox. The start page then says "Community build", and it stays on the box until you choose Settings > Update Device. See [Build your own firmware](developer-docs/docs/build-your-own.md).
 
+### Changed
+
+- The small icons in the menus and the status bar are now the ones the dashboard uses, from the open [Lucide](https://lucide.dev) set. They look much the same as before.
+
 ## 2.0.2 - 2026-12-22
 
 ### Added

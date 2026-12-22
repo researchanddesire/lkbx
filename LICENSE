@@ -26,6 +26,7 @@ These files come from others and keep their own license:
 | ---- | ------ | ------- |
 | `software/firmware/include/boost/sml.hpp` | [Boost.SML](https://github.com/boost-ext/sml), (c) 2016-2024 Kris Jusiak | [Boost Software License 1.0](LICENSES/BSL-1.0.txt) |
 | `software/firmware/src/constants/fonts/Workbench_20pt7b.h` | [Workbench](https://github.com/jenskutilek/homecomputer-fonts), (c) 2021 The Workbench Project Authors | [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt) |
+| `software/firmware/src/ui/iconsSmall.h` | [Lucide](https://lucide.dev) icons, (c) 2026 Lucide Icons and Contributors, drawn as 24 x 24 pixel bitmaps. Some come from [Feather](https://feathericons.com), (c) 2013-present Cole Bemis | [ISC License and MIT License](LICENSES/Lucide.txt) |
 | Symbols and footprints from the [KiCad libraries](https://www.kicad.org/libraries/license/) in `hardware/pcb` | KiCad Libraries contributors | CC BY-SA 4.0 with the KiCad exception for design files |
 | `hardware/pcb/3dmodels` | Models of bought connectors | Not ours to license; they belong to their makers |
 | `hardware/pcb/datasheets` | Data sheets of the display and its controller | Not ours to license; they belong to their makers |
