@@ -802,9 +802,10 @@ void test_every_ask_answer_text_fits_above_the_hints() {
     }
 }
 
-// The pages of an app that controls the box, or asks to (drawOwnerPage and
-// Remove Owner, through drawNotice). Four of their texts name the app
-// (ui/ownerText.h), which chooses its own name.
+// The pages of an app that controls the box, or asks to: drawOwnerPage, Remove
+// Owner, and Add time during a lock of such an app (all through drawNotice).
+// Most of their texts name the app (ui/ownerText.h), which chooses its own
+// name.
 struct OwnerText {
     const char* title;
     const char* before;  // nullptr: the text names nobody
@@ -818,6 +819,8 @@ const OwnerText OWNER_TEXTS[] = {
      Str::Screen::OWNER_WAITING_AFTER},
     {Str::Screen::OWNER_DONE_TITLE, "", Str::Screen::OWNER_DONE_AFTER},
     {Str::Screen::OWNER_FAILED_TITLE, "", Str::Screen::OWNER_FAILED_AFTER},
+    {Str::Screen::ADD_TIME_TITLE, Str::Screen::OWNER_ADD_TIME_BEFORE,
+     Str::Screen::OWNER_ADD_TIME_AFTER},
     {Str::Screen::OWNER_REMOVE_TITLE, "", Str::Screen::OWNER_REMOVE_AFTER},
     {Str::Screen::OWNER_REMOVED_TITLE, nullptr,
      Str::Screen::OWNER_REMOVED_DESC},

@@ -294,11 +294,7 @@ class LKBX {
             auto drawLockAnimation = [](LKBX &o) { o.drawLockAnimation(); };
             auto drawLockedActions = [](LKBX &o) { o.drawLockedActions(); };
             auto drawReadyToUnlock = [](LKBX &o) { o.drawReadyToUnlock(); };
-            auto drawAddTimeQR = [](LKBX &o) {
-                o.drawQRCode("Add time", "Scan to add time to this session on your dashboard.",
-                             String(RAD_SERVER) + "/app", "Dashboard",
-                             Action{.visible = false}, backAction);
-            };
+            auto drawAddTime = [](LKBX &o) { o.drawAddTime(); };
 
             auto sendMessage = [](const char *message) {
                 return [message](LKBX &o) { o.sendMessage(message); };
@@ -1083,7 +1079,7 @@ class LKBX {
                 "locked.ready"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locked.ready"_s + forceUpdate = "update"_s,
 
-                "locked.ready.addTime"_s + on_entry<_> / drawAddTimeQR,
+                "locked.ready.addTime"_s + on_entry<_> / drawAddTime,
                 "locked.ready.addTime"_s + backPress = "locked.ready"_s,
                 "locked.ready.addTime"_s + locktimer[!showsReadyToUnlock] / switchToTimer = "locked.timer"_s,
                 "locked.ready.addTime"_s + lock / switchToLock = "locked"_s,
@@ -1260,6 +1256,7 @@ class LKBX {
     bool drawLockedActions();
     bool paintLockedPage(bool repaint);
     void drawReadyToUnlock();
+    void drawAddTime();
     void drawMenu(const MenuItem *items, int size);
     void showMenu(const MenuItem *items, int size);
     bool onMenuPage() const;

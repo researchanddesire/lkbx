@@ -12,6 +12,7 @@
 #include "BleControlPolicy.h"
 #include "constants/menuPalette.h"
 #include "qrcode.h"
+#include "services/ownerSession.h"
 #include "services/rad_ble.h"
 #include "structs/Action.h"
 #include "ui/Animation.h"
@@ -755,6 +756,27 @@ void dropPendingChange() {
 }
 
 }  // namespace
+
+// More time comes from whoever started the lock: the dashboard, or the app
+// that controls the box, which the dashboard knows nothing of.
+void LKBX::drawAddTime() {
+    String app;
+    if (kOwnerControlEnabled &&
+        xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+        app = ownerSession::reportLocked().inUseBy;
+        xSemaphoreGive(preferencesMutex);
+    }
+    if (!app.isEmpty()) {
+        drawNotice(Str::Screen::ADD_TIME_TITLE,
+                   namingApp(Str::Screen::OWNER_ADD_TIME_BEFORE, app.c_str(),
+                             Str::Screen::OWNER_ADD_TIME_AFTER),
+                   Action{.visible = false}, backAction);
+        return;
+    }
+    drawQRCode(Str::Screen::ADD_TIME_TITLE, Str::Screen::ADD_TIME_DESC,
+               String(RAD_SERVER) + "/app", "Dashboard",
+               Action{.visible = false}, backAction);
+}
 
 void LKBX::serviceBlePairing() {
     if (!kBlePairingRequired) return;

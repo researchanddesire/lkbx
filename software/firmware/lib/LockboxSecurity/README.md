@@ -213,4 +213,5 @@ The owner offers a session with `owner.session`; the wearer accepts it on the bo
 - A session of the dashboard that has ended on the box, while the dashboard has not answered that yet, does not hold the owner up. The box sets it aside for the time of the owner's session and goes on with it afterwards: it reports the end again and still refuses that session.
 - The offer says whether the wearer has emergency unlock, and the wearer sees that before accepting. Without it a session has an end at most seven days ahead. During the session the owner can only switch it on.
 - Every time is a duration, never a date: the box may have no clock that was ever set. A box that lost all power starts the stored duration again and says in the status that it lost its clock.
+- When the time is up the box shows Ready to unlock, the status says `ready`, and the wearer opens the box with a press. A hidden timer ends the same way: nothing on the box or in the status tells its end before that.
 - `owner.status` says how the last session ended (declined, timeout, timer, owner, emergency), so an app that was away knows.

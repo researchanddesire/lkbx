@@ -395,6 +395,14 @@ namespace Str {
         constexpr char OWNER_FAILED_AFTER[] PROGMEM =
             " did not finish, so it does not control this Lockbox. Start "
             "again in the app.";
+        // Add time on Ready to unlock: the dashboard knows nothing of a lock
+        // that such an app started.
+        constexpr char ADD_TIME_TITLE[] PROGMEM = "Add time";
+        constexpr char ADD_TIME_DESC[] PROGMEM =
+            "Scan to add time to this session on your dashboard.";
+        constexpr char OWNER_ADD_TIME_BEFORE[] PROGMEM = "Ask in ";
+        constexpr char OWNER_ADD_TIME_AFTER[] PROGMEM =
+            " for more time. Your dashboard cannot change this lock.";
         constexpr char OWNER_REMOVE_TITLE[] PROGMEM = "Remove Owner";
         constexpr char OWNER_REMOVE_AFTER[] PROGMEM =
             " will no longer control this Lockbox. Its phone stays paired "
