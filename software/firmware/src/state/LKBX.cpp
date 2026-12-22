@@ -303,6 +303,10 @@ void LKBX::delayTask(void *pvParameters) {
         plkbx->serviceCountdownWatch();
         // The Bluetooth pairing pages draw what rad-ble reported.
         plkbx->serviceBlePairing();
+#if LKBX_OWNER
+        // And the question of an app that asks to control the box.
+        plkbx->serviceOwner();
+#endif
         // The Wi-Fi network a phone sent during first setup.
         serviceLegacyBle();
 
@@ -1014,6 +1018,9 @@ void LKBX::serviceCountdownWatch() {
 
 bool LKBX::onLockMenuPage() const {
     return sm->is("lockMenu"_s) || sm->is("lockMenu.sleep"_s) ||
+#if LKBX_OWNER
+           sm->is("lockMenu.pairing"_s) ||
+#endif
            sm->is("lockMenu.vote"_s);
 }
 

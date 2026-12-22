@@ -23,6 +23,7 @@ class Claim {
         NONE,     // nobody asks
         WAITING,  // the question is on the screen
         READY,    // allowed; the key waits for owner.confirm
+        STORING,  // confirmed; the key is on its way to flash
         REFUSED,  // someone said no
         EXPIRED,  // nobody answered, or owner.confirm did not come in time
     };
@@ -31,39 +32,61 @@ class Claim {
     static constexpr std::size_t kNameBytes = 32;
     static constexpr std::uint32_t kAnswerMs = 60000;
     static constexpr std::uint32_t kConfirmMs = 120000;
+    // The question comes up over a menu someone may be pressing through, so
+    // it takes a yes only once it has been on the screen for this long.
+    static constexpr std::uint32_t kReadMs = 1000;
 
     State state() const { return state_; }
     const char* name() const { return name_; }
     // Grows with every change, for whoever draws the question.
     std::uint32_t revision() const { return revision_; }
 
+    // The box got or lost its owner: a page that says so is out of date.
+    void ownerChanged() { ++revision_; }
+
     // An app asks. False while another phone's question is open; the phone
     // that asked may start again at any time, for it may have lost an answer.
     bool ask(std::uint16_t connection, const char* name, std::uint32_t nowMs) {
+        if (state_ == State::STORING) return false;
         if (isOpen() && connection != connection_) return false;
         forgetKey();
         std::strncpy(name_, name, kNameBytes);
         name_[kNameBytes] = '\0';
         connection_ = connection;
+        onScreen_ = false;
         enter(State::WAITING, nowMs);
         return true;
     }
 
+    // The question went on the screen, as it was at `revision`. Every time it
+    // is drawn it has to be read again.
+    void show(std::uint32_t revision, std::uint32_t nowMs) {
+        if (state_ != State::WAITING || revision != revision_) return;
+        onScreen_ = true;
+        shownMs_ = nowMs;
+    }
+
     // Someone pressed the button: `key` becomes the owner key, if the app
-    // confirms it. False when no question is open any more.
+    // confirms it. False when no question is open any more, or when nobody
+    // can have read it yet.
     bool allow(const std::uint8_t (&key)[kKeyBytes], std::uint32_t nowMs) {
         expire(nowMs);
-        if (state_ != State::WAITING || !keys_.derive(key)) return false;
+        if (state_ != State::WAITING || !onScreen_ ||
+            nowMs - shownMs_ < kReadMs || !keys_.derive(key)) {
+            return false;
+        }
         std::memcpy(key_, key, sizeof(key_));
         handedOver_ = false;
         enter(State::READY, nowMs);
         return true;
     }
 
-    // Someone said no. False when no question is open any more.
+    // Someone said no, or takes back a yes the app has not confirmed yet.
+    // False when there is nothing to refuse any more.
     bool refuse(std::uint32_t nowMs) {
         expire(nowMs);
-        if (state_ != State::WAITING) return false;
+        if (!isOpen()) return false;
+        forgetKey();
         enter(State::REFUSED, nowMs);
         return true;
     }
@@ -78,13 +101,15 @@ class Claim {
         enter(State::EXPIRED, nowMs);
     }
 
-    // The phone left. Its question goes with it, and so does its key.
+    // The phone left. Its question goes with it, and so does a key that was
+    // not confirmed.
     void drop(std::uint16_t connection) {
-        if (state_ == State::NONE || connection != connection_) return;
+        if (state_ == State::STORING || connection != connection_) return;
         clear();
     }
 
-    // Back to the start: the app confirmed, or the question is moot.
+    // Back to the start: the key is stored or could not be, or the question
+    // is moot.
     void clear() {
         if (state_ == State::NONE) return;
         forgetKey();
@@ -113,6 +138,15 @@ class Claim {
                    : nullptr;
     }
 
+    // The signed confirm was accepted, so the key goes to flash. From here
+    // only clear() ends the claim: nobody can press Back, and no phone can
+    // leave, between the last check and the write.
+    bool confirm(std::uint16_t connection) {
+        if (awaitingConfirm(connection) == nullptr) return false;
+        state_ = State::STORING;  // the same page on the screen
+        return true;
+    }
+
     // The key itself, for storing it once the confirm was accepted.
     const std::uint8_t (&key() const)[kKeyBytes] { return key_; }
 
@@ -137,9 +171,11 @@ class Claim {
     Keys keys_;
     char name_[kNameBytes + 1] = "";
     std::uint32_t sinceMs_ = 0;
+    std::uint32_t shownMs_ = 0;
     std::uint32_t revision_ = 0;
     std::uint16_t connection_ = 0;
     State state_ = State::NONE;
+    bool onScreen_ = false;
     bool handedOver_ = false;
 };
 
@@ -149,7 +185,8 @@ constexpr const char* stateName(Claim::State state) {
     switch (state) {
         case Claim::State::NONE: return "open";
         case Claim::State::WAITING: return "waiting";
-        case Claim::State::READY: return "ready";
+        case Claim::State::READY:
+        case Claim::State::STORING: return "ready";
         case Claim::State::REFUSED: return "refused";
         case Claim::State::EXPIRED: return "expired";
     }

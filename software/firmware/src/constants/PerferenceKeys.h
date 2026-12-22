@@ -13,6 +13,15 @@ namespace Keys {
     // The Bluetooth event log (services/eventLog, lib/LockboxEventLog): its
     // head under "head" and one u64 per event under "e00" to "e31".
     constexpr char events[] = "events";
+    // The app that owns the box (services/owner).
+    constexpr char owner[] = "owner";
+
+    namespace Owner {
+        // The owner key, 32 bytes. There is an owner while it is stored.
+        constexpr char key[] = "key";
+        // The app's name, as the wearer allowed it.
+        constexpr char name[] = "name";
+    }
 
     namespace Identity {
         constexpr char secret[] = "secret";

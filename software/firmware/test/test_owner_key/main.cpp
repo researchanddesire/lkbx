@@ -433,6 +433,13 @@ void test_only_sixteen_bytes_are_a_nonce() {
 
 // --- Becoming the owner -----------------------------------------------------
 
+// Puts the question on the screen, and returns the first moment it takes a
+// yes.
+std::uint32_t show(Claim& claim, std::uint32_t nowMs) {
+    claim.show(claim.revision(), nowMs);
+    return nowMs + Claim::kReadMs;
+}
+
 void test_the_way_to_a_confirmed_key() {
     std::uint8_t key[kKeyBytes];
     testKey(key);
@@ -453,7 +460,7 @@ void test_the_way_to_a_confirmed_key() {
     TEST_ASSERT_FALSE(claim.takeKeyText(kPhone, text));
     TEST_ASSERT_NULL(claim.awaitingConfirm(kPhone));
 
-    TEST_ASSERT_TRUE(claim.allow(key, 2000));
+    TEST_ASSERT_TRUE(claim.allow(key, show(claim, 1000)));
     TEST_ASSERT_TRUE(claim.state() == Claim::State::READY);
     TEST_ASSERT_TRUE(changed());
     // Nobody can confirm a key that was not handed over yet.
@@ -470,6 +477,9 @@ void test_the_way_to_a_confirmed_key() {
     issueTestChallenge(challenges, kPhone, 3000);
     TEST_ASSERT_TRUE(checkMessage(challenges, *keys, vectorCommand("confirm"),
                                   3000) == CommandCheck::ACCEPTED);
+    TEST_ASSERT_FALSE(claim.confirm(kOther));
+    TEST_ASSERT_TRUE(claim.confirm(kPhone));
+    TEST_ASSERT_TRUE(claim.state() == Claim::State::STORING);
     TEST_ASSERT_EQUAL_MEMORY(key, claim.key(), kKeyBytes);
 
     claim.clear();
@@ -487,7 +497,7 @@ void test_one_question_at_a_time() {
     TEST_ASSERT_TRUE(claim.ask(kPhone, "First", 0));
     TEST_ASSERT_FALSE(claim.ask(kOther, "Second", 1));
     TEST_ASSERT_EQUAL_STRING("First", claim.name());
-    TEST_ASSERT_TRUE(claim.allow(key, 2));
+    TEST_ASSERT_TRUE(claim.allow(key, show(claim, 2)));
     TEST_ASSERT_FALSE(claim.ask(kOther, "Second", 3));
 
     // The phone that asked lost the answer and starts again: the key it was
@@ -497,14 +507,104 @@ void test_one_question_at_a_time() {
     TEST_ASSERT_TRUE(claim.ask(kPhone, "First", 4));
     TEST_ASSERT_TRUE(claim.state() == Claim::State::WAITING);
     TEST_ASSERT_NULL(claim.awaitingConfirm(kPhone));
-    TEST_ASSERT_TRUE(claim.refuse(5));
+    const std::uint32_t readMs = show(claim, 5);
+    TEST_ASSERT_TRUE(claim.refuse(readMs));
     TEST_ASSERT_TRUE(claim.state() == Claim::State::REFUSED);
-    TEST_ASSERT_FALSE(claim.allow(key, 6));
-    TEST_ASSERT_FALSE(claim.refuse(6));
+    TEST_ASSERT_FALSE(claim.allow(key, readMs));
+    TEST_ASSERT_FALSE(claim.refuse(readMs));
 
     // Once it is answered, anyone may ask.
     TEST_ASSERT_TRUE(claim.ask(kOther, "Second", 7));
     TEST_ASSERT_EQUAL_STRING("Second", claim.name());
+}
+
+// The question can come up under a finger that is already on its way down.
+void test_a_question_is_read_before_it_is_answered() {
+    std::uint8_t key[kKeyBytes];
+    testKey(key);
+    Claim claim;
+    TEST_ASSERT_TRUE(claim.ask(kPhone, "App", 0));
+    // Not on the screen yet, however long it takes to get there.
+    TEST_ASSERT_FALSE(claim.allow(key, 10 * Claim::kReadMs));
+    TEST_ASSERT_TRUE(claim.state() == Claim::State::WAITING);
+
+    const std::uint32_t shownMs = 10 * Claim::kReadMs;
+    claim.show(claim.revision(), shownMs);
+    TEST_ASSERT_FALSE(claim.allow(key, shownMs + Claim::kReadMs - 1));
+    // Drawn once more, it is read once more.
+    claim.show(claim.revision(), shownMs + 500);
+    TEST_ASSERT_FALSE(claim.allow(key, shownMs + Claim::kReadMs));
+    TEST_ASSERT_TRUE(claim.allow(key, shownMs + 500 + Claim::kReadMs));
+
+    // What is on the screen is an older question: it does not count for the
+    // new one.
+    const std::uint32_t oldRevision = claim.revision();
+    TEST_ASSERT_TRUE(claim.ask(kPhone, "Other name", 0));
+    claim.show(oldRevision, 0);
+    TEST_ASSERT_FALSE(claim.allow(key, Claim::kReadMs));
+
+    // A no never has to wait.
+    claim.show(claim.revision(), Claim::kReadMs);
+    TEST_ASSERT_TRUE(claim.refuse(Claim::kReadMs));
+}
+
+// Back on the page that waits for the app: the key it was given is worth
+// nothing, also if its confirm is already on the way.
+void test_a_yes_can_be_taken_back_until_the_app_confirms() {
+    std::uint8_t key[kKeyBytes];
+    testKey(key);
+    Claim claim;
+    TEST_ASSERT_TRUE(claim.ask(kPhone, "App", 0));
+    TEST_ASSERT_TRUE(claim.allow(key, show(claim, 0)));
+    char text[kKeyTextChars + 1];
+    TEST_ASSERT_TRUE(claim.takeKeyText(kPhone, text));
+    TEST_ASSERT_NOT_NULL(claim.awaitingConfirm(kPhone));
+    TEST_ASSERT_TRUE(claim.refuse(2000));
+    TEST_ASSERT_TRUE(claim.state() == Claim::State::REFUSED);
+    TEST_ASSERT_NULL(claim.awaitingConfirm(kPhone));
+    TEST_ASSERT_FALSE(claim.confirm(kPhone));
+    const std::uint8_t nothing[kKeyBytes] = {};
+    TEST_ASSERT_EQUAL_MEMORY(nothing, claim.key(), kKeyBytes);
+}
+
+// While the key is written to flash, nothing that happens beside it changes
+// what the app is told afterwards.
+void test_nothing_comes_between_the_confirm_and_the_flash() {
+    std::uint8_t key[kKeyBytes];
+    testKey(key);
+    Claim claim;
+    TEST_ASSERT_FALSE(claim.confirm(kPhone));
+    TEST_ASSERT_TRUE(claim.ask(kPhone, "App", 0));
+    TEST_ASSERT_FALSE(claim.confirm(kPhone));
+    TEST_ASSERT_TRUE(claim.allow(key, show(claim, 0)));
+    // Not before the app was given the key.
+    TEST_ASSERT_FALSE(claim.confirm(kPhone));
+    char text[kKeyTextChars + 1];
+    TEST_ASSERT_TRUE(claim.takeKeyText(kPhone, text));
+    TEST_ASSERT_TRUE(claim.confirm(kPhone));
+    TEST_ASSERT_FALSE(claim.confirm(kPhone));
+
+    TEST_ASSERT_FALSE(claim.refuse(2000));
+    claim.drop(kPhone);
+    claim.expire(10 * Claim::kConfirmMs);
+    TEST_ASSERT_FALSE(claim.ask(kPhone, "App", 2000));
+    TEST_ASSERT_FALSE(claim.ask(kOther, "Other", 2000));
+    TEST_ASSERT_TRUE(claim.state() == Claim::State::STORING);
+    TEST_ASSERT_EQUAL_STRING("ready", stateName(claim.state()));
+    TEST_ASSERT_EQUAL_MEMORY(key, claim.key(), kKeyBytes);
+
+    // Stored or not, the claim is over, and another may follow.
+    claim.clear();
+    TEST_ASSERT_TRUE(claim.state() == Claim::State::NONE);
+    TEST_ASSERT_TRUE(claim.ask(kOther, "Other", 2000));
+}
+
+void test_a_page_hears_of_a_new_owner() {
+    Claim claim;
+    const std::uint32_t revision = claim.revision();
+    claim.ownerChanged();
+    TEST_ASSERT_TRUE(claim.revision() != revision);
+    TEST_ASSERT_TRUE(claim.state() == Claim::State::NONE);
 }
 
 void test_a_question_and_a_key_do_not_wait_forever() {
@@ -524,18 +624,20 @@ void test_a_question_and_a_key_do_not_wait_forever() {
     // A press just after the time was up does not count, also when nobody
     // looked at the clock in between.
     TEST_ASSERT_TRUE(claim.ask(kPhone, "App", start));
+    show(claim, start);
     TEST_ASSERT_FALSE(claim.allow(key, start + Claim::kAnswerMs));
     TEST_ASSERT_TRUE(claim.state() == Claim::State::EXPIRED);
     TEST_ASSERT_TRUE(claim.ask(kPhone, "App", start));
     TEST_ASSERT_FALSE(claim.refuse(start + Claim::kAnswerMs));
 
     TEST_ASSERT_TRUE(claim.ask(kPhone, "App", start));
-    TEST_ASSERT_TRUE(claim.allow(key, start + 10));
+    const std::uint32_t allowedMs = show(claim, start);
+    TEST_ASSERT_TRUE(claim.allow(key, allowedMs));
     char text[kKeyTextChars + 1];
     TEST_ASSERT_TRUE(claim.takeKeyText(kPhone, text));
-    claim.expire(start + 10 + Claim::kConfirmMs - 1);
+    claim.expire(allowedMs + Claim::kConfirmMs - 1);
     TEST_ASSERT_NOT_NULL(claim.awaitingConfirm(kPhone));
-    claim.expire(start + 10 + Claim::kConfirmMs);
+    claim.expire(allowedMs + Claim::kConfirmMs);
     TEST_ASSERT_TRUE(claim.state() == Claim::State::EXPIRED);
     TEST_ASSERT_NULL(claim.awaitingConfirm(kPhone));
 }
@@ -549,12 +651,13 @@ void test_the_question_leaves_with_the_phone() {
     TEST_ASSERT_TRUE(claim.ask(kPhone, "App", 0));
     claim.drop(kOther);
     TEST_ASSERT_TRUE(claim.state() == Claim::State::WAITING);
+    const std::uint32_t readMs = show(claim, 0);
     claim.drop(kPhone);
     TEST_ASSERT_TRUE(claim.state() == Claim::State::NONE);
-    TEST_ASSERT_FALSE(claim.allow(key, 1));
+    TEST_ASSERT_FALSE(claim.allow(key, readMs));
 
     TEST_ASSERT_TRUE(claim.ask(kPhone, "App", 0));
-    TEST_ASSERT_TRUE(claim.allow(key, 1));
+    TEST_ASSERT_TRUE(claim.allow(key, show(claim, 0)));
     char text[kKeyTextChars + 1];
     TEST_ASSERT_TRUE(claim.takeKeyText(kPhone, text));
     claim.drop(kPhone);
@@ -600,6 +703,10 @@ int main() {
     RUN_TEST(test_only_sixteen_bytes_are_a_nonce);
     RUN_TEST(test_the_way_to_a_confirmed_key);
     RUN_TEST(test_one_question_at_a_time);
+    RUN_TEST(test_a_question_is_read_before_it_is_answered);
+    RUN_TEST(test_a_yes_can_be_taken_back_until_the_app_confirms);
+    RUN_TEST(test_nothing_comes_between_the_confirm_and_the_flash);
+    RUN_TEST(test_a_page_hears_of_a_new_owner);
     RUN_TEST(test_a_question_and_a_key_do_not_wait_forever);
     RUN_TEST(test_the_question_leaves_with_the_phone);
     RUN_TEST(test_a_long_name_is_cut_at_its_limit);

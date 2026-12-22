@@ -29,6 +29,9 @@ namespace Str {
         constexpr char DONE[] PROGMEM = "Done";
         constexpr char CANCEL[] PROGMEM = "Cancel";
         constexpr char FORGET[] PROGMEM = "Forget";
+        constexpr char ALLOW[] PROGMEM = "Allow";
+        constexpr char REFUSE[] PROGMEM = "Refuse";
+        constexpr char REMOVE[] PROGMEM = "Remove";
     }  // namespace Action
 
     // ── QR / Loading screen text
@@ -358,6 +361,37 @@ namespace Str {
         constexpr char BLE_FORGET_FAILED_DESC[] PROGMEM =
             "Some paired devices could not be forgotten. Go back and try "
             "again.";
+
+        // An app that controls the box, or asks to (services/owner.h). The
+        // app's name stands between the two parts of a text
+        // (ui/ownerText.h).
+        constexpr char OWNER_ASK_TITLE[] PROGMEM = "Allow App Control?";
+        constexpr char OWNER_ASK_BEFORE[] PROGMEM = "Let ";
+        constexpr char OWNER_ASK_AFTER[] PROGMEM =
+            " control this Lockbox? It can offer you a lock, change its time "
+            "and open the box.";
+        constexpr char OWNER_WAITING_TITLE[] PROGMEM = "App Allowed";
+        constexpr char OWNER_WAITING_BEFORE[] PROGMEM = "Waiting for ";
+        constexpr char OWNER_WAITING_AFTER[] PROGMEM =
+            " to finish. Keep the phone near this Lockbox.";
+        constexpr char OWNER_DONE_TITLE[] PROGMEM = "App Control On";
+        constexpr char OWNER_DONE_AFTER[] PROGMEM =
+            " controls this Lockbox from now on. To end this, choose Remove "
+            "Owner in Settings while the box is unlocked.";
+        constexpr char OWNER_FAILED_TITLE[] PROGMEM = "App Not Added";
+        constexpr char OWNER_FAILED_AFTER[] PROGMEM =
+            " did not finish, so it does not control this Lockbox. Start "
+            "again in the app.";
+        constexpr char OWNER_REMOVE_TITLE[] PROGMEM = "Remove Owner";
+        constexpr char OWNER_REMOVE_AFTER[] PROGMEM =
+            " will no longer control this Lockbox. Its phone stays paired "
+            "until you choose Forget Bluetooth.";
+        constexpr char OWNER_REMOVED_TITLE[] PROGMEM = "Owner Removed";
+        constexpr char OWNER_REMOVED_DESC[] PROGMEM =
+            "No app controls this Lockbox any more.";
+        constexpr char OWNER_REMOVE_FAILED_TITLE[] PROGMEM = "Not Removed";
+        constexpr char OWNER_REMOVE_FAILED_DESC[] PROGMEM =
+            "The app still controls this Lockbox. Go back and try again.";
     }  // namespace Screen
 
     // ── QR label badges
@@ -387,6 +421,7 @@ namespace Str {
         constexpr char PAIRING[] PROGMEM = "Pairing";
         constexpr char BLUETOOTH_PAIRING[] PROGMEM = "Bluetooth Pairing";
         constexpr char FORGET_BLUETOOTH[] PROGMEM = "Forget Bluetooth";
+        constexpr char REMOVE_OWNER[] PROGMEM = "Remove Owner";
         constexpr char UPDATE_DEVICE[] PROGMEM = "Update Device";
         constexpr char ENROL_IN_ALPHA[] PROGMEM = "Enrol in Alpha";
         constexpr char VOTE_LINK[] PROGMEM = "Vote Link";
@@ -645,6 +680,7 @@ namespace Str {
         constexpr char BACK_LONG[] PROGMEM = "buttonBack, long press";
         constexpr char NIMBLE_WRITE[] PROGMEM = "NimBLE onWrite";
         constexpr char BLE_PAIRING_CODE[] PROGMEM = "Bluetooth pairing code";
+        constexpr char OWNER_QUESTION[] PROGMEM = "app asks for control";
         constexpr char MQTT_DATA[] PROGMEM = "MQTT_EVENT_DATA";
         constexpr char STATE_MACHINE[] PROGMEM = "stateMachine";
         constexpr char UNLOCK_TIMER[] PROGMEM = "UnlockTimer";

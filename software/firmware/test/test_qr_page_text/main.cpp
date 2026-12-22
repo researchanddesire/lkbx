@@ -11,6 +11,7 @@
 #include "../../src/ui/hintOutlines.h"
 #include "../../src/ui/lockoutTimeLine.h"
 #include "../../src/ui/offerText.h"
+#include "../../src/ui/ownerText.h"
 #include "fontMetrics.h"
 
 // rad-app#3409: two first-setup error titles were wider than the screen, so
@@ -801,6 +802,102 @@ void test_every_ask_answer_text_fits_above_the_hints() {
     }
 }
 
+// The pages of an app that controls the box, or asks to (drawOwnerPage and
+// Remove Owner, through drawNotice). Four of their texts name the app
+// (ui/ownerText.h), which chooses its own name.
+struct OwnerText {
+    const char* title;
+    const char* before;  // nullptr: the text names nobody
+    const char* after;
+};
+
+const OwnerText OWNER_TEXTS[] = {
+    {Str::Screen::OWNER_ASK_TITLE, Str::Screen::OWNER_ASK_BEFORE,
+     Str::Screen::OWNER_ASK_AFTER},
+    {Str::Screen::OWNER_WAITING_TITLE, Str::Screen::OWNER_WAITING_BEFORE,
+     Str::Screen::OWNER_WAITING_AFTER},
+    {Str::Screen::OWNER_DONE_TITLE, "", Str::Screen::OWNER_DONE_AFTER},
+    {Str::Screen::OWNER_FAILED_TITLE, "", Str::Screen::OWNER_FAILED_AFTER},
+    {Str::Screen::OWNER_REMOVE_TITLE, "", Str::Screen::OWNER_REMOVE_AFTER},
+    {Str::Screen::OWNER_REMOVED_TITLE, nullptr,
+     Str::Screen::OWNER_REMOVED_DESC},
+    {Str::Screen::OWNER_REMOVE_FAILED_TITLE, nullptr,
+     Str::Screen::OWNER_REMOVE_FAILED_DESC},
+};
+
+void assertNoticeFits(const std::string& text) {
+    const std::vector<std::string> lines =
+        wrapLines(text.c_str(), MARGIN, NOTICE_RIGHT);
+    TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(maxDescriptionLines(),
+                                          static_cast<int>(lines.size()),
+                                          text.c_str());
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(0, lines.front().size(), text.c_str());
+    TEST_ASSERT_FALSE_MESSAGE(descriptionOverflows(text, NOTICE_RIGHT),
+                              text.c_str());
+}
+
+void test_the_owner_texts_are_measured_for_the_notice_page() {
+    TEST_ASSERT_EQUAL_INT16(MARGIN, ownerText::LEFT);
+    TEST_ASSERT_EQUAL_INT16(NOTICE_RIGHT, ownerText::RIGHT);
+    TEST_ASSERT_EQUAL_INT(maxDescriptionLines(), ownerText::MAX_LINES);
+}
+
+void test_every_owner_text_fits_with_an_ordinary_name_in_full() {
+    for (const OwnerText& page : OWNER_TEXTS) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(-1, headingBreak(page.title), page.title);
+        TEST_ASSERT_LESS_THAN_INT16_MESSAGE(
+            Display::WIDTH - MARGIN, headingInkRight(page.title), page.title);
+        if (page.before == nullptr) {
+            assertNoticeFits(page.after);
+            continue;
+        }
+        for (const std::string name :
+             {"App", "Keyholder Companion", "My Lock Controller 2"}) {
+            const std::string text = ownerText::naming(
+                bodyGlyph, page.before, name.c_str(), page.after);
+            TEST_ASSERT_EQUAL_STRING((page.before + name + page.after).c_str(),
+                                     text.c_str());
+            assertNoticeFits(text);
+        }
+    }
+}
+
+// 32 bytes is the longest name a box takes (Claim::kNameBytes).
+void test_the_widest_app_names_are_shortened_to_fit() {
+    for (const OwnerText& page : OWNER_TEXTS) {
+        if (page.before == nullptr) continue;
+        for (const char widest : {widestInk(), widestAdvance(), 'W', 'i'}) {
+            for (const char* pattern : {"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                                        "xxxxxxxxxxxxxxx xxxxxxxxxxxxxxxx"}) {
+                std::string name = pattern;
+                for (char& c : name)
+                    if (c == 'x') c = widest;
+                const std::string text = ownerText::naming(
+                    bodyGlyph, page.before, name.c_str(), page.after);
+                assertNoticeFits(text);
+                // It still starts with the name, and says that it was cut.
+                const std::string named =
+                    text.substr(strlen(page.before),
+                                text.size() - strlen(page.before) -
+                                    strlen(page.after));
+                TEST_ASSERT_EQUAL_CHAR(widest, named.front());
+                if (named != name)
+                    TEST_ASSERT_EQUAL_STRING(
+                        "...", named.substr(named.size() - 3).c_str());
+            }
+        }
+    }
+}
+
+void test_an_owner_without_a_readable_name_is_the_app() {
+    const char* const after = Str::Screen::OWNER_REMOVE_AFTER;
+    for (const char* name : {"", "   ", "\xE2\x9C\xA8"}) {
+        TEST_ASSERT_EQUAL_STRING(
+            (std::string("The app") + after).c_str(),
+            ownerText::naming(bodyGlyph, "", name, after).c_str());
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_a_qr_page_has_room_for_five_description_lines);
@@ -827,5 +924,9 @@ int main(int, char**) {
     RUN_TEST(test_every_still_locked_text_fits_above_the_hints);
     RUN_TEST(test_the_chaster_unavailable_pages_give_no_wifi_advice);
     RUN_TEST(test_every_ask_answer_text_fits_above_the_hints);
+    RUN_TEST(test_the_owner_texts_are_measured_for_the_notice_page);
+    RUN_TEST(test_every_owner_text_fits_with_an_ordinary_name_in_full);
+    RUN_TEST(test_the_widest_app_names_are_shortened_to_fit);
+    RUN_TEST(test_an_owner_without_a_readable_name_is_the_app);
     return UNITY_END();
 }

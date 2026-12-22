@@ -19,6 +19,7 @@
 #include "../services/wm.h"
 #include "services/deviceIdentity.h"
 #include "services/eventLog.h"
+#include "services/owner.h"
 #include "../utils/RecusiveMutex.h"
 #include "../utils/StateLogger.h"
 #include "../utils/clockCorrection.h"
@@ -49,6 +50,7 @@
 #include "utils/missingTask.h"
 #include "utils/naturalUnlock.h"
 #include "utils/normalizeOption.h"
+#include "utils/ownerPage.h"
 #include "utils/psram.h"
 #include "utils/savedTimerSleep.h"
 #include "utils/stateRead.h"
@@ -91,8 +93,9 @@ class LKBX {
     void startChasterAsk();
     void serviceChasterAsk();
     void answerChasterAsk(const AskAnswer &answer);
-    // A plain page: a heading, a few lines and its buttons.
-    void drawNotice(const char *title, const String &body, const Action &right,
+    // A plain page: a heading, a few lines and its buttons. Returns whether
+    // it drew.
+    bool drawNotice(const char *title, const String &body, const Action &right,
                     const Action &left);
     void drawAskAnswer();
     // The newest question: its number and what it asks (nextAskOrder). Only
@@ -148,12 +151,27 @@ class LKBX {
     void drawWelcomePage();
     void drawBlePairingCode(uint32_t code, const Action &right,
                             const Action &left);
+    // Remove Owner asks and answers on the pages of Forget Bluetooth. The
+    // guard into them notes which of the two was chosen.
+    bool choseForget();
+    bool removesOwner = false;
     void drawBleForgetConfirm();
     void drawBleForgotten();
     // Whether the welcome page itself (not a pairing code over it) is on
     // screen, so a window that closes and opens again does not redraw it.
     bool welcomePageShown = false;
     bool bleForgetOk = false;
+#if LKBX_OWNER
+    // An app that asks to control the box (LKBX.BasicPages.cpp,
+    // services/owner.h). Its question changes on rad-ble's task; the delay
+    // task brings the page up and tells it of each change.
+    void serviceOwner();
+    void openOwnerPage();
+    void drawOwnerPage();
+    ownerPage::Page nextOwnerPage(const boxOwner::Question &question) const;
+    void allowOwner();
+    ownerPage::Screen ownerScreen;
+#endif
     // A menu page must have its task too (LKBX.menu.cpp,
     // utils/missingTask.h).
     void restoreMenu();
@@ -264,7 +282,8 @@ class LKBX {
 
             auto drawMenu = [](LKBX &o) { o.drawMenu(mainMenu, numMainMenu); };
             auto drawSettingsMenu = [](LKBX &o) {
-                o.drawMenu(settingsMenu, numSettingsMenu);
+                const MenuList menu = settingsMenuFor(boxOwner::exists());
+                o.drawMenu(menu.items, menu.size);
             };
             auto drawEmergencyMenu = [](LKBX &o) { o.drawEmergencyMenu(); };
             auto drawTimerConfig = [](LKBX &o) { o.drawTimerConfig(); };
@@ -423,9 +442,25 @@ class LKBX {
             auto blePairingCanRetry = [](LKBX &o) { return o.blePairingCanRetry(); };
             auto drawBlePairing = [](LKBX &o) { o.drawBlePairingPage(); };
             auto drawWelcomeBlePairing = [](LKBX &o) { o.drawWelcomeBlePairing(); };
+            auto choseForget = [](LKBX &o) { return o.choseForget(); };
             auto drawBleForgetConfirm = [](LKBX &o) { o.drawBleForgetConfirm(); };
             auto forgetBlePairings = [](LKBX &o) { o.forgetBlePairings(); };
             auto drawBleForgotten = [](LKBX &o) { o.drawBleForgotten(); };
+#if LKBX_OWNER
+            // An app that asks to control the box (OwnerTransitions.inc).
+            auto ownerAsks = [](LKBX &) { return boxOwner::asks(); };
+            auto ownerPageCloses = [](LKBX &o) {
+                return o.nextOwnerPage(boxOwner::question()) ==
+                       ownerPage::Page::CLOSED;
+            };
+            auto ownerPageIsOver = [](LKBX &o) {
+                return ownerPage::isOver(o.ownerScreen.page());
+            };
+            auto openOwnerPage = [](LKBX &o) { o.openOwnerPage(); };
+            auto drawOwnerPage = [](LKBX &o) { o.drawOwnerPage(); };
+            auto allowOwner = [](LKBX &o) { o.allowOwner(); };
+            auto refuseOwner = [](LKBX &) { boxOwner::refuse(); };
+#endif
 
             auto setOnboardingComplete = []() {
                 if (xSemaphoreTake(preferencesMutex,
@@ -904,7 +939,7 @@ class LKBX {
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::PAIRING)) && isOffline] = "pairing.wifi"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::ENROL_IN_ALPHA))] = "enrolInAlpha"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::BLUETOOTH_PAIRING))] = "blePairing"_s,
-                "home.settings"_s + buttonPress [(isOption(MenuItemE::FORGET_BLUETOOTH))] = "bleForget"_s,
+                "home.settings"_s + buttonPress [choseForget] = "bleForget"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::BACK))] = "home"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::RESTART))] = "restart"_s,
                 "home.settings"_s + forceUpdate = "update"_s,
@@ -930,6 +965,9 @@ class LKBX {
                 "pairing.wifi"_s + backPress = "home.settings"_s,
                 "pairing.wifi"_s + wifiConnected = "pairing"_s,
 
+#if LKBX_OWNER
+#include "OwnerTransitions.inc"
+#endif
                 // Bluetooth pairing and Forget Bluetooth (Settings); the pages
                 // and the welcome page's window are in the shared fragment.
 #include "BlePairingTransitions.inc"

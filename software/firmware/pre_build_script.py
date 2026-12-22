@@ -16,6 +16,10 @@ if profile in {"development-r2", "development-r8", "development-r8-virtual-efuse
     sdk_security = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(sdk_security)
     sdk_security.install(env)
+    # The transition table in src/state/LKBX.h nests one template per state its
+    # rows name, two a row. A build with owner control has more of them than
+    # the 900 GCC allows by default (src/state/OwnerTransitions.inc).
+    env.Append(CXXFLAGS=["-ftemplate-depth=1200"])
 
 if profile in {"development-r2", "development-r8", "development-r8-virtual-efuse"}:
     # Local fixture configuration and services live in software/dev.

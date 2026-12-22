@@ -6,7 +6,9 @@ test/test_ble_control. The handlers that apply it need the device toolchain, so
 these checks read their source: the RAD BLE command handler asks the policy
 before it looks at any operation, every target and event resource is listed
 only where the build takes control, and the legacy characteristic hands the
-state machine nothing but Wi-Fi setup.
+state machine nothing but Wi-Fi setup. On a build with owner control every
+request but a read is checked for the owner's signature first, and only a press
+on the box gives it an owner.
 """
 import re
 import unittest
@@ -149,6 +151,105 @@ class SessionRules(unittest.TestCase):
         self.assertIn("bleSession::changesWifiNetwork(request.operation)", handler)
         self.assertIn("readStoredLock(box)", handler)
         self.assertIn("bleSession::wifiChangeVerdict(", handler)
+
+
+class OwnerControl(unittest.TestCase):
+    """services/owner.h: an app that controls the box with signed requests. The
+    rules are unit-tested in test/test_owner_key and test/test_owner_claim."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source = {
+            path.relative_to(SOURCE.parent).as_posix(): path.read_text(encoding="utf-8")
+            for path in SOURCE.parent.rglob("*")
+            if path.suffix in (".cpp", ".h", ".inc")
+        }
+        cls.rad_ble = cls.source["services/rad_ble.cpp"]
+        cls.nimble = cls.source["services/nimble.h"]
+        cls.pages = cls.source["state/LKBX.BasicPages.cpp"]
+
+    def callers(self, call):
+        return sorted(name for name, text in self.source.items() if call in text)
+
+    def test_no_profile_turns_it_on(self):
+        """AJ turns it on once the whole feature is proven; development builds
+        have it (BleControlPolicy.h)."""
+        profiles = (SOURCE.parents[1] / "platformio.ini").read_text(encoding="utf-8")
+        self.assertNotIn("LKBX_OWNER_CONTROL", profiles)
+
+    def test_every_request_but_a_read_is_checked_first(self):
+        body = function_body(self.rad_ble, "bool initRadBle(")
+        self.assertRegex(
+            body,
+            r"\.requestVerifyHandler\s*=\s*lockbox::security::kOwnerControlEnabled"
+            r"\s*\?\s*boxOwner::verifyRequest\s*:\s*nullptr")
+
+    def test_the_owner_is_known_before_bluetooth_starts(self):
+        body = function_body(self.source["services/board.cpp"], "void initServices(")
+        self.assertLess(body.index("boxOwner::load()"), body.index("initNimble("))
+
+    def test_the_command_handler_only_hands_owner_paths_over(self):
+        handler = function_body(self.rad_ble, "radble::Result handleCommand(")
+        before = handler[:handler.index("lockbox::security::bleOperationAllowed(")]
+        self.assertEqual(before.count("return"), 1)
+        self.assertRegex(
+            before,
+            r"if \(lockbox::security::kOwnerControlEnabled &&\s*"
+            r"path\.startsWith\(\"owner\.\"\)\)\s*"
+            r"return handleOwnerCommand\(operation, path, args\);")
+
+    def test_an_owner_request_cannot_reach_around_its_rules(self):
+        body = function_body(self.rad_ble, "radble::Result handleOwnerCommand(")
+        for forbidden in ("process_event", "xTaskCreate", "preferences.", "Motor",
+                          "saveState", "boxOwner::allow", "boxOwner::remove"):
+            self.assertNotIn(forbidden, body)
+        read = body.index("readStoredLock(box)")
+        for change in ("ask", "confirm", "release"):
+            self.assertLess(read, body.index(f"boxOwner::{change}(args, box)"), change)
+
+    def test_the_owner_paths_are_listed_only_with_owner_control(self):
+        table = self.rad_ble[self.rad_ble.index("const radble::Resource RESOURCES[]"):]
+        table = table[:table.index("};")]
+        start, end = table.index("#if LKBX_OWNER"), table.index("#endif")
+        self.assertGreaterEqual(table.count("lockbox::owner::k"), 4)
+        self.assertEqual(table.count("lockbox::owner::k"),
+                         table[start:end].count("lockbox::owner::k"))
+
+    def test_only_a_press_on_the_box_says_yes(self):
+        self.assertEqual(self.callers("boxOwner::allow("), ["state/LKBX.BasicPages.cpp"])
+        self.assertEqual(self.pages.count("boxOwner::allow("), 1)
+        body = function_body(self.pages, "void LKBX::allowOwner(")
+        self.assertIn("if (pressedOnTheBox() && boxOwner::allow())", body)
+
+    def test_the_legacy_characteristic_is_closed_on_an_owned_box(self):
+        body = function_body(self.nimble, "void onWrite(")
+        refusal = body.index("if (boxOwner::exists())")
+        self.assertLess(refusal, body.index("return;"))
+        self.assertLess(body.index("return;"), body.index("getValue()"))
+
+    def test_nothing_outlives_its_connection(self):
+        for event in ("onConnect", "onDisconnect"):
+            body = function_body(self.nimble, f"void {event}(")
+            self.assertIn("forgetOwnerRequests(connInfo);", body, event)
+
+    def test_the_owner_lock_is_never_held_over_flash(self):
+        """The NimBLE host task and the pages take it too (services/owner.cpp).
+        Flash is touched only in functions that never take it, or that have
+        given it back."""
+        text = self.source["services/owner.cpp"]
+        for name in ("bool store(", "bool erase(", "String storedName("):
+            self.assertNotIn("ownerMutex", function_body(text, name), name)
+        load = function_body(text, "void load(")
+        self.assertLess(load.index("xSemaphoreGive(preferencesMutex)"),
+                        load.index("lock(ownerMutex)"))
+        remove = function_body(text, "bool remove(")
+        self.assertLess(remove.index("erase()"), remove.index("lock(ownerMutex)"))
+        confirm = function_body(text, "Result confirm(")
+        held = function_body(confirm[1:], "    {")
+        self.assertIn("lock(ownerMutex)", held)
+        self.assertNotIn("store(", held)
+        stored = confirm.index("store(key, app)")
+        self.assertLess(stored, confirm.rindex("lock(ownerMutex)"))
 
 
 if __name__ == "__main__":
