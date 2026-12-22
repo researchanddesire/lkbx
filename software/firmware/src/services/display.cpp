@@ -18,6 +18,8 @@ constexpr uint32_t kPanelClockHz = 40000000;
 
 DisplayFrame::DisplayFrame(frameDiag::Part part)
     : held_(xSemaphoreTake(displayMutex, 100) == pdTRUE), picture_(part) {
+    // The status bar changes beside the pages: it is no frame of theirs.
+    if (!held_ || part == frameDiag::Part::STATUS_BAR) counted_.cancel();
     if (held_) {
         display.open();
     } else {
@@ -28,7 +30,10 @@ DisplayFrame::DisplayFrame(frameDiag::Part part)
 DisplayFrame::~DisplayFrame() {
     if (!held_) return;
     picture_.composed();
-    if (!display.send()) picture_.none();
+    if (!display.send()) {
+        picture_.none();
+        counted_.cancel();
+    }
     xSemaphoreGive(displayMutex);
 }
 

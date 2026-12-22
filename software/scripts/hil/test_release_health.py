@@ -137,6 +137,24 @@ class TrainerAndRadr(unittest.TestCase):
         self.assertNotIn("Authenticated production MQTT connection", titles)
         self.assertTrue(all(row["state"] == "passed" for row in observations(monitor)))
 
+    def test_internal_ram_lows_are_recorded_without_changing_the_result(self):
+        monitor = TrainerMonitor(dict(EXPECTED, variant="v1"), 0)
+        emit(monitor, "DTT_HEALTH ", 1, "boot", **dict(IDENTITY, variant="v1"), reset_reason=1)
+        self.assertIsNone(monitor.memory())
+        emit(monitor, "DTT_HEALTH ", 2, "wifi_connected", ip="192.168.1.9")
+        emit(monitor, "DTT_HEALTH ", 3, "cloud_ok")
+        emit(monitor, "DTT_HEALTH ", 4, "heartbeat", main_menu=True, menu_age_ms=3, ram_free=40000, ram_largest=30000)
+        emit(monitor, "DTT_HEALTH ", 9, "heartbeat", main_menu=True, menu_age_ms=3, ram_free=14000, ram_largest=7000)
+        emit(monitor, "DTT_HEALTH ", 14, "heartbeat", main_menu=True, menu_age_ms=3)
+        self.soak(monitor, 19, 200)
+        self.assertTrue(monitor.passed)
+        memory = monitor.memory()
+        self.assertEqual((memory["internalFreeMin"], memory["internalLargestMin"], memory["fragmentationPeakPercent"]),
+                         (9000, 4000, 55.6))
+        self.assertEqual(memory["samples"], monitor.heartbeats - 1)
+        self.assertEqual([finding["level"] for finding in memory["findings"]], ["red", "red"])
+        self.assertTrue(all(row["state"] == "passed" for row in observations(monitor)))
+
     def test_trainer_cloud_recovery_during_the_soak_fails(self):
         monitor = TrainerMonitor(dict(EXPECTED, variant="v2"), 0)
         emit(monitor, "DTT_HEALTH ", 1, "boot", **dict(IDENTITY, variant="v2"))

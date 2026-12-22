@@ -9,6 +9,7 @@
 #include "constants/Sizes.h"
 #include "bufferedDisplay.h"
 #include "frameDiag.h"
+#include "radPerf.h"
 #include "utils/RecusiveMutex.h"
 
 /**
@@ -53,6 +54,8 @@ class DisplayFrame {
 
   private:
     const bool held_;
+    // Test Rig builds count and time the pictures that reach the panel.
+    RadPerfDraw counted_;
     frameDiag::Picture picture_;
 };
 
