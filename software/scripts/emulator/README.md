@@ -71,6 +71,8 @@ setup page on every start, so every scenario presses Enter there first.
 | `page-visits` | Settings, Wi-Fi Settings (the setup portal opens), Back, Settings, Bluetooth Pairing (a pairing window opens), Back, Back; three rounds, a memory mark after each | the pages' tasks, the portal and the pairing window give back what they took |
 | `first-boot` | blank flash: calibration page, Enter, motor calibration | calibration is stored and the firmware restarts exactly once |
 | `held-lock-restart` | the next start of a box that lost its power while locked (`locked-box`), with both hall sensors reporting the backplate off | the check at the end of the start fails and the box still presses the paddle home, goes to its locked page and never drives the motor towards open |
+| `failed-unlock-restart` | the next start of a box whose paddle stuck at the end of its timer (`failed-unlock`), with the paddle free again | the session was not finished: the box comes back locked, and opens at the end of the time that is left |
+| `failed-unlock` | the shortest timer, with a paddle that sticks before the deadline; ends on the error page | the motor pushes, nothing moves, the box presses the paddle home and shows the error page; leaves that box's flash |
 | `locked-box` | home menu, timer page, Enter; ends eight seconds into the lock | leaves the flash of a box that holds a confirmed lock, for scenarios that start after it |
 | `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
 
@@ -92,7 +94,7 @@ A step waits for a milestone (`after`; `nth`, `timeout_ms`), then runs its actio
 of firmware time later: `press` (held ms; `which`: `enter` or `back`; `times`, `gap_ms`;
 `retry_until` repeats a press the firmware did not take, as the first press after 30 s idle only
 wakes the screen), `encoder` (counts) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`,
-`usb`, `end`. `label` puts an event into the run, `chapter` a chapter. Milestones: `hello`,
+`usb`, `paddle` (`stuck`: it stays where it is and the motor stalls; `free`), `end`. `label` puts an event into the run, `chapter` a chapter. Milestones: `hello`,
 `calibration`, `motor calibration`, `welcome`, `wifi setup`, `menu`, `timer page`, `locking`,
 `locked`, `ready to unlock`, `lock menu`, `motor lock`, `motor unlock`, `restart`; a scenario can
 add its own with `"milestones": [{"symbol": "LKBX::drawSettings", "label": "settings"}]`.

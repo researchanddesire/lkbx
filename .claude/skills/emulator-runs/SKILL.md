@@ -56,7 +56,7 @@ python3 software/scripts/emulator/lkbx_emu.py run --ref <ref> --scenario timer-l
 python3 software/scripts/emulator/lkbx_emu.py check /tmp/runs/mine
 ```
 
-- Scenarios: `boot-home`, `timer-lock`, `lock-cycles`, `page-visits`, `held-lock-restart`, `first-boot`; or a path to a `*.scenario.json`.
+- Scenarios: `boot-home`, `timer-lock`, `lock-cycles`, `page-visits`, `held-lock-restart`, `failed-unlock-restart`, `first-boot`; or a path to a `*.scenario.json`.
 - Add `--tasks` only when RAM by owning task is the question; it takes longer.
 - Exit code 0 is pass, 1 fail (panic, abort, assert, watchdog or brownout line, a restart the
   scenario does not expect, a failed internal allocation or task creation, a milestone or `expect`

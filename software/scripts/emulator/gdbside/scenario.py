@@ -34,7 +34,7 @@ RETRY_HELD_MS = 150
 RETRY_LABEL = "button pressed again: the click before was not registered"
 PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "press", "times", "gap_ms", "button",
-               "which", "backplate", "usb", "end", "retry_until", "retry_ms", "retries"}
+               "which", "backplate", "paddle", "usb", "end", "retry_until", "retry_ms", "retries"}
 BUTTONS = ("enter", "back")
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 BOOT_KEYS = {"primed", "after"}
@@ -97,6 +97,8 @@ def validate(sc):
             for key in ("backplate", "usb"):
                 if key in act and not isinstance(act[key], bool):
                     raise ScenarioError(f"{here}: {key} is true or false")
+            if "paddle" in act and act["paddle"] not in ("stuck", "free"):
+                raise ScenarioError(f"{here}: paddle is 'stuck' or 'free'")
             if "button" in act and act["button"] not in ("down", "up"):
                 raise ScenarioError(f"{here}: button is 'down' or 'up'")
             if "retry_until" in act and ("press" not in act or act["retry_until"] not in labels):
@@ -186,6 +188,8 @@ class Player:
                                                            act.get("which", "enter"))
         elif "backplate" in act:
             fn = (lambda v: lambda: w.set_backplate(v))(act["backplate"])
+        elif "paddle" in act:
+            fn = (lambda v: lambda: w.set_stuck(v))(act["paddle"] == "stuck")
         elif "usb" in act:
             fn = (lambda v: lambda: w.set_usb(v))(act["usb"])
         elif act.get("end"):
