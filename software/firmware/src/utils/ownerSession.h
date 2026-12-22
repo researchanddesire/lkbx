@@ -1,0 +1,451 @@
+#ifndef LOCKBOX_OWNER_SESSION_RULES_H
+#define LOCKBOX_OWNER_SESSION_RULES_H
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+// Sessions the owner's app starts over Bluetooth (protocol/lkbx-owner-v1.json
+// in RadBLE, "session" and "status"): who is in charge of the box, what the
+// owner may do now, what the status says, and what a lost clock does to the
+// time left. services/ownerSession.h reads and writes the flash behind it.
+//
+// The first session wins, and only the one who started it changes or ends it.
+// While the box holds a session from the dashboard or one the wearer started,
+// the owner can only read. While it holds the owner's, the dashboard's word
+// for the box is not applied.
+//
+// No Arduino dependencies, so it is unit-tested on the host
+// (test_owner_session).
+namespace ownerSession {
+
+constexpr std::uint64_t kSecondMs = 1000ULL;
+constexpr std::uint64_t kMinuteMs = 60 * kSecondMs;
+constexpr std::uint64_t kDayMs = 24 * 60 * kMinuteMs;
+
+// The limits of the contract.
+constexpr std::uint64_t kDurationMinMs = kMinuteMs;
+constexpr std::uint64_t kDurationMaxMs = 365 * kDayMs;
+// While the wearer has no emergency unlock.
+constexpr std::uint64_t kLockedInMaxMs = 7 * kDayMs;
+constexpr std::uint64_t kBreakMinMs = kMinuteMs;
+constexpr std::uint64_t kBreakMaxMs = kDayMs;
+// For a break the owner starts in a session that names no length.
+constexpr std::uint64_t kBreakDefaultMs = 30 * kMinuteMs;
+constexpr std::uint64_t kBreakRegularityMaxMs = 365 * kDayMs;
+constexpr std::size_t kIdChars = 36;
+constexpr std::size_t kNameBytes = 32;
+
+enum class Action : std::uint8_t { OFFER, SET_TIME, BREAK, BREAK_END, UNLOCK };
+
+// One owner.session command, as parse() (ownerSessionRequest.h) found it.
+struct Request {
+    Action action = Action::OFFER;
+    char id[kIdChars + 1] = "";
+    // offer: from the moment the wearer accepts. setTime: from now.
+    std::uint64_t duration = 0;
+    // offer: whether the wearer can open the box in an emergency. setTime:
+    // true switches that on.
+    bool emergencyUnlock = false;
+    bool breakEnabled = false;
+    std::uint64_t breakMax = kBreakDefaultMs;
+    std::uint64_t breakRegularity = 0;
+    bool breakKeyholderOnly = false;
+    bool timeDisplay = true;
+    bool displayElapsedTime = false;
+    char lockName[kNameBytes + 1] = "";
+    char requestedBy[kNameBytes + 1] = "";
+};
+
+// How the owner's last session ended. Stored as a number (owner/lastEnd).
+enum class End : std::uint8_t {
+    NONE = 0,
+    DECLINED = 1,   // the wearer declined the offer
+    TIMEOUT = 2,    // nobody answered it
+    TIMER = 3,      // the time was up and the box opened
+    OWNER = 4,      // the owner unlocked it or withdrew the offer
+    EMERGENCY = 5,  // the wearer used emergency unlock
+};
+
+// What session/lockState says, as far as these rules care.
+enum class Phase : std::uint8_t { NONE, OFFERED, RUNNING, ENDED };
+
+inline bool same(const char *a, const char *b) {
+    return a != nullptr && b != nullptr && std::strcmp(a, b) == 0;
+}
+
+inline Phase phaseOf(const char *lockState) {
+    if (same(lockState, "pending")) return Phase::OFFERED;
+    if (same(lockState, "locked") || same(lockState, "break") ||
+        same(lockState, "break_ending"))
+        return Phase::RUNNING;
+    if (same(lockState, "abandoned") || same(lockState, "completed"))
+        return Phase::ENDED;
+    return Phase::NONE;
+}
+
+// What flash says about the box, read in one go.
+struct Stored {
+    // False when it could not be read: then nothing below counts.
+    bool read = false;
+
+    bool locked = false;
+    bool localPlay = false;
+    // A break record that stands (utils/heldLock.h).
+    bool onBreak = false;
+    // The day after an emergency unlock.
+    bool lockout = false;
+
+    // The stored session, whoever started it.
+    bool byOwner = false;
+    Phase phase = Phase::NONE;
+    bool breakEnding = false;
+    // The dashboard's session an emergency unlock ended, which the dashboard
+    // has not cleared yet (utils/emergencyRecord.h).
+    bool endedByEmergency = false;
+    char id[kIdChars + 1] = "";
+    std::uint64_t duration = 0;
+    std::uint64_t lockEnd = 0;
+    bool emergencyUnlock = true;
+    bool timeDisplay = true;
+    // The box lost its clock during the session and started the stored
+    // duration again.
+    bool clockLost = false;
+
+    // The owner's last session that ended.
+    char lastId[kIdChars + 1] = "";
+    End lastEnd = End::NONE;
+};
+
+enum class Holder : std::uint8_t { NOBODY, OWNER, WEARER, DASHBOARD };
+
+inline Holder holderOf(const Stored &box) {
+    if (box.locked && box.localPlay) return Holder::WEARER;
+    const bool open =
+        box.phase == Phase::OFFERED || box.phase == Phase::RUNNING;
+    // A box that is still locked for the owner is the owner's to open,
+    // whatever else is stored.
+    if (box.byOwner) {
+        return box.locked || open ? Holder::OWNER : Holder::NOBODY;
+    }
+    if (box.locked) return Holder::DASHBOARD;
+    return open && box.id[0] != '\0' && !box.endedByEmergency
+               ? Holder::DASHBOARD
+               : Holder::NOBODY;
+}
+
+// What the box is doing besides, for the decision.
+struct Now {
+    std::uint64_t ms = 0;
+    // Connected to the dashboard's broker.
+    bool connected = false;
+    bool paddleLocked = false;
+};
+
+enum class Verdict : std::uint8_t {
+    GO,             // carry it out
+    DONE,           // it is so already
+    STORAGE_BUSY,   // the stored state could not be read
+    HELD_BY_OTHER,  // the dashboard's session, or the wearer's own
+    UNSETTLED,      // the dashboard still has to hear how its session ended
+    OCCUPIED,       // the page on the screen does not take it now
+    SESSION_RUNS,   // another offer while the owner's session is not over
+    LOCKOUT,        // the day after an emergency unlock
+    NO_SESSION,     // not the session the box holds
+    NOT_ACCEPTED,   // still an offer
+    NOT_ON_BREAK,
+    TIME_IS_UP,     // no break any more: the box opens at the press of a button
+    TOO_LONG,       // more than seven days without emergency unlock
+    NOT_STORED,     // could not be saved, so it was not carried out
+};
+
+inline Verdict decide(const Request &request, const Stored &box,
+                      const Now &now) {
+    if (!box.read) return Verdict::STORAGE_BUSY;
+    const Holder holder = holderOf(box);
+    if (holder == Holder::WEARER || holder == Holder::DASHBOARD)
+        return Verdict::HELD_BY_OTHER;
+    const bool held = holder == Holder::OWNER && same(request.id, box.id);
+    const bool over = !held && same(request.id, box.lastId);
+
+    if (request.action == Action::OFFER) {
+        // The answer to an offer can get lost, so the same one again is
+        // fine, also once it has ended: the status says how.
+        if (held || over) return Verdict::DONE;
+        if (holder == Holder::OWNER) return Verdict::SESSION_RUNS;
+        if (box.lockout) return Verdict::LOCKOUT;
+        // The offer would replace a session of the dashboard that ended on
+        // the box and whose report is still on its way. Without a connection
+        // the owner does not have to wait for it.
+        if (now.connected && box.phase == Phase::ENDED && !box.byOwner &&
+            box.id[0] != '\0')
+            return Verdict::UNSETTLED;
+        return Verdict::GO;
+    }
+
+    if (request.action == Action::UNLOCK) {
+        if (held) return Verdict::GO;
+        if (!over) return Verdict::NO_SESSION;
+        // The motor may try again when the paddle did not open.
+        return holder == Holder::NOBODY && now.paddleLocked ? Verdict::GO
+                                                            : Verdict::DONE;
+    }
+
+    if (!held) return Verdict::NO_SESSION;
+    if (box.phase == Phase::OFFERED) return Verdict::NOT_ACCEPTED;
+    switch (request.action) {
+        case Action::SET_TIME:
+            return !box.emergencyUnlock && !request.emergencyUnlock &&
+                           request.duration > kLockedInMaxMs
+                       ? Verdict::TOO_LONG
+                       : Verdict::GO;
+        case Action::BREAK:
+            if (box.onBreak) return Verdict::DONE;
+            return box.lockEnd <= now.ms ? Verdict::TIME_IS_UP : Verdict::GO;
+        case Action::BREAK_END:
+            if (!box.onBreak) return Verdict::NOT_ON_BREAK;
+            return box.breakEnding ? Verdict::DONE : Verdict::GO;
+        default: return Verdict::NO_SESSION;
+    }
+}
+
+inline bool succeeded(Verdict verdict) {
+    return verdict == Verdict::GO || verdict == Verdict::DONE;
+}
+
+// The error code of the contract, and a sentence for whoever reads the log of
+// the app.
+inline const char *code(Verdict verdict) {
+    switch (verdict) {
+        case Verdict::GO:
+        case Verdict::DONE: return "";
+        case Verdict::STORAGE_BUSY:
+        case Verdict::HELD_BY_OTHER:
+        case Verdict::UNSETTLED:
+        case Verdict::OCCUPIED: return "busy";
+        case Verdict::TOO_LONG: return "invalid_value";
+        case Verdict::NOT_STORED: return "storage_failed";
+        default: return "invalid_state";
+    }
+}
+
+inline const char *message(Verdict verdict) {
+    switch (verdict) {
+        case Verdict::GO:
+        case Verdict::DONE: return "";
+        case Verdict::STORAGE_BUSY:
+            return "Could not read the lock state; try again";
+        case Verdict::HELD_BY_OTHER:
+            return "The box holds a session that is not the owner's";
+        case Verdict::UNSETTLED:
+            return "The box is still reporting its last session; try again";
+        case Verdict::OCCUPIED:
+            return "The box is busy; open its home menu and try again";
+        case Verdict::SESSION_RUNS:
+            return "The owner's last session has not ended";
+        case Verdict::LOCKOUT:
+            return "No new session within a day of an emergency unlock";
+        case Verdict::NO_SESSION: return "The box holds no such session";
+        case Verdict::NOT_ACCEPTED:
+            return "The wearer has not accepted the session yet";
+        case Verdict::NOT_ON_BREAK: return "The box is not on a break";
+        case Verdict::TIME_IS_UP: return "The time is up; unlock instead";
+        case Verdict::TOO_LONG:
+            return "At most 7 days while emergency unlock is off";
+        case Verdict::NOT_STORED: return "Could not save the change";
+    }
+    return "Refused";
+}
+
+// --- The status ---
+
+enum class State : std::uint8_t {
+    OPEN,
+    OFFERED,
+    LOCKED,
+    BREAK,
+    READY,
+    LOCKOUT,
+    IN_USE,
+};
+
+inline State stateOf(const Stored &box, std::uint64_t nowMs) {
+    switch (holderOf(box)) {
+        case Holder::WEARER:
+        case Holder::DASHBOARD: return State::IN_USE;
+        case Holder::NOBODY: return box.lockout ? State::LOCKOUT : State::OPEN;
+        case Holder::OWNER: break;
+    }
+    if (box.phase == Phase::OFFERED) return State::OFFERED;
+    if (box.onBreak) return State::BREAK;
+    return box.lockEnd <= nowMs ? State::READY : State::LOCKED;
+}
+
+inline const char *stateText(State state) {
+    switch (state) {
+        case State::OPEN: return "open";
+        case State::OFFERED: return "offered";
+        case State::LOCKED: return "locked";
+        case State::BREAK: return "break";
+        case State::READY: return "ready";
+        case State::LOCKOUT: return "lockout";
+        case State::IN_USE: return "in_use";
+    }
+    return "open";
+}
+
+inline const char *endText(End end) {
+    switch (end) {
+        case End::NONE: return "";
+        case End::DECLINED: return "declined";
+        case End::TIMEOUT: return "timeout";
+        case End::TIMER: return "timer";
+        case End::OWNER: return "owner";
+        case End::EMERGENCY: return "emergency";
+    }
+    return "";
+}
+
+struct Sensors {
+    bool paddleLocked = false;
+    bool backplateClosed = false;
+};
+
+// More than the longest status.
+constexpr std::size_t kStatusTextBytes = 256;
+
+// Writes the status as JSON in the order of the contract. Every text in it is
+// one of the words above or an id, which has only letters, digits and "-"
+// (parse). Returns its length, 0 when it does not fit.
+inline std::size_t writeStatus(const Stored &box, std::uint64_t nowMs,
+                               const Sensors &sensors, std::uint32_t event,
+                               char *output, std::size_t capacity) {
+    const State state = stateOf(box, nowMs);
+    const bool held = holderOf(box) == Holder::OWNER;
+
+    // "null" while the session hides its timer: this must not tell it.
+    char left[24] = "null";
+    if (held && box.timeDisplay) {
+        const std::uint64_t ms = state == State::OFFERED ? box.duration
+                                 : box.lockEnd > nowMs   ? box.lockEnd - nowMs
+                                                         : 0;
+        std::snprintf(left, sizeof(left), "%llu",
+                      static_cast<unsigned long long>(ms));
+    }
+    // The wearer can always open a lock of their own, and a box that holds
+    // nothing.
+    const bool emergency =
+        held || (state == State::IN_USE && !(box.locked && box.localPlay))
+            ? box.emergencyUnlock
+            : true;
+
+    const int length = std::snprintf(
+        output, capacity,
+        "{\"state\":\"%s\",\"sessionId\":\"%s\",\"paddle\":%s,"
+        "\"backplate\":%s,\"left\":%s,\"emergency\":\"%s\",\"clock\":%s,"
+        "\"event\":%lu,\"end\":\"%s\"}",
+        stateText(state), held ? box.id : box.lastId,
+        sensors.paddleLocked ? "true" : "false",
+        sensors.backplateClosed ? "true" : "false", left,
+        emergency ? "on" : "off", held && box.clockLost ? "false" : "true",
+        static_cast<unsigned long>(event),
+        endText(held ? End::NONE : box.lastEnd));
+    return length > 0 && static_cast<std::size_t>(length) < capacity
+               ? static_cast<std::size_t>(length)
+               : 0;
+}
+
+// --- The clock ---
+
+// The stored times of the owner's session. 0 stands for "not set".
+struct Times {
+    std::uint64_t lockStart = 0;
+    std::uint64_t lockEnd = 0;
+    std::uint64_t breakStart = 0;
+    std::uint64_t breakLast = 0;
+    // The start and end from before the clock was lost, for when the
+    // dashboard's time comes back.
+    std::uint64_t keptStart = 0;
+    std::uint64_t keptEnd = 0;
+    bool clockLost = false;
+};
+
+// 2000-01-01. A clock that was never set counts up from 1970.
+constexpr std::uint64_t kSetClockFromMs = 946684800000ULL;
+
+// Looked at once, when the box starts. The time left is never more than the
+// duration that was set last: when it is, the clock went back.
+//
+// That is a box that lost all power. Its clock is at 1970 and it does not know
+// how long it was off, so the time left cannot be told any more. Without Wi-Fi
+// nothing sets the clock again, and an end on a real date would never come. So
+// the box starts the stored duration again and the status says so. When the
+// time comes back, the kept end counts again (correctTimes).
+//
+// True when the times changed and have to be stored.
+inline bool restartAfterClockLoss(Times &times, std::uint64_t durationMs,
+                                  std::uint64_t nowMs) {
+    if (times.lockEnd <= nowMs + durationMs) return false;
+    if (nowMs < kSetClockFromMs) {
+        if (times.lockEnd >= kSetClockFromMs) {
+            times.keptStart = times.lockStart;
+            times.keptEnd = times.lockEnd;
+        }
+        times.lockStart = nowMs;
+        // A break the box is on starts again as well, and so does the wait
+        // for the next one after a break that has ended.
+        if (times.breakStart != 0) times.breakStart = nowMs;
+        if (times.breakLast != 0) times.breakLast = nowMs;
+        times.clockLost = true;
+    }
+    times.lockEnd = nowMs + durationMs;
+    return true;
+}
+
+// The clock was set and jumped by `jumpMs`. A time moves with it when it was
+// taken from a clock that was never set, or in this run of the box
+// (`madeInThisRun`); a real date from before is right as it is
+// (utils/clockCorrection.h has the same rule for a local timer).
+//
+// True when the times changed and have to be stored.
+inline bool correctTimes(Times &times, std::int64_t jumpMs,
+                         bool madeInThisRun) {
+    const auto moved = [&](std::uint64_t time) -> std::uint64_t {
+        if (time == 0 || (!madeInThisRun && time >= kSetClockFromMs))
+            return time;
+        const std::int64_t result = static_cast<std::int64_t>(time) + jumpMs;
+        return result > 0 ? static_cast<std::uint64_t>(result) : 1;
+    };
+    const Times before = times;
+    times.breakStart = moved(times.breakStart);
+    times.breakLast = moved(times.breakLast);
+    if (times.keptEnd != 0) {
+        times.lockStart = times.keptStart;
+        times.lockEnd = times.keptEnd;
+        times.keptStart = 0;
+        times.keptEnd = 0;
+        times.clockLost = false;
+    } else {
+        times.lockStart = moved(times.lockStart);
+        times.lockEnd = moved(times.lockEnd);
+    }
+    return times.lockStart != before.lockStart ||
+           times.lockEnd != before.lockEnd ||
+           times.breakStart != before.breakStart ||
+           times.breakLast != before.breakLast;
+}
+
+// The owner sets the time left to `durationMs`, which has passed parse(). That
+// replaces the end from before the clock was lost as well.
+inline void setTimeLeft(Times &times, std::uint64_t durationMs,
+                        std::uint64_t nowMs) {
+    times.lockEnd = nowMs + durationMs;
+    times.keptStart = 0;
+    times.keptEnd = 0;
+    times.clockLost = false;
+}
+
+}  // namespace ownerSession
+
+#endif  // LOCKBOX_OWNER_SESSION_RULES_H
