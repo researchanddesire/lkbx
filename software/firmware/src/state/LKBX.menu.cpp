@@ -193,18 +193,25 @@ void LKBX::drawEmergencyMenu() {
     const LockMenuSettings settings = lockMenuSettingsFor(
         localLock, isEUnlock, isBreak, !readVoteUrl().isEmpty());
     const MenuList menu = lockedMenuFor(settings.emergencyUnlock, settings.breaks);
-    if (!settings.voteLink || menu.size >= maxLockedMenuItems) {
+
+    // With a voting link the menu offers it right after Go Back, and a hidden
+    // timer the dashboard decides offers Unlock after that. The longest menu
+    // with both still fits (maxLockedMenuItems).
+    const bool offersVote = settings.voteLink;
+    const bool offersUnlock = lockMenuAsksToUnlock();
+    if ((!offersVote && !offersUnlock) ||
+        menu.size + int(offersVote) + int(offersUnlock) > maxLockedMenuItems) {
         showMenu(menu.items, menu.size);
         return;
     }
 
-    // With a voting link the menu offers it right after Go Back.
-    static MenuItem lockedMenuWithVote[maxLockedMenuItems];
+    static MenuItem lockedMenuWithExtras[maxLockedMenuItems];
     int size = 0;
     for (int i = 0; i < menu.size; i++) {
-        lockedMenuWithVote[size++] = menu.items[i];
-        if (menu.items[i].id == MenuItemE::BACK)
-            lockedMenuWithVote[size++] = voteMenuItem;
+        lockedMenuWithExtras[size++] = menu.items[i];
+        if (menu.items[i].id != MenuItemE::BACK) continue;
+        if (offersVote) lockedMenuWithExtras[size++] = voteMenuItem;
+        if (offersUnlock) lockedMenuWithExtras[size++] = askUnlockMenuItem;
     }
-    showMenu(lockedMenuWithVote, size);
+    showMenu(lockedMenuWithExtras, size);
 }
