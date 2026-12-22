@@ -640,10 +640,8 @@ namespace Str {
     // ─────────────────────────────────────
     namespace Input {
         constexpr char ENTER_CLICK[] PROGMEM = "buttonEnter, click";
-        constexpr char ENTER_DOUBLE[] PROGMEM = "buttonEnter, double click";
         constexpr char ENTER_LONG[] PROGMEM = "buttonEnter, long press";
         constexpr char BACK_CLICK[] PROGMEM = "buttonBack, click";
-        constexpr char BACK_DOUBLE[] PROGMEM = "buttonBack, double click";
         constexpr char BACK_LONG[] PROGMEM = "buttonBack, long press";
         constexpr char NIMBLE_WRITE[] PROGMEM = "NimBLE onWrite";
         constexpr char BLE_PAIRING_CODE[] PROGMEM = "Bluetooth pairing code";
@@ -655,15 +653,6 @@ namespace Str {
     // ── Debug / diagnostic labels
     // ───────────────────────────────────────────────
     namespace Debug {
-        constexpr char SENSOR_H1[] PROGMEM = "H1:";
-        constexpr char SENSOR_H2[] PROGMEM = " H2:";
-        constexpr char SENSOR_T1[] PROGMEM = " T1:";
-        constexpr char SENSOR_T2[] PROGMEM = " T2:";
-        constexpr char SENSOR_T3[] PROGMEM = " T3:";
-        constexpr char ENCODER_E[] PROGMEM = "E:";
-        constexpr char CURRENT_C[] PROGMEM = " C:";
-        constexpr char VOLTAGE_V[] PROGMEM = " V:";
-        constexpr char FREE_HEAP[] PROGMEM = "Free Heap: ";
         constexpr char ALPHA_BADGE[] PROGMEM = "alpha";
         constexpr char GUARD_PASS[] PROGMEM = "[PASS]";
         constexpr char GUARD_FAIL[] PROGMEM = "[DO NOT PASS]";

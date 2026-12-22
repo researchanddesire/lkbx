@@ -34,6 +34,7 @@
 #include "tasks/TaskStart.h"
 #include "ui/lockedPage.h"
 #include "ui/setupHints.h"
+#include "utils/bootStep.h"
 #include "utils/breakTiming.h"
 #include "utils/chasterAsk.h"
 #include "utils/countdownWatch.h"
@@ -157,17 +158,35 @@ class LKBX {
     // utils/missingTask.h).
     void restoreMenu();
     std::mutex menuTaskStart;
+    // Counts the menus put up. The menu task sees by it that it is to follow
+    // another menu, and that a page it is about to draw is no longer up.
+    std::atomic<uint32_t> menuVisit{0};
     MissingTask menuWatch;
+    // The worker of the two pairing pages, only while one of them is up
+    // (LKBX.wifi.cpp).
+    void startPairingPoll();
+    void restorePairingPoll();
+    std::mutex pairingPollStart;
+    MissingTask pairingWatch;
     void checkOfferedLock();
     void repeatDecisionReport(const char *state, const String &sessionId);
     uint32_t offerStartedMs = 0;
     String offerSessionId;
     uint32_t decisionPublishedMs = 0;
     void startUpdate();
+    static void updateCheckTask(void *pvParameters);
+    void runUpdateCheck();
+    void startUpdateInstall();
     static void updateTask(void *pvParameters);
-    void startDeferredServices();
     void startWifiConnection();
     void startMqttConnection();
+    // The steps of a start get their tasks from the delay task, a moment
+    // after the page that needs one asked for it, so that the step before
+    // has given its stack back (utils/bootStep.h, LKBX.cpp).
+    bootStep::Handover bootHandover;
+    void serviceBootSteps();
+    bool wantsBootStep(bootStep::Step step) const;
+    void startBootStep(bootStep::Step step);
     static void startMqttConnectionTask(void *pvParameters);
     static void runMqttConnection(LKBX *plkbx);
     void calibrate();
@@ -220,11 +239,13 @@ class LKBX {
                 if (o.lockMenuNeedsCountdown()) o.startUnlockTimer();
             };
             auto startUpdate = [](LKBX &o) { o.startUpdate(); };
-            auto startDeferredServices = [](LKBX &o) {
-                o.startDeferredServices();
+            // Every step of a start asks for its task here; the delay task
+            // starts it (LKBX::serviceBootSteps, utils/bootStep.h).
+            auto askBootStep = [](bootStep::Step step) {
+                return [step](LKBX &o) { o.bootHandover.ask(step, millis()); };
             };
-            auto startWifiConnection = [](LKBX &o) { o.startWifiConnection(); };
-            auto startMqttConnection = [](LKBX &o) { o.startMqttConnection(); };
+            auto startWifiConnection = askBootStep(bootStep::Step::WIFI_CONNECT);
+            auto startMqttConnection = askBootStep(bootStep::Step::MQTT_CONNECT);
             auto startBreakPreflight = [](LKBX &o) { o.startBreakPreflight(); };
             auto startBreakTimer = [](LKBX &o) { o.startBreakTimer(); };
             // Most paths into a break send no message (server or reconnect
@@ -241,15 +262,9 @@ class LKBX {
             auto logOpen = [](LKBX &) { eventLog::observeOpenPaddle(); };
             auto logBreakStarted = [](LKBX &) { eventLog::observeBreak(); };
 
-            auto drawMenu = [](LKBX &o) {
-                o.activeMenu = mainMenu;
-                o.menuSize = numMainMenu;
-                o.drawMenu();
-            };
+            auto drawMenu = [](LKBX &o) { o.drawMenu(mainMenu, numMainMenu); };
             auto drawSettingsMenu = [](LKBX &o) {
-                o.activeMenu = settingsMenu;
-                o.menuSize = numSettingsMenu;
-                o.drawMenu();
+                o.drawMenu(settingsMenu, numSettingsMenu);
             };
             auto drawEmergencyMenu = [](LKBX &o) { o.drawEmergencyMenu(); };
             auto drawTimerConfig = [](LKBX &o) { o.drawTimerConfig(); };
@@ -674,68 +689,27 @@ class LKBX {
                 esp_restart();
             };
 
-            // A boot step whose task cannot be created must not hold the box
-            // on the loading page: a locked box that restarts has to reach its
-            // locked page. The delay task reports such a step as done instead,
+            // The other steps of a start. A step whose task cannot be created
+            // must not hold the box on the loading page: a locked box that
+            // restarts has to reach its locked page. LKBX::startBootStep
+            // reports such a step as done through the delay task instead,
             // which is how each of these steps ends when the box is offline.
-            auto checkWifi = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating check wifi task");
-                if (!startTaskWithRetry(o.checkWifiTask, Tasks::checkWifi, &o,
-                                        &TaskHandles::checkWifi)) {
-                    delayTimeout = 100;
-                }
-            };
+            auto checkWifi = askBootStep(bootStep::Step::WIFI_CHECK);
 
             // Async update check for onboarding flow.
             // Skips if offline, otherwise checks for major/minor version bumps.
-            auto checkForUpdates = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating check for updates task");
-                if (!startTaskWithRetry(o.checkForUpdatesTask,
-                                        Tasks::checkUpdates, &o,
-                                        &TaskHandles::checkUpdates)) {
-                    delayTimeout = 100;
-                }
-            };
+            auto checkForUpdates = askBootStep(bootStep::Step::UPDATE_CHECK);
 
             // One-shot pairing check. Reuses MQTT auth status when available.
-            auto startPairingCheck = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating pairing check task");
-                if (!startTaskWithRetry(o.startPairingCheckTask,
-                                        Tasks::pairingCheck, &o,
-                                        &TaskHandles::pairingCheck)) {
-                    delayTimeout = 100;
-                }
-            };
+            auto startPairingCheck = askBootStep(bootStep::Step::PAIRING_CHECK);
 
             // Pull current lock state during onboarding and route to
             // locking/home based on server response.
-            auto syncLockStateOnBoot = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG,
-                         "Creating sync lock state on boot task");
-                if (!startTaskWithRetry(o.syncLockStateOnBootTask,
-                                        Tasks::syncLockState, &o,
-                                        &TaskHandles::syncLockState)) {
-                    // No memory for the task: carry on as after a failed pull,
-                    // through the delay task, instead of waiting here forever.
-                    bootHttpDone = true;
-                    delayTimeout = 1000;
-                }
-            };
+            auto syncLockStateOnBoot = askBootStep(bootStep::Step::SESSION_SYNC);
 
-            // Synchronously sync the clock during boot when it's unset and
-            // we're online, so downstream lock-timer comparisons use a valid
-            // clock.
-            auto syncClockOnBoot = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating sync clock on boot task");
-                if (!startTaskWithRetry(o.syncClockOnBootTask, Tasks::syncClock,
-                                        &o, &TaskHandles::syncClock)) {
-                    // Offline, a clock kept through sleep or a restart
-                    // still counts, as it does in the task. Online the clock stays unverified; a held
-                    // LOCKED report retries the sync (startClockRetry).
-                    if (isOffline() && isWallClockSet()) isTimeSynced = true;
-                    delayTimeout = 100;
-                }
-            };
+            // Sync the clock during boot when it's unset and we're online, so
+            // downstream lock-timer comparisons use a valid clock.
+            auto syncClockOnBoot = askBootStep(bootStep::Step::CLOCK_SYNC);
 
             // With a hidden timer the Sleep item must behave the same at any
             // time, or it would say the end is near.
@@ -787,10 +761,7 @@ class LKBX {
 
             // Phase-2 pairing poll: only runs while the pairing QR is shown.
             auto startPairingPoll = [](LKBX &o) {
-                if (TaskHandles::pairingPoll != nullptr) return;
-                ESP_LOGD(TASKDEBUG_TAG, "Creating pairing poll task");
-                startTaskWithRetry(o.pollPairingTask, Tasks::pairingPoll, &o,
-                                   &TaskHandles::pairingPoll);
+                o.startPairingPoll();
             };
 
             auto needsPairing = [](LKBX &o) { return o.initNeedsPairing; };
@@ -828,7 +799,7 @@ class LKBX {
                 "init.preflight.wifiConnecting"_s + done = "init.preflight.updateCheck"_s,
                 // Returning devices must resume their saved timer and local
                 // controls even when the network cannot be reached on wake.
-                "init.preflight.wifiConnecting"_s + error[hasFinishedOnboarding] / startDeferredServices = "init.preflight.datetimeSync"_s,
+                "init.preflight.wifiConnecting"_s + error[hasFinishedOnboarding] = "init.preflight.datetimeSync"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NETWORK_UNREACHABLE)] = "init.preflight.wifiErrorNetwork"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_AUTH_FAILED)] = "init.preflight.wifiErrorAuth"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NO_IP)] = "init.preflight.wifiErrorNoIp"_s,
@@ -855,7 +826,7 @@ class LKBX {
                 "init.preflight.wifiErrorServer"_s + backPress = "init.preflight.wifiCheck"_s,
 
                 "init.preflight.updateCheck"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_UPDATES), checkForUpdates),
-                "init.preflight.updateCheck"_s + done / startDeferredServices = "init.preflight.datetimeSync"_s,
+                "init.preflight.updateCheck"_s + done = "init.preflight.datetimeSync"_s,
                 "init.preflight.updateCheck"_s + forceUpdate / stopLoadingAnimation = "update"_s,
 
                 "init.preflight.datetimeSync"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_DATE), syncClockOnBoot),
@@ -1238,7 +1209,9 @@ class LKBX {
     bool drawLockedActions();
     bool paintLockedPage(bool repaint);
     void drawReadyToUnlock();
-    void drawMenu();
+    void drawMenu(const MenuItem *items, int size);
+    void showMenu(const MenuItem *items, int size);
+    bool onMenuPage() const;
     void drawEmergencyMenu();
 
     /**
@@ -1254,6 +1227,8 @@ class LKBX {
     // run* function and only calls that function and vTaskDelete itself.
     static void drawHelloTask(void *pvParameters);
     static void runHello(LKBX *plkbx);
+    static void drawMenuTask(void *pvParameters);
+    void runMenu();
     static void startUnlockTimerTask(void *pvParameters);
     static void runUnlockTimer(LKBX *plkbx);
     static void startWifiConnectionTask(void *pvParameters);
@@ -1262,12 +1237,13 @@ class LKBX {
     static void checkForUpdatesTask(void *pvParameters);
     static void startPairingCheckTask(void *pvParameters);
     static void pollPairingTask(void *pvParameters);
+    static void runPairingPoll(LKBX *plkbx);
     static void syncLockStateOnBootTask(void *pvParameters);
     static void syncClockOnBootTask(void *pvParameters);
     static void retryClockSyncTask(void *pvParameters);
 
   public:
-    LKBX(Adafruit_ST7789 &display, AiEsp32RotaryEncoder &encoder, Motor &motor,
+    LKBX(BufferedDisplay &display, AiEsp32RotaryEncoder &encoder, Motor &motor,
          esp_mqtt_client_handle_t &client);
 
     void initDelayTask();
@@ -1280,7 +1256,7 @@ class LKBX {
     // so the page does not offer a network that is not there.
     void drawWifiSetupUnavailable();
 
-    Adafruit_ST7789 &display;
+    BufferedDisplay &display;
     AiEsp32RotaryEncoder &encoder;
     Motor &motor;
     esp_mqtt_client_handle_t &client;
@@ -1607,6 +1583,7 @@ class LKBX {
         checkBreakCooldown();
         restoreUnlockTimer();
         restoreMenu();
+        restorePairingPoll();
         serviceEmergencyReport();
         if (logger.stateChangeMessagePending) {
             logger.stateChangeMessagePending = false;

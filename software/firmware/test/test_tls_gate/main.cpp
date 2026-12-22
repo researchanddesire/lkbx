@@ -68,6 +68,26 @@ void test_a_turn_that_is_never_given_back_runs_out() {
     TEST_ASSERT_TRUE(gate.take(TlsUser::MQTT, kLease));
 }
 
+// Settings > Update Device asks the dashboard with the MQTT client up and,
+// at times, a request open on the HTTP worker. The check has a connection of
+// its own, so it takes a turn of its own and keeps the others out for as long
+// as its answer is being read.
+void test_the_update_check_takes_turns_with_the_others() {
+    TlsGate gate;
+    TEST_ASSERT_TRUE(gate.take(TlsUser::HTTP, 0));
+    TEST_ASSERT_FALSE(gate.take(TlsUser::UPDATE, 100));
+    gate.give(TlsUser::HTTP);
+    TEST_ASSERT_TRUE(gate.take(TlsUser::UPDATE, 150));
+    TEST_ASSERT_FALSE(gate.take(TlsUser::HTTP, 200));
+    TEST_ASSERT_FALSE(gate.take(TlsUser::MQTT, 200));
+    TEST_ASSERT_FALSE(gate.take(TlsUser::PROBE, 200));
+    TEST_ASSERT_TRUE(gate.holder(200) == TlsUser::UPDATE);
+    gate.give(TlsUser::UPDATE);
+    TEST_ASSERT_TRUE(gate.take(TlsUser::MQTT, 250));
+    TEST_ASSERT_EQUAL_STRING("the update check",
+                             tlsUserName(TlsUser::UPDATE));
+}
+
 // The client's next attempt follows a failed one without a word in between.
 void test_the_holder_taking_again_starts_a_new_turn() {
     TlsGate gate;
@@ -170,6 +190,7 @@ int main() {
     RUN_TEST(test_the_client_keeps_its_turn_for_a_moment_after_connecting);
     RUN_TEST(test_a_drop_right_after_connecting_ends_the_turn);
     RUN_TEST(test_a_turn_that_is_never_given_back_runs_out);
+    RUN_TEST(test_the_update_check_takes_turns_with_the_others);
     RUN_TEST(test_the_holder_taking_again_starts_a_new_turn);
     RUN_TEST(test_ending_a_turn_one_does_not_hold_changes_nothing);
     RUN_TEST(test_three_users_take_turns);

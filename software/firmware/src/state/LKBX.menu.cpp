@@ -1,128 +1,154 @@
 #include "LKBX.h"
-#include "services/radHil.h"
 
-#include "services/tasks.h"
 #include "services/hardwareHealth.h"
+#include "services/radHil.h"
+#include "services/tasks.h"
 #include "structs/MenuItem.h"
 #include "ui/menuUI.h"
 #include "utils/clearDisplay.h"
-#include "utils/memory.h"
-#include "utils/psram.h"
 
 namespace sml = boost::sml;
 using namespace sml;
 
-void drawMenuTask(void *pvParameters) {
-    // parse LKBX from pvParameters
-    LKBX *lkbx = (LKBX *)pvParameters;
-    auto items = lkbx->activeMenu;
-    int numItems = lkbx->menuSize;
+namespace {
+// How often the menu task looks at the dial. A turn is then on the screen
+// within one refresh of the panel or two, and a look costs next to nothing.
+constexpr uint32_t kDialPollMs = 15;
+// The pause after a picture. Short, so that a fast turn gets as many pictures
+// as the panel can take, and long enough for the core's other tasks.
+constexpr uint32_t kAfterPictureMs = 5;
+// While the screen is off, and between two reports of progress.
+constexpr uint32_t kRestingPollMs = 100;
+}  // namespace
 
-    auto isInCorrectState = [](LKBX *lkbx) {
-        // Add any states that you want to support here.
-        return lkbx->sm->is("home.idle"_s) || lkbx->sm->is("home"_s) ||
-               lkbx->sm->is("home.settings"_s) || lkbx->sm->is("lockMenu"_s);
-    };
+bool LKBX::onMenuPage() const {
+    // Add any states that you want to support here.
+    return sm->is("home.idle"_s) || sm->is("home"_s) ||
+           sm->is("home.settings"_s) || sm->is("lockMenu"_s);
+}
 
-    // Allocate the off-screen menu canvas (PSRAM-first). Retry briefly in case
-    // memory is momentarily fragmented. On boards whose PSRAM failed init
-    // (SPIRAM_IGNORE_NOTFOUND boots them with 0 PSRAM) don't try at all: the
-    // ~131KB internal fallback either fails or starves WiFi/TLS. Without a
-    // canvas, render via MenuUI::drawDirect instead of leaving the menu blank.
-    const bool psramOk = lockboxPsramAvailable();
-    for (int attempt = 0; psramOk && !MenuUI::ensureCanvasAllocated() &&
-                          isInCorrectState(lkbx) && attempt < 20;
-         attempt++) {
-        printMemoryDiagnostics("drawMenuTask");
-        vTaskDelay(100 / portTICK_PERIOD_MS);
-    }
-
-    const bool useCanvas = psramOk && MenuUI::ensureCanvasAllocated();
-    if (!useCanvas) {
-        ESP_LOGW(MENU_UI_TAG,
-                 "Menu canvas unavailable (psram=%d) - using direct draw",
-                 psramOk);
-        MenuUI::releaseCanvas();
-    }
-
-    int lastEncoderValue = 0;
-    bool isFirstRun = true;
-
-    while (isInCorrectState(lkbx)) {
-#ifdef RAD_HIL_VARIANT
-        radHilProgress(lkbx->sm->is("home.idle"_s) && isUnlocked() && !isPaddleLocked());
-#endif
-        // Continue reporting normal task progress when the screen dims/sleeps.
-        // A heartbeat from another task alone must not hide a frozen menu task.
-        if (!isFirstRun && lkbx->sm->is("home.idle"_s))
-            hardwareHealthMenuProgress();
-        // If we're sleeping, don't draw anything (poll often so encoder ISR
-        // wake is noticed quickly).
-        if (idleState != IdleState::NOT_IDLE) {
-            vTaskDelay(100 / portTICK_PERIOD_MS);
-            continue;
-        }
-
-        // check if the encoder has changed
-
-        auto value = lkbx->encoder.readEncoder();
-
-        if (!isFirstRun && value == lastEncoderValue) {
-            vTaskDelay(100);
-            continue;
-        }
-
-        if (useCanvas) {
-            MenuUI::compose(value, numItems, items);
-            MenuUI::blitTo(lkbx->display);
-        } else {
-            MenuUI::drawDirect(lkbx->display, value, numItems, items);
-        }
-
-        lastEncoderValue = value;
-        isFirstRun = false;
-        vTaskDelay(100);
-    }
-
-    MenuUI::releaseCanvas();
-    TaskHandles::drawMenu = nullptr;
-    vTaskDelete(nullptr);
-};
-
-void LKBX::drawMenu() {
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(display);
-        xSemaphoreGive(displayMutex);
-    }
+// Puts a menu page on the screen: the first picture here and now, on the
+// task that enters the page, and the menu task then follows the dial.
+void LKBX::showMenu(const MenuItem *items, int size) {
     encoder.setAcceleration(0);
-    encoder.setBoundaries(0, menuSize - 1, true);
+    encoder.setBoundaries(0, size - 1, true);
     encoder.setEncoderValue(0);
 
     // A page being entered and restoreMenu can both get here.
     std::lock_guard<std::mutex> lock(menuTaskStart);
+    activeMenu = items;
+    menuSize = size;
+    menuVisit.fetch_add(1);
 
-    // if the task is already running, don't start it again
-    if (TaskHandles::drawMenu != nullptr) {
-        vTaskDelete(TaskHandles::drawMenu);
-        // Not left pointing at the deleted task if the new one cannot start.
-        TaskHandles::drawMenu = nullptr;
+    {
+        DisplayFrame frame(frameDiag::Part::MENU);
+        if (frame) {
+            // Without a buffer the menu fills in slowly, so it is left to
+            // the menu task and this one only clears the page.
+            if (display.buffered()) {
+                MenuUI::draw(display, 0, size, items);
+            } else {
+                clearScreen(display);
+            }
+        }
     }
 
+    // The task of the menu before this one goes on with the new menu. It is
+    // never deleted from here: it may be holding the display.
+    if (TaskHandles::drawMenu != nullptr) return;
+
     ESP_LOGD(TASKDEBUG_TAG, "Creating draw menu task");
-    // The stack of the task deleted above is freed a moment later, so a first
-    // attempt can fail where a second succeeds. If it still does not fit, the
-    // menu is drawn once it does (restoreMenu).
+    // The stack of the page's task before this one is freed a moment after
+    // the page was left, so a first attempt can fail where a second succeeds.
+    // If it still does not fit, the menu follows the dial once it does
+    // (restoreMenu).
     startTaskWithRetry(drawMenuTask, Tasks::drawMenu, this,
                        &TaskHandles::drawMenu);
 }
 
-// A menu page needs its task: it draws the menu and follows the dial. If the
-// task could not be created when the page was entered (no free block of
-// internal RAM for its stack), the page stayed blank under its header for as
-// long as the box sat on it, and after a memory shortage that is the home
-// menu. So the task is started here once it fits (utils/missingTask.h). The
-// page was cleared when it was entered, and the task paints the whole menu
-// on its first pass. Called from the activity log task.
+// The main menu and the settings. The lock menu has a way in of its own
+// (drawEmergencyMenu), and the emulator runs tell the two apart by it.
+void LKBX::drawMenu(const MenuItem *items, int size) { showMenu(items, size); }
+
+// Follows the dial for as long as a menu page is up, whichever menu it is.
+void LKBX::runMenu() {
+    const MenuItem *items = nullptr;
+    int size = 0;
+    uint32_t visit = 0;
+    bool drawn = false;
+    int drawnValue = 0;
+    // How often a page had been cleared when the menu was drawn: a page drawn
+    // since has wiped it (utils/clearDisplay.h).
+    uint32_t drawnClears = 0;
+    uint32_t reportedMs = 0;
+
+    while (true) {
+        if (menuVisit.load() != visit) {
+            std::lock_guard<std::mutex> lock(menuTaskStart);
+            items = activeMenu;
+            size = menuSize;
+            visit = menuVisit.load();
+            drawn = false;
+        }
+        if (!onMenuPage()) {
+            std::lock_guard<std::mutex> lock(menuTaskStart);
+            // A menu entered since the look counts on this task.
+            if (menuVisit.load() != visit) continue;
+            TaskHandles::drawMenu = nullptr;
+            return;
+        }
+
+        if (static_cast<uint32_t>(millis() - reportedMs) >= kRestingPollMs) {
+            reportedMs = millis();
+#ifdef RAD_HIL_VARIANT
+            radHilProgress(sm->is("home.idle"_s) && isUnlocked() &&
+                           !isPaddleLocked());
+#endif
+            // Continue reporting normal task progress when the screen
+            // dims/sleeps. A heartbeat from another task alone must not hide
+            // a frozen menu task.
+            if (drawn && sm->is("home.idle"_s)) hardwareHealthMenuProgress();
+        }
+
+        // If we're sleeping, don't draw anything (poll often so encoder ISR
+        // wake is noticed quickly).
+        if (idleState != IdleState::NOT_IDLE) {
+            vTaskDelay(pdMS_TO_TICKS(kRestingPollMs));
+            continue;
+        }
+
+        const int value = encoder.readEncoder();
+        const bool due = !drawn || value != drawnValue;
+        if (due) {
+            DisplayFrame frame(frameDiag::Part::MENU);
+            // Looked at again with the display held. Another page draws
+            // itself after the state has changed, so a menu drawn while this
+            // still is the box's page never covers the page after it.
+            if (frame && menuVisit.load() == visit && onMenuPage()) {
+                const bool stillUp =
+                    drawn && screenClears.load(std::memory_order_relaxed) ==
+                                 drawnClears;
+                MenuUI::draw(display, value, size, items,
+                             stillUp ? drawnValue : MenuUI::kNothingShown);
+                drawn = true;
+                drawnValue = value;
+                drawnClears = screenClears.load(std::memory_order_relaxed);
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(due ? kAfterPictureMs : kDialPollMs));
+    }
+}
+
+void LKBX::drawMenuTask(void *pvParameters) {
+    static_cast<LKBX *>(pvParameters)->runMenu();
+    vTaskDelete(nullptr);
+}
+
+// A menu page needs its task to follow the dial. If the task could not be
+// created when the page was entered (no free block of internal RAM for its
+// stack), the menu stood still for as long as the box sat on it, and after a
+// memory shortage that is the home menu. So the task is started here once it
+// fits (utils/missingTask.h). Called from the activity log task.
 void LKBX::restoreMenu() {
     const bool onMenu = sm->is("home.idle"_s) || sm->is("home.settings"_s) ||
                         sm->is("lockMenu"_s);
@@ -139,17 +165,12 @@ void LKBX::restoreMenu() {
     if (startTaskChecked(drawMenuTask, Tasks::drawMenu, this,
                          &TaskHandles::drawMenu)) {
         ESP_LOGW(MENU_UI_TAG,
-                 "The menu task was not running; started it, the menu is "
-                 "drawn now");
+                 "The menu task was not running; started it, the menu "
+                 "follows the dial now");
     }
 }
 
 void LKBX::drawEmergencyMenu() {
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(display);
-        xSemaphoreGive(displayMutex);
-    }
-
     bool localLock = false;
     bool isEUnlock = false;
     bool isBreak = false;
@@ -172,37 +193,25 @@ void LKBX::drawEmergencyMenu() {
     const LockMenuSettings settings = lockMenuSettingsFor(
         localLock, isEUnlock, isBreak, !readVoteUrl().isEmpty());
     const MenuList menu = lockedMenuFor(settings.emergencyUnlock, settings.breaks);
-    activeMenu = menu.items;
-    menuSize = menu.size;
 
     // With a voting link the menu offers it right after Go Back, and a hidden
     // timer the dashboard decides offers Unlock after that. The longest menu
     // with both still fits (maxLockedMenuItems).
     const bool offersVote = settings.voteLink;
     const bool offersUnlock = lockMenuAsksToUnlock();
-    static MenuItem lockedMenuWithExtras[maxLockedMenuItems];
-    if ((offersVote || offersUnlock) &&
-        menuSize + int(offersVote) + int(offersUnlock) <= maxLockedMenuItems) {
-        int size = 0;
-        for (int i = 0; i < menuSize; i++) {
-            lockedMenuWithExtras[size++] = activeMenu[i];
-            if (activeMenu[i].id != MenuItemE::BACK) continue;
-            if (offersVote) lockedMenuWithExtras[size++] = voteMenuItem;
-            if (offersUnlock) lockedMenuWithExtras[size++] = askUnlockMenuItem;
-        }
-        activeMenu = lockedMenuWithExtras;
-        menuSize = size;
+    if ((!offersVote && !offersUnlock) ||
+        menu.size + int(offersVote) + int(offersUnlock) > maxLockedMenuItems) {
+        showMenu(menu.items, menu.size);
+        return;
     }
 
-    encoder.setAcceleration(0);
-    encoder.setBoundaries(0, menuSize - 1, true);
-    encoder.setEncoderValue(0);
-
-    ESP_LOGD(TASKDEBUG_TAG, "Creating draw emergency menu task");
-    // The lock menu leads to Emergency Unlock: it must not stay blank because
-    // the page before it had not yet given its stack back. If its task still
-    // does not fit, restoreMenu starts it once it does.
-    std::lock_guard<std::mutex> lock(menuTaskStart);
-    startTaskWithRetry(drawMenuTask, Tasks::drawMenu, this,
-                       &TaskHandles::drawMenu);
+    static MenuItem lockedMenuWithExtras[maxLockedMenuItems];
+    int size = 0;
+    for (int i = 0; i < menu.size; i++) {
+        lockedMenuWithExtras[size++] = menu.items[i];
+        if (menu.items[i].id != MenuItemE::BACK) continue;
+        if (offersVote) lockedMenuWithExtras[size++] = voteMenuItem;
+        if (offersUnlock) lockedMenuWithExtras[size++] = askUnlockMenuItem;
+    }
+    showMenu(lockedMenuWithExtras, size);
 }

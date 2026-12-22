@@ -1,0 +1,94 @@
+[
+  {
+    "function": "psram_enable",
+    "returns": 0,
+    "stands_in_for": "octal PSRAM bring-up: QEMU's octal PSRAM model crashes on any flash page program, so the machine runs its quad model and the driver's SPI set-up is skipped"
+  },
+  {
+    "function": "psram_get_size",
+    "returns": "__PSRAM_SIZE__",
+    "stands_in_for": "octal PSRAM size register (see psram_enable)"
+  },
+  {
+    "function": "esp_flash_init_default_chip",
+    "set": {
+      "default_chip.read_mode": 1
+    },
+    "stands_in_for": "quad I/O flash reads: QEMU's is25lp128 model does not keep the QE bit and answers a quad read two bytes late, so the driver is told to use fast read (same data, one line) before it probes the chip"
+  },
+  {
+    "function": "EspClass::getSketchSize",
+    "returns": 0,
+    "stands_in_for": "reading the running app image back over SPI1 for EspClass::getSketchMD5: about 1 KB per wall second in QEMU, more than an hour for this image. The sketch MD5 the firmware logs and would send is the MD5 of no data"
+  },
+  {
+    "function": "ledcSetup",
+    "returns": null,
+    "stands_in_for": "LEDC (backlight PWM); ledc_get_freq divides by a clock register QEMU reads as zero"
+  },
+  {
+    "function": "ledcAttachPin",
+    "returns": null,
+    "stands_in_for": "LEDC (backlight PWM)"
+  },
+  {
+    "function": "ledcWrite",
+    "returns": null,
+    "stands_in_for": "LEDC (backlight PWM); the duty is recorded by gdbside/world.py"
+  },
+  {
+    "function": "Adafruit_INA219::begin",
+    "returns": 1,
+    "stands_in_for": "INA219 on I2C"
+  },
+  {
+    "function": "Adafruit_INA219::powerSave",
+    "returns": null,
+    "stands_in_for": "INA219 on I2C"
+  },
+  {
+    "function": "Adafruit_INA219::getCurrent_mA",
+    "returns": 0,
+    "stands_in_for": "INA219 on I2C; replaced by the motor model in gdbside/world.py"
+  },
+  {
+    "function": "Adafruit_INA219::getBusVoltage_V",
+    "returns": 0,
+    "stands_in_for": "INA219 on I2C; replaced by the supply model in gdbside/world.py"
+  },
+  {
+    "function": "Adafruit_INA219::getPower_mW",
+    "returns": 0,
+    "stands_in_for": "INA219 on I2C; replaced by the supply model in gdbside/world.py"
+  },
+  {
+    "function": "__digitalRead",
+    "returns": 0,
+    "stands_in_for": "GPIO inputs; replaced by the buttons and sensors in gdbside/world.py"
+  },
+  {
+    "function": "esp_bt_controller_init",
+    "returns": 0,
+    "stands_in_for": "Bluetooth controller"
+  },
+  {
+    "function": "esp_bt_controller_enable",
+    "returns": 0,
+    "stands_in_for": "Bluetooth controller"
+  },
+  {
+    "function": "esp_vhci_host_register_callback",
+    "returns": 0,
+    "stands_in_for": "Bluetooth controller (answered by gdbside/fake_hci.py)"
+  },
+  {
+    "function": "esp_vhci_host_check_send_available",
+    "returns": 1,
+    "stands_in_for": "Bluetooth controller (answered by gdbside/fake_hci.py)"
+  },
+  {
+    "function": "esp_wifi_start",
+    "returns": 0,
+    "stands_in_for": "Wi-Fi radio"
+  }
+]

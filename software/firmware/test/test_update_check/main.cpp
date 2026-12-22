@@ -96,6 +96,37 @@ void test_the_last_outcome_is_kept_for_the_page() {
     TEST_ASSERT_TRUE(updateCheck::last() == Outcome::UP_TO_DATE);
 }
 
+// --- What follows the page's own check --------------------------------------
+
+// The check runs on a small stack; the install task's 26.5 KB is taken only
+// for a verified release that is due (rad-app#3489).
+void test_only_a_staged_release_goes_on_to_the_install() {
+    using updateCheck::Next;
+    TEST_ASSERT_TRUE(updateCheck::afterCheck(true, Outcome::UPDATE_READY) ==
+                     Next::INSTALL);
+    for (Outcome outcome : {Outcome::UP_TO_DATE, Outcome::NO_ANSWER,
+                            Outcome::NOT_VERIFIED, Outcome::NOT_STARTED,
+                            Outcome::UPDATE_READY}) {
+        TEST_ASSERT_FALSE(updateCheck::afterCheck(false, outcome) ==
+                          Next::INSTALL);
+    }
+}
+
+void test_a_check_with_nothing_staged_ends_the_page() {
+    using updateCheck::Next;
+    TEST_ASSERT_TRUE(updateCheck::afterCheck(false, Outcome::UP_TO_DATE) ==
+                     Next::UP_TO_DATE);
+    TEST_ASSERT_TRUE(updateCheck::afterCheck(false, Outcome::NO_ANSWER) ==
+                     Next::CHECK_FAILED);
+    TEST_ASSERT_TRUE(updateCheck::afterCheck(false, Outcome::NOT_VERIFIED) ==
+                     Next::CHECK_FAILED);
+    TEST_ASSERT_TRUE(updateCheck::afterCheck(false, Outcome::NOT_STARTED) ==
+                     Next::CHECK_FAILED);
+    // Another check's "ready" is not this one's: nothing is staged here.
+    TEST_ASSERT_TRUE(updateCheck::afterCheck(false, Outcome::UPDATE_READY) ==
+                     Next::CHECK_FAILED);
+}
+
 // --- Where the Updating page goes -------------------------------------------
 
 void test_nothing_due_ends_on_up_to_date() {
@@ -196,6 +227,8 @@ int main(int, char**) {
     RUN_TEST(test_a_refused_offer_is_not_up_to_date);
     RUN_TEST(test_a_verified_offer_is_ready);
     RUN_TEST(test_the_last_outcome_is_kept_for_the_page);
+    RUN_TEST(test_only_a_staged_release_goes_on_to_the_install);
+    RUN_TEST(test_a_check_with_nothing_staged_ends_the_page);
     RUN_TEST(test_nothing_due_ends_on_up_to_date);
     RUN_TEST(test_every_failed_check_ends_on_check_failed);
     RUN_TEST(test_retry_checks_again);
