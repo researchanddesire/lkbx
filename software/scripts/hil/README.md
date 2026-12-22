@@ -318,7 +318,17 @@ before the Radar was released" and whether the Radar was released.
 Afterwards, including after a failure, the worker sends `hat auto`, resets and
 waits for the homed boot. If the guard is not ready at that point it never
 resets the board: it parks the OSSM in its ROM loader and reports the job
-blocked. The evidence lists each case's checks ("With HAT: ...", "No HAT: ...")
+blocked. The OSSM then still has `hat off` stored, so the worker records the
+restore as owed in `release-worker\hat-restore-owed.json` (next to
+`current.json`). Before it claims any further job, PR or release, it does the
+owed restore once the guard is ready again (a person or a PR run cleared the
+latch) and nobody holds `ossm.lock` or `radr.lock`: the same locks, Radar hold,
+parked boots and cleared guard sessions as a release, then `hat auto` and the
+homed boot. It never clears a latch and never preempts a holder; while the guard
+is latched or a fixture is held it looks again on the next poll, and after a
+failed attempt it waits 15 minutes. Logs go to `release-worker\hat-restore\`.
+A PR run that clears the latch itself still runs before the restore, so at most
+that one run sees the OSSM without its HAT (its heartbeats report `hat: false`). The evidence lists each case's checks ("With HAT: ...", "No HAT: ...")
 and whether HAT detection was restored. An image without `OSSM_HEALTH` or the
 serial HAT switch is blocked before anything is written. The OSSM is never run as
 RS-485 bus master with serial motion (a HAT without the guard); that mode is not

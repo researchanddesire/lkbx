@@ -9,7 +9,6 @@ TaskHandle_t activityLog = nullptr;
 
 TaskHandle_t httpWorker = nullptr;
 TaskHandle_t mqttHello = nullptr;
-TaskHandle_t headerBar = nullptr;
 
 TaskHandle_t currentWatch = nullptr;
 

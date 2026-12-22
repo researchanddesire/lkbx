@@ -68,13 +68,6 @@ namespace Tasks {
         .core = 0,
     };
 
-    constexpr TaskParams headerBar = {
-        .name = "headerBarTask",
-        .stackSize = 4 * configMINIMAL_STACK_SIZE,
-        .priority = tskIDLE_PRIORITY,
-        .core = 1,
-    };
-
     // ── motor
     // ───────────────────────────────────────────────────────────────────
 
@@ -139,14 +132,15 @@ namespace Tasks {
 
     constexpr TaskParams drawMenu = {
         .name = "drawMenu",
-        .stackSize = 3 * configMINIMAL_STACK_SIZE,
+        // At 3x a whole menu page left 596 bytes free on the rig units.
+        .stackSize = 4 * configMINIMAL_STACK_SIZE,
         .priority = 1,
         .core = 1,
     };
 
     constexpr TaskParams timerConfig = {
         .name = "timerConfig",
-        .stackSize = 8 * configMINIMAL_STACK_SIZE,
+        .stackSize = 5 * configMINIMAL_STACK_SIZE,  // Uses 1.8 KB.
         .priority = 1,
         .core = 1,
     };
@@ -274,7 +268,6 @@ namespace TaskHandles {
     // services
     extern TaskHandle_t httpWorker;
     extern TaskHandle_t mqttHello;
-    extern TaskHandle_t headerBar;
 
     // motor
     extern TaskHandle_t currentWatch;

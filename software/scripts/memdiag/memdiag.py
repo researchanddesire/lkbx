@@ -2,8 +2,8 @@
 
 A firmware built with -D LKBX_MEM_DIAG logs, every ten seconds, the internal
 RAM picture (`Diag M`), every task's core, priority, least free stack and run
-time (`Diag T`) and, when the heap records owners, internal bytes per task
-(`Diag H`). `lkbx_mem_session.py` keeps those lines, with the marks of its
+time (`Diag T`), the pictures drawn since the line before (`Diag F`) and, when
+the heap records owners, internal bytes per task (`Diag H`). `lkbx_mem_session.py` keeps those lines, with the marks of its
 steps, in `diag.jsonl`; this module turns that file into figures per step.
 
     python memdiag.py report out/diag.jsonl [--stack-sizes sizes.json]
@@ -17,11 +17,12 @@ import re
 import sys
 from pathlib import Path
 
-DIAG = re.compile(r'Diag ([MTH]) (.*?)\s*$')
+DIAG = re.compile(r'Diag ([MTHF]) (.*?)\s*$')
 COLOUR = re.compile(r'\x1b\[[0-9;]*m')        # the log's colour codes wrap every line of a release build
 CHECK = re.compile(r'^(.*)\*([0-9A-F]{2})$')
 NAME = re.compile(r'^[A-Za-z0-9_ .:/-]{1,15}$')
 WRAP = 1 << 32
+FRAME_FIELDS = ('pictures', 'compose_us', 'flush_us', 'longest_us', 'intervals', 'moving_ms', 'busy')
 
 
 def checked(payload):
@@ -42,7 +43,7 @@ def has_check(text):
 
 
 def parse_diag(text, require_check=False):
-    """One log line -> ('M', {...}) | ('T', [task, ...]) | ('H', [owner, ...]) | None."""
+    """One log line -> ('M', {...}) | ('T', [task, ...]) | ('H', [owner, ...]) | ('F', [part, ...]) | None."""
     match = DIAG.search(COLOUR.sub('', text))
     if not match:
         return None
@@ -58,7 +59,7 @@ def parse_diag(text, require_check=False):
             return None
     entries = []
     for entry in payload.split(';'):
-        parts = entry.rsplit(',', 4 if kind == 'T' else 2)
+        parts = entry.rsplit(',', {'T': 4, 'H': 2, 'F': len(FRAME_FIELDS)}[kind])
         try:
             if not NAME.match(parts[0]):
                 continue
@@ -67,6 +68,8 @@ def parse_diag(text, require_check=False):
                                 'left': int(parts[3]), 'run': int(parts[4])})
             elif kind == 'H' and len(parts) == 3:
                 entries.append({'name': parts[0], 'bytes': int(parts[1]), 'blocks': int(parts[2])})
+            elif kind == 'F' and len(parts) == 1 + len(FRAME_FIELDS):
+                entries.append({'name': parts[0], **dict(zip(FRAME_FIELDS, map(int, parts[1:])))})
         except ValueError:
             continue
     return kind, entries
@@ -78,11 +81,12 @@ def task_key(task):
 
 
 def read_samples(records):
-    """`diag.jsonl` records -> (samples, marks). A sample is one `Diag M` with its T and H lines."""
+    """`diag.jsonl` records -> (samples, marks). A sample is one `Diag M` with its T, F and H lines."""
     samples, marks = [], []
     records = list(records)
     # A build that sends checks sends one on every line: a line without one was cut.
     strict = any(has_check(record.get('line', '')) for record in records)
+    headless = False
     for record in records:
         if 'mark' in record:
             marks.append({'t': record['t'], 'name': record['mark']})
@@ -92,11 +96,20 @@ def read_samples(records):
             continue
         kind, value = parsed
         if kind == 'M':
-            samples.append({'t': record['t'], 'm': value, 'tasks': {}, 'heap': {}})
+            headless = False
+            samples.append({'t': record['t'], 'm': value, 'tasks': {}, 'heap': {}, 'frames': {}})
         elif samples and kind == 'T':
+            # A task listed twice: this is the next sample, whose `Diag M` was lost. What
+            # follows belongs to a time nobody knows, up to the next `Diag M`.
+            headless = headless or any(task_key(task) in samples[-1]['tasks'] for task in value)
+            if headless:
+                continue
             for task in value:
                 samples[-1]['tasks'][task_key(task)] = task
-        elif samples and kind == 'H':
+        elif samples and kind == 'F' and not headless:
+            for part in value:
+                samples[-1]['frames'][part['name']] = part
+        elif samples and kind == 'H' and not headless:
             for owner in value:
                 entry = samples[-1]['heap'].setdefault(owner['name'], {'bytes': 0, 'blocks': 0})
                 entry['bytes'] += owner['bytes']
@@ -130,7 +143,11 @@ def cpu(first, last):
         if before is None:
             continue
         ran = (task['run'] - before['run']) % WRAP
-        if ran > wall_us:
+        if key.startswith('IDLE'):
+            # Never started again. A core with nothing to do idles a little longer than the
+            # time between two samples when the second was taken later in its pass.
+            ran = min(ran, wall_us)
+        elif ran > wall_us:
             # More than the time that passed: a task that ended and was started again under
             # the same name (a menu page's), whose counter began at zero. Count the new one.
             ran = task['run'] if task['run'] <= wall_us else 0
@@ -144,6 +161,45 @@ def cpu(first, last):
             load[core] = max(0.0, 1.0 - idle)
     busy = {key: share for key, share in shares.items() if not key.startswith('IDLE')}
     return {'load': load, 'tasks': dict(sorted(busy.items(), key=lambda item: -item[1]))}
+
+
+def drawing(samples):
+    """What was drawn in `samples`, by part of the screen: how many pictures, how long one took to
+    make and to send, how many a second while the page moved, and how often the display was busy."""
+    totals = {}
+    for sample in samples:
+        for name, part in sample.get('frames', {}).items():
+            total = totals.setdefault(name, dict.fromkeys(FRAME_FIELDS, 0))
+            for field in FRAME_FIELDS:
+                if field == 'longest_us':
+                    total[field] = max(total[field], part[field])
+                else:
+                    total[field] += part[field]
+    result = {}
+    for name, total in sorted(totals.items()):
+        entry = {'pictures': total['pictures'], 'busy': total['busy']}
+        if total['pictures']:
+            entry['draw_ms'] = round(total['compose_us'] / total['pictures'] / 1000, 1)
+            entry['send_ms'] = round(total['flush_us'] / total['pictures'] / 1000, 1)
+            entry['longest_ms'] = round(total['longest_us'] / 1000, 1)
+        if total['moving_ms']:
+            entry['fps'] = round(total['intervals'] * 1000 / total['moving_ms'], 1)
+        result[name] = entry
+    return result
+
+
+def render_drawing(frames):
+    lines = []
+    for name, entry in frames.items():
+        text = f"      {name}: {entry['pictures']} drawn"
+        if 'draw_ms' in entry:
+            text += f", {entry['draw_ms']} ms to draw + {entry['send_ms']} ms to send, longest {entry['longest_ms']} ms"
+        if 'fps' in entry:
+            text += f", {entry['fps']} a second while moving"
+        if entry['busy']:
+            text += f", {entry['busy']} not drawn (display busy)"
+        lines.append(text)
+    return lines
 
 
 def phases(samples, marks):
@@ -193,7 +249,13 @@ def summarise(samples, marks=(), stack_sizes=None):
             if inside[-1]['heap']:
                 phase['heap'] = dict(sorted(((key, value['bytes']) for key, value in inside[-1]['heap'].items()),
                                             key=lambda item: -item[1])[:12])
+            frames = drawing(inside)
+            if frames:
+                phase['frames'] = frames
         summary['phases'].append(phase)
+    frames = drawing(samples)
+    if frames:
+        summary['frames'] = frames
     return summary
 
 
@@ -213,6 +275,7 @@ def render(summary):
             text += ', load ' + ' '.join(f"core{core} {value:.0%}" for core, value in sorted(phase['load'].items()))
             text += ' (' + ', '.join(f'{key} {share:.1%}' for key, share in phase['busiest'].items()) + ')'
         lines.append(text)
+        lines += render_drawing(phase.get('frames', {}))
     lines.append('  task (core, priority): least stack left' + (' / stack, most used' if any(
         'stack' in entry for entry in summary['tasks'].values()) else ''))
     for key, entry in sorted(summary['tasks'].items(), key=lambda item: item[1]['left_min']):
@@ -242,6 +305,14 @@ def compare(before, after):
                 f"core{core} {phase['load'][core]:.0%} -> {other['load'][core]:.0%}"
                 for core in sorted(phase['load']) if core in other['load'])
         lines.append(text)
+        for name, was in phase.get('frames', {}).items():
+            now = other.get('frames', {}).get(name)
+            if now and 'draw_ms' in was and 'draw_ms' in now:
+                text = (f"  {name}: draw {was['draw_ms']} -> {now['draw_ms']} ms, "
+                        f"send {was['send_ms']} -> {now['send_ms']} ms")
+                if 'fps' in was and 'fps' in now:
+                    text += f", {was['fps']} -> {now['fps']} a second"
+                lines.append(text)
     return '\n'.join(lines)
 
 

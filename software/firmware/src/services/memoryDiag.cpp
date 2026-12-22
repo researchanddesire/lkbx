@@ -15,6 +15,7 @@
 #endif
 
 #include "constants/LogTags.h"
+#include "frameDiag.h"
 #include "memoryWatch.h"
 
 #if !defined(RAD_HIL_VARIANT) && !defined(VERSIONDEV)
@@ -122,7 +123,7 @@ void serviceMemoryDiag() {
         return;
     }
 
-    char entry[64];
+    char entry[88];
     for (UBaseType_t i = 0; i < count; i++) {
         const TaskStatus_t &task = scratch->tasks[i];
         char core[2] = "?";
@@ -141,6 +142,22 @@ void serviceMemoryDiag() {
         add("T", entry);
     }
     flush("T");
+
+    for (uint8_t i = 0; i < static_cast<uint8_t>(frameDiag::Part::COUNT); i++) {
+        const auto part = static_cast<frameDiag::Part>(i);
+        frameDiag::Counts counts;
+        if (!frameDiag::take(part, counts)) continue;
+        snprintf(entry, sizeof(entry), "%s,%u,%u,%u,%u,%u,%u,%u",
+                 frameDiag::name(part), static_cast<unsigned>(counts.pictures),
+                 static_cast<unsigned>(counts.composeUs),
+                 static_cast<unsigned>(counts.flushUs),
+                 static_cast<unsigned>(counts.longestUs),
+                 static_cast<unsigned>(counts.intervals),
+                 static_cast<unsigned>(counts.movingMs),
+                 static_cast<unsigned>(counts.busy));
+        add("F", entry);
+    }
+    flush("F");
 
 #ifdef CONFIG_HEAP_TASK_TRACKING
     size_t owners = 0;

@@ -8,6 +8,7 @@
 #include "constants/dashboard.h"
 #include "services/deviceKeyProvisioning.h"
 #include "services/http_worker.h"
+#include "services/idle.h"
 #include "services/mqtt.h"
 #include "services/ntp.h"
 #include "services/rad_ble.h"
@@ -145,15 +146,13 @@ void LKBX::runWifiConnection(LKBX *plkbx) {
              WiFi.localIP().toString().c_str());
 
     // Obtain authenticated time before cloud state synchronization. A rejected
-    // time request leaves the application clock unchanged.
-    if (!isTimeSynced) {
-        updateTime();
-    }
+    // time request leaves the application clock unchanged. The time comes from
+    // the health check itself, so once it is in, the check is done: asking
+    // again took a second secure connection, about two seconds of every boot.
+    int responseCode = !isTimeSynced && updateTime() ? 200 : -1;
 
-    String healthUrl = String(RAD_SERVER) + Str::Api::HEALTH_CHECK;
-    int responseCode = -1;
-
-    for (int attempt = 0; attempt < 10; attempt++) {
+    const String healthUrl = String(RAD_SERVER) + Str::Api::HEALTH_CHECK;
+    for (int attempt = 0; attempt < 10 && responseCode != 200; attempt++) {
         responseCode = get(healthUrl, nullptr);
         if (responseCode == 200) {
             break;
@@ -269,10 +268,12 @@ void LKBX::startPairingCheckTask(void *pvParameters) {
 }
 
 // Onboarding pairing prompt — phase 2.
-// One persistent worker serves both QR states. It remains dormant elsewhere,
-// avoiding task-handle races when a prompt is exited/re-entered during HTTP.
-void LKBX::pollPairingTask(void *pvParameters) {
-    LKBX *plkbx = static_cast<LKBX *>(pvParameters);
+// One worker serves both QR states, and ends once neither is up. It used to
+// stay for good, so a box that had shown a pairing code held this 5 KB stack
+// until it restarted. A prompt entered again while the last request is still
+// out finds the worker running; one entered as it ends gets a new worker from
+// restorePairingPoll.
+void LKBX::runPairingPoll(LKBX *plkbx) {
     struct Prompt {
         LKBX* device;
         String lastVisible;
@@ -304,9 +305,39 @@ void LKBX::pollPairingTask(void *pvParameters) {
         }
     };
     Prompt prompt{plkbx, ""};
-    for (;;) {
+    while (prompt.active()) {
         pollPairingPrompt(prompt);
         vTaskDelay(1000 / portTICK_PERIOD_MS);
+    }
+}
+
+void LKBX::pollPairingTask(void *pvParameters) {
+    // The last code shown is a String of runPairingPoll's: vTaskDelete never
+    // returns, so nothing declared here would be freed.
+    runPairingPoll(static_cast<LKBX *>(pvParameters));
+    TaskHandles::pairingPoll = nullptr;
+    vTaskDelete(nullptr);
+}
+
+void LKBX::startPairingPoll() {
+    // A page being entered and restorePairingPoll can both get here.
+    std::lock_guard<std::mutex> lock(pairingPollStart);
+    if (TaskHandles::pairingPoll != nullptr) return;
+    ESP_LOGD(TASKDEBUG_TAG, "Creating pairing poll task");
+    startTaskWithRetry(pollPairingTask, Tasks::pairingPoll, this,
+                       &TaskHandles::pairingPoll);
+}
+
+// A pairing code on the screen needs its worker: it renews the code and sees
+// that the box has been paired. The page was entered as the worker of an
+// earlier visit was ending, or there was no memory for its stack. Called from
+// the activity log task.
+void LKBX::restorePairingPoll() {
+    const bool onPrompt =
+        sm->is("init.preflight.pairingPrompt"_s) || sm->is("pairing"_s);
+    if (pairingWatch.due(onPrompt, TaskHandles::pairingPoll != nullptr,
+                         millis())) {
+        startPairingPoll();
     }
 }
 
@@ -352,9 +383,15 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
     }
 
     bool offline = isOffline();
+    // The sign-in of this start has said that the box is paired: asking again
+    // took one more secure connection, over a second of every start. It is
+    // asked when that is not known, or when the box was not paired then (the
+    // wearer may have paired it on the pages since).
+    const bool signedInPaired =
+        plkbx->initPairingStatusKnown && !plkbx->initNeedsPairing;
     // The pairing endpoint can wait for a network route. Do not call it
     // before resuming a saved session when WiFi is unavailable.
-    bool paired = !offline && isPaired();
+    bool paired = !offline && (signedInPaired || isPaired());
     ESP_LOGI(SYNC_LOCK_STATE_TAG, "offline: %d, paired: %d", offline, paired);
 
     if (offline || !paired) {
@@ -894,8 +931,18 @@ void LKBX::updateTask(void *pvParameters) {
              (unsigned long)esp_get_free_heap_size());
 
     if (TaskHandles::mqttConnect) {
-        vTaskDelete(TaskHandles::mqttConnect);
-        TaskHandles::mqttConnect = nullptr;
+        // Not while it holds the settings or the display: nobody could take
+        // them any more (rad-app#3519).
+        const bool held = xSemaphoreTake(preferencesMutex,
+                                         pdMS_TO_TICKS(1000)) == pdTRUE;
+        {
+            DisplayFrame screen(frameDiag::Part::PAGE);
+            if (TaskHandles::mqttConnect) {
+                vTaskDelete(TaskHandles::mqttConnect);
+                TaskHandles::mqttConnect = nullptr;
+            }
+        }
+        if (held) xSemaphoreGive(preferencesMutex);
     }
     if (!stopHttpWorker()) {
         ESP_LOGW(OTA_TAG, "HTTP shutdown is still draining; deferring update");
@@ -915,13 +962,8 @@ void LKBX::updateTask(void *pvParameters) {
         ESP_LOGI(OTA_TAG, "Stopped NimBLE");
     }
 
-    if (TaskHandles::idle) {
-        vTaskDelete(TaskHandles::idle);
-        TaskHandles::idle = nullptr;
-    }
-    if (TaskHandles::headerBar) {
-        vTaskDelete(TaskHandles::headerBar);
-        TaskHandles::headerBar = nullptr;
+    if (!stopIdleTask()) {
+        ESP_LOGW(OTA_TAG, "The idle task is still running; going on");
     }
 
     vTaskDelay(100 / portTICK_PERIOD_MS);

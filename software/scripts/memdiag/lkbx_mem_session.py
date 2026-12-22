@@ -57,7 +57,7 @@ SESSION_LIMIT_S = 25 * 60
 SETTLE_LIMIT_S = 90
 REGIONS = {'nvs': (0x9000, 0x5000), 'otadata': (0xe000, 0x2000), 'app0': (0x10000, 0x640000)}
 
-KEEP = re.compile(r'Diag [MTH] |Internal RAM:|Could not start|esp-aes|Error create|Wi-Fi setup closed|'
+KEEP = re.compile(r'Diag [MTHF] |Internal RAM:|Could not start|esp-aes|Error create|Wi-Fi setup closed|'
                   r'Network recovery|stack left|Guru Meditation|Backtrace:|abort\(\)|Rebooting|rst:0x|'
                   r'BENCH_STATE|Stack canary|stack overflow|[Uu]pdate check|firmware update|OTA|'
                   r'Firmware check failed|secure connection')
@@ -195,8 +195,8 @@ def run_steps(console, steps, stop, say):
             ok = console.wait_for(step['wait_line'], step.get('timeout', 60), stop)
         if 'sleep' in step:
             end = time.monotonic() + step['sleep']
-            while time.monotonic() < end and not stop():
-                time.sleep(0.5)
+            while (left := end - time.monotonic()) > 0 and not stop():
+                time.sleep(min(left, 0.5))
         if not ok:
             what = step.get('send') or step.get('wait_line')
             console.record({'note': f'step {index} did not get what it waited for'})
@@ -245,6 +245,8 @@ def main(argv=None):
     parser.add_argument('--image', type=Path, help='bench application image for app0; without it nothing is written')
     parser.add_argument('--steps', type=Path, help='JSON list of steps; without it the session listens for --listen s')
     parser.add_argument('--listen', type=float, default=180)
+    parser.add_argument('--limit-minutes', type=float, default=SESSION_LIMIT_S / 60,
+                        help='end the session after this long, for a soak that needs more than the default')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--restore-only', action='store_true',
                         help='write the backups an ended session left in --output back, and nothing else')
@@ -273,7 +275,7 @@ def main(argv=None):
         return (args.lock_directory / 'lockbox.lock.preempt').exists()
 
     def stop():
-        return wanted() or time.monotonic() - started > SESSION_LIMIT_S
+        return wanted() or time.monotonic() - started > args.limit_minutes * 60
 
     device = load_fixture(args.fixture, LKBX)[args.variant]
     spec = policy(LKBX, args.variant)
