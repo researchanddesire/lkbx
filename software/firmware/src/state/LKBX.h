@@ -1214,6 +1214,9 @@ class LKBX {
 
 #include "UpdateResultTransitions.inc"
 
+                // An unlock from the dashboard on a page other than the locked ones.
+#include "LateUnlockTransitions.inc"
+
                 // Wait for restart.
                 "update.idle"_s  = X,
 
