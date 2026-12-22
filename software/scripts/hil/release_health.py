@@ -5,6 +5,7 @@ import ipaddress
 import json
 
 from monitor import EvidenceError, FAULT, Monitor, STOP_PATH_UNVERIFIED, parse_hat_status
+from perf import INTERNAL_FLOORS, WARNING_MARGIN
 
 PRODUCTION_MQTT = "mqtts://te9acc16.ala.us-east-1.emqxsl.com"
 NETWORK_EVENTS = ("wifi_connected", "mqtt_connected", "cloud_ok")
@@ -76,6 +77,8 @@ class ProductionMonitor:
         # Ever seen this boot, for naming what readiness lacked.
         self.seen = set()
         self.menu_seen = self.menu_last = False
+        # Internal RAM lows across the heartbeats, where the released image reports them.
+        self.ram = None
 
     @property
     def wifi(self):
@@ -115,6 +118,34 @@ class ProductionMonitor:
 
     def product_missing(self):
         return []
+
+    def note_ram(self, record):
+        free, largest = record.get("ram_free"), record.get("ram_largest")
+        if type(free) is not int or type(largest) is not int or free <= 0 or not 0 <= largest <= free:
+            return
+        ram = self.ram = self.ram or dict(samples=0, free_min=free, largest_min=largest, fragmentation=0.0)
+        ram["samples"] += 1
+        ram["free_min"] = min(ram["free_min"], free)
+        ram["largest_min"] = min(ram["largest_min"], largest)
+        ram["fragmentation"] = max(ram["fragmentation"], 100.0 * (1 - largest / free))
+
+    def memory(self):
+        """Internal RAM lows of this observation and how they sit against the rig's floors.
+
+        Recorded with the result; it never changes one. None when the image reports no RAM.
+        """
+        if not self.ram:
+            return None
+        findings = []
+        for key, name in (("free", "free internal RAM"), ("largest", "largest free internal block")):
+            value, floor = self.ram[key + "_min"], INTERNAL_FLOORS[key]
+            if value < floor:
+                findings.append({"level": "red", "message": f"Lowest {name} {value} B, below the {floor} B floor"})
+            elif value < floor * WARNING_MARGIN:
+                findings.append({"level": "warning", "message": f"Lowest {name} {value} B, close to the {floor} B floor"})
+        return {"samples": self.ram["samples"], "internalFreeMin": self.ram["free_min"],
+                "internalLargestMin": self.ram["largest_min"],
+                "fragmentationPeakPercent": round(self.ram["fragmentation"], 1), "findings": findings}
 
     def console(self, line):
         """Product checks on other console records after boot."""
@@ -204,6 +235,7 @@ class ProductionMonitor:
             self.last_uptime = uptime
             self.last_heartbeat = now
             self.heartbeats += 1
+            self.note_ram(record)
             age = record.get("menu_age_ms")
             menu_ready = record.get("main_menu") is True and type(age) is int and 0 <= age <= 20000
             self.menu_seen |= menu_ready
