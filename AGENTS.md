@@ -412,9 +412,9 @@ Persistent storage with mutex protection. Namespaces: `lockbox`, `session`, `mqt
 | Library                          | Purpose                    |
 |----------------------------------|----------------------------|
 | RadBLE (git, pinned commit)      | RAD BLE service            |
-| NimBLE-Arduino 2.4.0             | BLE stack                  |
-| Adafruit GFX 1.12.6              | Graphics primitives        |
-| Adafruit ST7735/ST7789 1.11.0    | TFT display driver         |
+| NimBLE-Arduino 2.6.0             | BLE stack                  |
+| Adafruit GFX 1.13.0              | Graphics primitives        |
+| Adafruit ST7735/ST7789 1.12.0    | TFT display driver         |
 | Adafruit BusIO 1.17.4            | I2C/SPI abstraction        |
 | Adafruit INA219 1.2.3            | Current sensor             |
 | QRCode 0.0.1                     | QR code generation         |
@@ -424,7 +424,7 @@ Persistent storage with mutex protection. Namespaces: `lockbox`, `session`, `mqt
 | WiFiManager (git, pinned commit) | WiFi config portal         |
 | ArduinoFake 0.4.0                | Test mocking (test only)   |
 
-The platform is `espressif32@6.12.0` (Arduino core 2.x on ESP-IDF 4.4.7). ESP-IDF 4.4 is past Espressif's end of support, so SDK fixes reach this firmware only as backports in `software/scripts/patch_sdk_security.py`.
+The platform is `espressif32@6.13.0` (Arduino core 2.0.17 on ESP-IDF 4.4.7). ESP-IDF 4.4 is past Espressif's end of support, so SDK fixes reach this firmware only as backports in `software/scripts/patch_sdk_security.py`.
 
 ## Testing
 
