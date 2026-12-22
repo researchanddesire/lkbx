@@ -1,0 +1,50 @@
+#pragma once
+
+#include <string_view>
+
+namespace lockbox::security {
+
+// Whether a Bluetooth client may change the box: lock or unlock it, start,
+// apply or clear a session, start or end a break, press its buttons, turn its
+// dial, move it between pages, write its settings or ask it to update.
+//
+// Staging and production builds take none of these requests: their RAD BLE
+// service answers reads only, and the legacy characteristic takes nothing but
+// Wi-Fi setup on the welcome page (LegacyBleInput.h). Development builds keep
+// the control surface for bench work. Open it on other builds only together
+// with client authentication.
+#if defined(VERSIONDEV)
+inline constexpr bool kBleControlEnabled = true;
+#else
+inline constexpr bool kBleControlEnabled = false;
+#endif
+
+// Whether Bluetooth clients must pair with the box (rad-ble
+// Security::Paired). A phone or computer pairs by typing the six-digit code
+// the box shows on its Bluetooth Pairing page (Settings), or on the welcome
+// page during first setup; until then it can read only the protocol info and
+// the device name. Staging and production builds require it. Development
+// builds stay open for bench tools that cannot type a code, unless they are
+// built with LKBX_BLE_REQUIRE_PAIRING to try the pairing pages.
+#if !defined(VERSIONDEV) || defined(LKBX_BLE_REQUIRE_PAIRING)
+#define LKBX_BLE_PAIRING 1
+#else
+#define LKBX_BLE_PAIRING 0
+#endif
+inline constexpr bool kBlePairingRequired = LKBX_BLE_PAIRING != 0;
+
+// RAD BLE operations that reach the product's command handler and change
+// nothing on the box.
+constexpr bool bleOperationOnlyReads(std::string_view operation) {
+    return operation == "sensor.read" || operation == "setting.read";
+}
+
+// Whether the product's command handler may act on a RAD BLE operation.
+// Everything that is not a read is refused unless this build takes Bluetooth
+// control.
+constexpr bool bleOperationAllowed(std::string_view operation,
+                                   bool controlEnabled = kBleControlEnabled) {
+    return controlEnabled || bleOperationOnlyReads(operation);
+}
+
+}  // namespace lockbox::security

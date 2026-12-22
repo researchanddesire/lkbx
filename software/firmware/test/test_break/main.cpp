@@ -245,6 +245,14 @@ void test_preflight_not_enabled_wins_over_keyholder_only(void) {
         evaluateBreakPreflight(false, true, 0, 0, 0, 1000));
 }
 
+void test_missing_break_flag_grants_no_break(void) {
+    // A session stored without its isBreak flag never lets the wearer start a
+    // break the keyholder did not grant.
+    TEST_ASSERT_FALSE(kBreakAllowedWhenUnset);
+    TEST_ASSERT_EQUAL(BreakPreflight::NOT_ENABLED,
+        evaluateBreakPreflight(kBreakAllowedWhenUnset, false, 0, 0, 0, 1000));
+}
+
 int runUnityTests(void) {
     UNITY_BEGIN();
     RUN_TEST(test_first_break_waits_one_regularity_period);
@@ -279,6 +287,7 @@ int runUnityTests(void) {
     RUN_TEST(test_preflight_too_soon_inside_interval);
     RUN_TEST(test_preflight_refuses_wearer_when_keyholder_only);
     RUN_TEST(test_preflight_not_enabled_wins_over_keyholder_only);
+    RUN_TEST(test_missing_break_flag_grants_no_break);
     return UNITY_END();
 }
 

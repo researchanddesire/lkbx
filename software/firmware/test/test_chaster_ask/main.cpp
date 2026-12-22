@@ -27,6 +27,7 @@ struct Context {
     int unlocks = 0;        // the motor opened to end the session
     int paddleOpens = 0;    // the motor opened for a break or an offer
     int breakTimers = 0;
+    int breaksLogged = 0;  // breaks handed to the Bluetooth event log
     int reports = 0;
     int asks = 0;
     int askingPages = 0;
@@ -52,6 +53,7 @@ struct Fixture {
         auto startChasterAsk = [](Context& c) { ++c.asks; };
         auto drawAskAnswer = [](Context& c) { ++c.answerPages; };
         auto startBreakTimer = [](Context& c) { ++c.breakTimers; };
+        auto logBreakStarted = [](Context& c) { ++c.breaksLogged; };
         auto clearLockedReport = [](Context&) {};
         auto sendMessage = [](const char*) {
             return [](Context& c) { ++c.reports; };
@@ -276,10 +278,12 @@ void test_granted_break_opens_and_reports_once() {
     TEST_ASSERT_TRUE(machine.is("locked.break"_s));
     TEST_ASSERT_EQUAL_INT(1, c.paddleOpens);
     TEST_ASSERT_EQUAL_INT(1, c.breakTimers);
+    TEST_ASSERT_EQUAL_INT(1, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
     // The dashboard's own push of the same break changes nothing.
     TEST_ASSERT_FALSE(machine.process_event(Break{}));
     TEST_ASSERT_EQUAL_INT(1, c.paddleOpens);
+    TEST_ASSERT_EQUAL_INT(1, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
 }
 
@@ -295,6 +299,7 @@ void test_refused_or_unanswered_break_never_opens() {
     TEST_ASSERT_TRUE(machine.is("lockMenu"_s));
     TEST_ASSERT_EQUAL_INT(0, c.paddleOpens);
     TEST_ASSERT_EQUAL_INT(0, c.breakTimers);
+    TEST_ASSERT_EQUAL_INT(0, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(0, c.reports);
 }
 
@@ -308,6 +313,7 @@ template <class State> void assertDashboardBreakOpensFrom(State state) {
     TEST_ASSERT_TRUE(machine.is("locked.break"_s));
     TEST_ASSERT_EQUAL_INT(1, c.paddleOpens);
     TEST_ASSERT_EQUAL_INT(1, c.breakTimers);
+    TEST_ASSERT_EQUAL_INT(1, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
     TEST_ASSERT_EQUAL_INT(0, c.unlocks);
 }
@@ -469,12 +475,107 @@ void test_reason_is_bounded_and_cleaned() {
     TEST_ASSERT_EQUAL_STRING("Tasks pending", cleaned.reason);
 }
 
+// rad-app#3436: the fonts draw only ASCII, and the dashboard ends a reason it
+// cut at 90 characters with "…". The reason is made printable before it is
+// bounded, so the cut reason fits whole and ends in "...".
+void test_reason_is_made_printable() {
+    const AskAnswer cut = classify(
+        200,
+        R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"refused","reason":"Your keyholder has paused hygiene openings until the task you submitted this morning has\u2026"})",
+        kSession, AskAction::BREAK);
+    TEST_ASSERT_TRUE(cut.outcome == AskOutcome::REFUSED);
+    TEST_ASSERT_EQUAL_STRING(
+        "Your keyholder has paused hygiene openings until the task you "
+        "submitted this morning has...",
+        cut.reason);
+
+    const AskAnswer dash = classify(
+        200,
+        R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"refused","reason":"A break has already been requested \u2014 waiting for the device."})",
+        kSession, AskAction::BREAK);
+    TEST_ASSERT_EQUAL_STRING(
+        "A break has already been requested - waiting for the device.",
+        dash.reason);
+
+    // A 90-character reason of two-byte letters is 180 bytes, more than the
+    // page's buffer; folded first, it fits whole.
+    std::string accented;
+    for (int i = 0; i < 89; i++) accented += "\u00e9";
+    const AskAnswer wide = classify(
+        200,
+        (R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"unlock","allowed":false,"code":"refused","reason":")" +
+         accented + R"(\u2026"})")
+            .c_str(),
+        kSession, AskAction::UNLOCK);
+    TEST_ASSERT_EQUAL_STRING((std::string(89, 'e') + "...").c_str(),
+                             wide.reason);
+}
+
 void test_chaster_unreachable_is_no_answer_not_a_refusal() {
     const AskAnswer unavailable = classify(
         200,
         R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"unlock","allowed":false,"code":"unavailable","reason":"Chaster could not be reached."})",
         kSession, AskAction::UNLOCK);
     TEST_ASSERT_TRUE(unavailable.outcome == AskOutcome::UNANSWERED);
+    // The page says Chaster could not be reached, not that the box could not
+    // ask (rad-app#3438).
+    TEST_ASSERT_TRUE(unavailable.chasterUnavailable);
+}
+
+void test_only_the_unavailable_answer_says_chaster_was_unreachable() {
+    // No answer at all: the box may be offline.
+    TEST_ASSERT_FALSE(classify(503, R"({"error":"unavailable"})", kSession,
+                               AskAction::UNLOCK)
+                          .chasterUnavailable);
+    TEST_ASSERT_FALSE(
+        classify(
+            200,
+            R"({"ok":true,"sessionId":"someone-else","action":"unlock","allowed":false,"code":"unavailable"})",
+            kSession, AskAction::UNLOCK)
+            .chasterUnavailable);
+    TEST_ASSERT_FALSE(
+        classify(
+            200,
+            R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"refused","reason":"No."})",
+            kSession, AskAction::BREAK)
+            .chasterUnavailable);
+    TEST_ASSERT_FALSE(
+        classify(
+            200,
+            R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"unlock","allowed":false,"code":"no_session"})",
+            kSession, AskAction::UNLOCK)
+            .chasterUnavailable);
+    const AskAnswer forBreak = classify(
+        200,
+        R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"unavailable","reason":"Chaster could not be reached."})",
+        kSession, AskAction::BREAK);
+    TEST_ASSERT_TRUE(forBreak.outcome == AskOutcome::UNANSWERED);
+    TEST_ASSERT_TRUE(forBreak.chasterUnavailable);
+}
+
+// rad-app#3438: the answer page tells apart what the dashboard said. Only the
+// outcome decides what opens; the page only words it.
+void test_the_answer_page_follows_what_the_dashboard_said() {
+    for (const AskAction action : {AskAction::BREAK, AskAction::UNLOCK}) {
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::UNANSWERED, true, action,
+                                       true) ==
+                         AskAnswerPage::CHASTER_UNAVAILABLE);
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::UNANSWERED, false, action,
+                                       true) == AskAnswerPage::NO_ANSWER);
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::STALE_SESSION, false,
+                                       action, true) ==
+                         AskAnswerPage::CHECKING);
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::REFUSED, false, action,
+                                       true) == AskAnswerPage::REFUSED);
+    }
+    // The dashboard's own end time refuses an unlock of a session Chaster
+    // does not control; a break is still Chaster's refusal.
+    TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::REFUSED, false,
+                                   AskAction::UNLOCK, false) ==
+                     AskAnswerPage::STILL_LOCKED);
+    TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::REFUSED, false,
+                                   AskAction::BREAK, false) ==
+                     AskAnswerPage::REFUSED);
 }
 
 void test_unknown_session_rereads_the_state() {
@@ -719,8 +820,11 @@ int main() {
     RUN_TEST(test_anything_but_a_complete_answer_is_no_answer);
     RUN_TEST(test_refusal_carries_chasters_reason);
     RUN_TEST(test_reason_is_bounded_and_cleaned);
+    RUN_TEST(test_reason_is_made_printable);
     RUN_TEST(test_chaster_unreachable_is_no_answer_not_a_refusal);
     RUN_TEST(test_unknown_session_rereads_the_state);
+    RUN_TEST(test_only_the_unavailable_answer_says_chaster_was_unreachable);
+    RUN_TEST(test_the_answer_page_follows_what_the_dashboard_said);
     RUN_TEST(test_chaster_flag_follows_the_dashboard);
     RUN_TEST(test_chaster_flag_is_read_only_from_a_boolean);
     RUN_TEST(test_either_ask_field_makes_the_box_ask);

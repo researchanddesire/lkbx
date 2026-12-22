@@ -48,6 +48,45 @@ bool install(const firmware::Artifact& input) {
     if (!result) assert(!error.isEmpty());
     return result;
 }
+// An offer whose one required image is the synthetic "abc" application.
+firmware::Decision offer() {
+    firmware::Decision decision;
+    decision.shouldUpdate = true;
+    decision.artifacts[0] = artifact();
+    decision.artifacts[0].role = "application";
+    decision.artifacts[0].installOrder = 1;
+    decision.artifactCount = 1;
+    return decision;
+}
+bool installOffer(const firmware::Decision& decision, const std::string& signedSha) {
+    String error;
+    const bool result = firmware::installSignedApplication(decision, signedSha, error);
+    if (!result) assert(!error.isEmpty());
+    return result;
+}
+void checkSignedInstall() {
+    const std::string signedSha = artifact().sha256;
+    auto decision = offer();
+    assert(installOffer(decision, signedSha) && Update.finalizeCalls == 1 && http.closed == 1);
+    // Nothing is fetched or written unless the signed hash names the image.
+    for (const std::string& other : {std::string(), std::string(64, '0'), std::string("abc")}) {
+        decision = offer();
+        assert(!installOffer(decision, other) && http.closed == 0 && Update.beginCalls == 0);
+    }
+    decision = offer(); decision.artifacts[0].sha256[0] = '0';
+    assert(!installOffer(decision, signedSha) && http.closed == 0 && Update.beginCalls == 0);
+    // A required filesystem is not covered by the signature.
+    decision = offer();
+    decision.artifacts[1] = decision.artifacts[0];
+    decision.artifacts[1].role = "filesystem";
+    decision.artifacts[1].installOrder = 0;
+    decision.artifactCount = 2;
+    assert(!installOffer(decision, signedSha) && http.closed == 0 && Update.beginCalls == 0);
+    decision.artifacts[1].required = false;
+    assert(installOffer(decision, signedSha) && Update.finalizeCalls == 1 && Update.beginCalls == 1);
+    decision = offer(); decision.artifacts[0].required = false;
+    assert(!installOffer(decision, signedSha) && http.closed == 0 && Update.beginCalls == 0);
+}
 int main() {
     auto input = artifact();
     assert(install(input) && Update.finalizeCalls == 1 && Update.abortCalls == 0);
@@ -69,5 +108,6 @@ int main() {
     assert(!install(input) && Update.beginCalls == 0 && Update.finalizeCalls == 0);
     input = artifact(); Update.writeOk = false;
     assert(!install(input) && Update.finalizeCalls == 0 && Update.abortCalls == 1);
-    std::cout << "10 actual OTA stream verifier cases passed; real SHA-256, mocked transport/flash\n";
+    checkSignedInstall();
+    std::cout << "10 actual OTA stream verifier cases and 8 signed install cases passed; real SHA-256, mocked transport/flash\n";
 }

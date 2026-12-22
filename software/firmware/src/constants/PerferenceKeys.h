@@ -10,6 +10,9 @@ namespace Keys {
     constexpr char base[] = "lockbox";
     constexpr char session[] = "session";
     constexpr char identity[] = "identity";
+    // The Bluetooth event log (services/eventLog, lib/LockboxEventLog): its
+    // head under "head" and one u64 per event under "e00" to "e31".
+    constexpr char events[] = "events";
 
     namespace Identity {
         constexpr char secret[] = "secret";

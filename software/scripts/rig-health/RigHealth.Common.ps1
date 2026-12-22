@@ -4,6 +4,7 @@
 # Everything that decides (Get-NetworkVerdict, Select-RepairStep, Test-RebootAllowed,
 # Get-MemoryLevel, Get-DiskMode, Test-JanitorCandidate) is a pure function of its
 # arguments, so Test-RigHealth.ps1 exercises it without touching the machine.
+# Get-CheckoutWorkAtRisk reads a checkout's files and runs nothing.
 
 # Version 1 only: a watchdog must survive a missing key in a state or status file.
 Set-StrictMode -Version 1
@@ -441,4 +442,401 @@ function Test-JanitorCandidate {
     if (($AgeDays * 24) -lt $MinAgeHours) { return @{ ok = $false; reason = 'newer than the minimum age' } }
     if ($AgeDays -lt $LimitDays) { return @{ ok = $false; reason = 'within retention' } }
     return @{ ok = $true; reason = 'older than retention' }
+}
+
+# ------------------------------------------------------- reading a checkout
+#
+# Rules marked keepGitWork keep a checkout that may hold work that exists
+# nowhere else. The folders they cover are written by accounts that are not
+# administrators, and a repository's own files can name programs for git to
+# run, so the janitor (SYSTEM) never runs git or anything else there: it reads
+# the files under .git and compares them with the working tree. Whatever it
+# cannot read or does not understand keeps the folder.
+
+function Read-CheckoutText {
+    # A plain file as text, or $null when there is none. Throws on a link or
+    # anything else that is not a plain file.
+    param([string]$Path, [long]$MaxBytes = 64MB)
+    if (-not [IO.File]::Exists($Path)) { return $null }
+    if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) { throw "a link: $Path" }
+    if ((New-Object IO.FileInfo $Path).Length -gt $MaxBytes) { throw "too large: $Path" }
+    return [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+}
+
+function Get-CheckoutFiles {
+    # Every plain file below a directory inside .git, as @{ full; rel } with
+    # '/' in rel. Throws on a link.
+    param([string]$Directory)
+    $files = @()
+    if (-not [IO.Directory]::Exists($Directory)) { return $files }
+    $stack = New-Object System.Collections.Stack
+    $stack.Push(@{ full = $Directory; rel = '' })
+    while ($stack.Count -gt 0) {
+        $item = $stack.Pop()
+        foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($item.full)) {
+            $attributes = [IO.File]::GetAttributes($entry)
+            if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw "a link: $entry" }
+            $rel = [IO.Path]::GetFileName($entry)
+            if ($item.rel) { $rel = $item.rel + '/' + $rel }
+            if ($attributes -band [IO.FileAttributes]::Directory) { $stack.Push(@{ full = $entry; rel = $rel }) }
+            else { $files += @{ full = $entry; rel = $rel } }
+        }
+    }
+    return $files
+}
+
+function Get-CheckoutRefs {
+    # What the refs under .git say: local branches (name to commit id), HEAD,
+    # whether there is a stash, and every commit id a remote is known to have
+    # had (held or once held by a remote-tracking ref, or brought by the last
+    # fetch). Loose refs override packed ones.
+    param([string]$GitDir)
+    $refs = @{ heads = @{}; known = (New-Object 'System.Collections.Generic.HashSet[string]'); stash = $false; head = '' }
+    $id = '([0-9a-f]{40}|[0-9a-f]{64})'
+    $note = {
+        param([string]$Name, [string]$Commit)
+        $Commit = $Commit.ToLowerInvariant()
+        if ($Name -like 'refs/heads/*') { $refs.heads[$Name] = $Commit }
+        elseif ($Name -like 'refs/remotes/*') { [void]$refs.known.Add($Commit) }
+        elseif ($Name -eq 'refs/stash') { $refs.stash = $true }
+    }
+    $packed = Read-CheckoutText (Join-Path $GitDir 'packed-refs')
+    if ($packed) {
+        foreach ($line in ($packed -split "`n")) { if ($line -match "^$id (refs/\S+)\s*$") { & $note $Matches[2] $Matches[1] } }
+    }
+    foreach ($file in @(Get-CheckoutFiles (Join-Path $GitDir 'refs'))) {
+        if ($file.rel -like '*.lock') { throw 'a ref update was interrupted' }
+        $text = ([string](Read-CheckoutText $file.full)).Trim()
+        if ($text -match "^$id$") { & $note ('refs/' + $file.rel) $Matches[1] }
+        elseif (-not $text.StartsWith('ref: ')) { throw "unreadable ref refs/$($file.rel)" }
+    }
+    foreach ($file in @(Get-CheckoutFiles ([IO.Path]::Combine($GitDir, 'logs', 'refs', 'remotes')))) {
+        foreach ($line in ([string](Read-CheckoutText $file.full) -split "`n")) {
+            if ($line -match "^$id $id ") {
+                foreach ($commit in $Matches[1], $Matches[2]) { if ($commit -notmatch '^0+$') { [void]$refs.known.Add($commit.ToLowerInvariant()) } }
+            }
+        }
+    }
+    if (Test-Path -LiteralPath ([IO.Path]::Combine($GitDir, 'logs', 'refs', 'stash'))) { $refs.stash = $true }
+    $fetched = Read-CheckoutText (Join-Path $GitDir 'FETCH_HEAD')
+    if ($fetched) {
+        foreach ($line in ($fetched -split "`n")) { if ($line -match "^$id\t") { [void]$refs.known.Add($Matches[1].ToLowerInvariant()) } }
+    }
+    $head = Read-CheckoutText (Join-Path $GitDir 'HEAD')
+    if ($null -eq $head) { throw 'no HEAD' }
+    $refs.head = $head.Trim()
+    return $refs
+}
+
+function Read-BigEndian {
+    param([byte[]]$Bytes, [int]$At, [int]$Size = 4)
+    $value = [long]0
+    for ($k = 0; $k -lt $Size; $k++) { $value = $value * 256 + $Bytes[$At + $k] }
+    return $value
+}
+
+function Read-CheckoutIndex {
+    # Git's record of the tracked files (.git/index, versions 2 to 4): each
+    # entry's path, mode, size, modification time and flags, and whether its
+    # cached tree is whole. Staging a change breaks the cached tree until the
+    # next commit or checkout. Throws on anything else (a split or sparse
+    # index, a damaged file), so the caller keeps the folder.
+    param([string]$Path, [int]$HashBytes)
+    if ([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) { throw 'the index is a link' }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $end = $bytes.Length - $HashBytes
+    if ($end -lt 12 -or [Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ne 'DIRC') { throw 'not an index' }
+    $version = Read-BigEndian $bytes 4
+    $count = Read-BigEndian $bytes 8
+    if ($version -lt 2 -or $version -gt 4) { throw "index version $version" }
+    if ($count -gt $bytes.Length) { throw 'damaged index' }
+    $entries = New-Object 'System.Collections.Generic.List[object]'
+    $at = 12
+    $previous = New-Object byte[] 0
+    for ($i = 0; $i -lt $count; $i++) {
+        $start = $at
+        $flagsAt = $start + 40 + $HashBytes
+        if ($flagsAt + 2 -gt $end) { throw 'damaged index' }
+        $flags = Read-BigEndian $bytes $flagsAt 2
+        $nameAt = $flagsAt + 2
+        $extended = 0
+        if ($flags -band 0x4000) {
+            if ($version -lt 3) { throw 'damaged index' }
+            $extended = Read-BigEndian $bytes $nameAt 2
+            $nameAt += 2
+        }
+        $kept = 0
+        if ($version -eq 4) {
+            # Version 4 stores a path as how many bytes of the previous one to drop, then the rest.
+            $c = [int]$bytes[$nameAt]; $nameAt++
+            $drop = $c -band 127
+            while ($c -band 128) { $c = [int]$bytes[$nameAt]; $nameAt++; $drop = ($drop + 1) * 128 + ($c -band 127) }
+            if ($drop -gt $previous.Length) { throw 'damaged index' }
+            $kept = $previous.Length - $drop
+        }
+        if ($nameAt -ge $end) { throw 'damaged index' }
+        $stop = [Array]::IndexOf($bytes, [byte]0, $nameAt, $end - $nameAt)
+        if ($stop -lt 0) { throw 'damaged index' }
+        $name = New-Object byte[] ($kept + $stop - $nameAt)
+        [Array]::Copy($previous, 0, $name, 0, $kept)
+        [Array]::Copy($bytes, $nameAt, $name, $kept, $stop - $nameAt)
+        $previous = $name
+        if ($version -eq 4) { $at = $stop + 1 }
+        else { $at = $start + ((($nameAt - $start) + ($stop - $nameAt) + 8) -band -8) }
+        $entries.Add(@{
+            path = [Text.Encoding]::UTF8.GetString($name)
+            sec = Read-BigEndian $bytes ($start + 8); nsec = Read-BigEndian $bytes ($start + 12)
+            mode = Read-BigEndian $bytes ($start + 24); size = Read-BigEndian $bytes ($start + 36)
+            stage = ($flags -shr 12) -band 3
+            skipWorktree = [bool]($extended -band 0x4000); intentToAdd = [bool]($extended -band 0x2000)
+        })
+    }
+    $treeWhole = $false
+    while ($at + 8 -le $end) {
+        $signature = [Text.Encoding]::ASCII.GetString($bytes, $at, 4)
+        $data = $at + 8
+        $size = Read-BigEndian $bytes ($at + 4)
+        if ($data + $size -gt $end) { throw 'damaged index' }
+        if ($signature -ceq 'TREE' -and $size -gt 0) {
+            # The root comes first: an empty path, then "<entries> <subtrees>"; -1 entries once something was staged.
+            $line = [Array]::IndexOf($bytes, [byte]10, $data, $size)
+            $treeWhole = ($bytes[$data] -eq 0 -and $line -gt $data -and
+                [Text.Encoding]::ASCII.GetString($bytes, $data + 1, $line - $data - 1) -match '^\d+ \d+$')
+        } elseif ($signature -cmatch '^[a-z]') {
+            throw "index extension $signature"   # git itself must understand these (a split or sparse index)
+        }
+        $at = $data + $size
+    }
+    if ($at -ne $end) { throw 'damaged index' }
+    return @{ entries = $entries; treeWhole = $treeWhole }
+}
+
+function ConvertTo-IgnoreRule {
+    # One line of a .gitignore file as @{ regex; negate; dirOnly; anchored },
+    # or $null for a blank line or a comment. Matching is case-sensitive. A
+    # pattern this cannot translate ignores nothing, or re-includes everything
+    # when it is negated, so a doubt counts a file as work.
+    param([string]$Line)
+    $text = $Line.TrimEnd("`r")
+    while ($text.EndsWith(' ') -and -not $text.EndsWith('\ ')) { $text = $text.Substring(0, $text.Length - 1) }
+    if (-not $text -or $text.StartsWith('#')) { return $null }
+    $rule = @{ negate = $false; dirOnly = $false; anchored = $false; regex = $null }
+    if ($text.StartsWith('!')) { $rule.negate = $true; $text = $text.Substring(1) }
+    if ($text.EndsWith('/')) { $rule.dirOnly = $true; $text = $text.Substring(0, $text.Length - 1) }
+    $rule.anchored = $text.Contains('/')
+    if ($text.StartsWith('/')) { $text = $text.Substring(1) }
+    $pattern = ConvertFrom-GitWildcard $text
+    if ($pattern) { try { $rule.regex = New-Object regex ($pattern, [Text.RegularExpressions.RegexOptions]::CultureInvariant) } catch { $rule.regex = $null } }
+    if ($null -eq $rule.regex) {
+        if (-not $rule.negate -or -not $text) { return $null }
+        $rule.regex = New-Object regex '^'
+        $rule.dirOnly = $false
+    }
+    return $rule
+}
+
+function ConvertFrom-GitWildcard {
+    # A gitignore pattern as an anchored regular expression over '/'-separated
+    # paths, or $null when it uses what this does not translate.
+    param([string]$Pattern)
+    if (-not $Pattern) { return $null }
+    $out = New-Object Text.StringBuilder '^'
+    $n = $Pattern.Length
+    $i = 0
+    while ($i -lt $n) {
+        $c = $Pattern[$i]
+        if ($c -eq '*') {
+            $j = $i
+            while ($j -lt $n -and $Pattern[$j] -eq '*') { $j++ }
+            $wholeSegment = ($j - $i -ge 2) -and ($i -eq 0 -or $Pattern[$i - 1] -eq '/') -and ($j -eq $n -or $Pattern[$j] -eq '/')
+            if (-not $wholeSegment) { [void]$out.Append('[^/]*') }
+            elseif ($j -eq $n) { [void]$out.Append('.*') }
+            else { [void]$out.Append('(?:.*/)?'); $j++ }
+            $i = $j
+        } elseif ($c -eq '?') {
+            [void]$out.Append('[^/]'); $i++
+        } elseif ($c -eq '\') {
+            if ($i + 1 -ge $n) { return $null }
+            [void]$out.Append([regex]::Escape([string]$Pattern[$i + 1])); $i += 2
+        } elseif ($c -eq '[') {
+            $j = $i + 1
+            $negated = $false
+            if ($j -lt $n -and ($Pattern[$j] -eq '!' -or $Pattern[$j] -eq '^')) { $negated = $true; $j++ }
+            $set = New-Object Text.StringBuilder
+            $first = $true
+            $closed = $false
+            while ($j -lt $n) {
+                $ch = $Pattern[$j]
+                if ($ch -eq ']' -and -not $first) { $closed = $true; break }
+                $first = $false
+                if ($ch -eq '[' -and $j + 1 -lt $n -and $Pattern[$j + 1] -eq ':') { return $null }
+                if ($ch -eq '\') { $j++; if ($j -ge $n) { return $null }; $ch = $Pattern[$j] }
+                [void]$set.Append(('\u{0:X4}' -f [int][char]$ch))
+                if ($j + 2 -lt $n -and $Pattern[$j + 1] -eq '-' -and $Pattern[$j + 2] -ne ']') {
+                    if ($Pattern[$j + 2] -eq '\' -or $Pattern[$j + 2] -eq '[') { return $null }
+                    [void]$set.Append(('-\u{0:X4}' -f [int][char]$Pattern[$j + 2]))
+                    $j += 2
+                }
+                $j++
+            }
+            if (-not $closed) { return $null }
+            if ($negated) { [void]$out.Append('[^/' + $set.ToString() + ']') }
+            else { [void]$out.Append('(?!/)[' + $set.ToString() + ']') }
+            $i = $j + 1
+        } else {
+            [void]$out.Append([regex]::Escape([string]$c)); $i++
+        }
+    }
+    [void]$out.Append('$')
+    return $out.ToString()
+}
+
+function Test-CheckoutIgnored {
+    # Does git ignore this untracked path? Lists holds @{ base; rules }:
+    # .git/info/exclude first, then the .gitignore files from the top of the
+    # checkout down to the path's own directory. The deepest list with a
+    # matching pattern decides, and within it the last matching pattern.
+    param([object[]]$Lists, [string]$RelPath, [bool]$IsDirectory)
+    $name = $RelPath.Substring($RelPath.LastIndexOf('/') + 1)
+    for ($k = $Lists.Count - 1; $k -ge 0; $k--) {
+        $list = $Lists[$k]
+        $local = $RelPath
+        if ($list.base) { $local = $RelPath.Substring($list.base.Length + 1) }
+        for ($r = $list.rules.Count - 1; $r -ge 0; $r--) {
+            $rule = $list.rules[$r]
+            if ($rule.dirOnly -and -not $IsDirectory) { continue }
+            $subject = $name
+            if ($rule.anchored) { $subject = $local }
+            if ($rule.regex.IsMatch($subject)) { return (-not $rule.negate) }
+        }
+    }
+    return $false
+}
+
+function Read-IgnoreList {
+    param([string]$Path, [string]$Base)
+    $text = Read-CheckoutText $Path 1MB
+    if ($null -eq $text) { return $null }
+    $rules = @(foreach ($line in ($text -split "`n")) { ConvertTo-IgnoreRule $line })
+    return @{ base = $Base; rules = @($rules | Where-Object { $_ }) }
+}
+
+function Find-UntrackedFile {
+    # The first file of the working tree that the index does not list and no
+    # ignore rule covers, or ''. Links are not followed; an ignored directory
+    # is not entered, as git does not look into one either.
+    param([string]$Root, $Tracked, [object[]]$Lists)
+    $stack = New-Object System.Collections.Stack
+    $stack.Push(@{ full = $Root; rel = ''; lists = $Lists })
+    while ($stack.Count -gt 0) {
+        $item = $stack.Pop()
+        $lists = @($item.lists)
+        $own = Read-IgnoreList (Join-Path $item.full '.gitignore') $item.rel
+        if ($own) { $lists += $own }
+        foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($item.full)) {
+            $name = [IO.Path]::GetFileName($entry)
+            if (-not $item.rel -and $name -eq '.git') { continue }
+            $attributes = [IO.File]::GetAttributes($entry)
+            if ($attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            $rel = $name
+            if ($item.rel) { $rel = $item.rel + '/' + $name }
+            if ($attributes -band [IO.FileAttributes]::Directory) {
+                if (-not (Test-CheckoutIgnored -Lists $lists -RelPath $rel -IsDirectory $true)) { $stack.Push(@{ full = $entry; rel = $rel; lists = $lists }) }
+            } elseif (-not $Tracked.Contains($rel) -and -not (Test-CheckoutIgnored -Lists $lists -RelPath $rel -IsDirectory $false)) {
+                return $rel
+            }
+        }
+    }
+    return ''
+}
+
+function Get-CheckoutWorkAtRisk {
+    # Why a directory may hold work that exists nowhere else, or '' when it is
+    # no checkout or its files show a clean one whose commits a remote has.
+    # Reads files only and never runs anything. In order, a checkout is kept
+    # when:
+    #   - .git is not a plain directory (a file there points at a repository
+    #     elsewhere: a linked worktree or a submodule);
+    #   - a merge, rebase, cherry-pick, revert or bisect is in progress, a git
+    #     command was interrupted, or other worktrees or submodule
+    #     repositories hang off it;
+    #   - it holds a stash;
+    #   - a local branch, or a detached HEAD, is at a commit no remote is known
+    #     to have had (no remote-tracking ref holds or held it, and the last
+    #     fetch did not bring it), or HEAD names a branch without a commit;
+    #   - the index shows something staged (its cached tree is not whole) or
+    #     in conflict;
+    #   - a tracked file is missing, differs in size or modification time from
+    #     what the index recorded, or was written after the index;
+    #   - any other file is not ignored by the checkout's .gitignore files or
+    #     .git/info/exclude;
+    #   - anything of the above cannot be read or is not understood.
+    param([string]$Path)
+    $gitDir = Join-Path $Path '.git'
+    try {
+        if (-not ([IO.Directory]::Exists($gitDir) -or [IO.File]::Exists($gitDir))) { return '' }
+        $attributes = [IO.File]::GetAttributes($gitDir)
+        if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            return '.git is not a plain directory'
+        }
+        foreach ($name in 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-merge', 'rebase-apply', 'sequencer', 'index.lock') {
+            if (Test-Path -LiteralPath (Join-Path $gitDir $name)) { return "a git operation is unfinished ($name)" }
+        }
+        foreach ($name in 'worktrees', 'modules', 'reftable') {
+            if (Test-Path -LiteralPath (Join-Path $gitDir $name)) { return "other repositories or refs hang off it ($name)" }
+        }
+        $refs = Get-CheckoutRefs $gitDir
+        if ($refs.stash) { return 'holds a stash' }
+        foreach ($branch in @($refs.heads.Keys | Sort-Object)) {
+            if (-not $refs.known.Contains($refs.heads[$branch])) { return ('branch {0} has commits on no remote' -f $branch.Substring(11)) }
+        }
+        if ($refs.head.StartsWith('ref: ')) {
+            $target = $refs.head.Substring(5).Trim()
+            if (-not $refs.heads.ContainsKey($target)) { return 'HEAD names a branch without a commit' }
+            $headId = $refs.heads[$target]
+        } elseif ($refs.head -match '^([0-9a-f]{40}|[0-9a-f]{64})$') {
+            $headId = $refs.head.ToLowerInvariant()
+            if (-not $refs.known.Contains($headId)) { return 'HEAD is at a commit on no remote' }
+        } else {
+            return 'HEAD cannot be read'
+        }
+
+        $comparer = [StringComparer]::Ordinal
+        if ([IO.Path]::DirectorySeparatorChar -eq '\') { $comparer = [StringComparer]::OrdinalIgnoreCase }
+        $tracked = New-Object 'System.Collections.Generic.HashSet[string]' $comparer
+        $indexPath = Join-Path $gitDir 'index'
+        if ([IO.Directory]::Exists($indexPath)) { return 'the index cannot be read' }
+        if ([IO.File]::Exists($indexPath)) {
+            $index = Read-CheckoutIndex -Path $indexPath -HashBytes ($headId.Length / 2)
+            if (-not $index.treeWhole) { return 'the index shows staged changes' }
+            $indexWritten = [IO.File]::GetLastWriteTimeUtc($indexPath)
+            $epochTicks = (New-Object datetime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)).Ticks
+            foreach ($entry in $index.entries) {
+                if ($entry.stage -ne 0) { return 'a merge conflict is unresolved' }
+                if ($entry.intentToAdd) { return 'a new file is marked to be added' }
+                $type = $entry.mode -band 0xF000
+                if ($type -eq 0x4000) { return 'the index is sparse' }
+                if ($entry.path -match '(^|/)\.\.?(/|$)|^/|\\|:') { return 'the index names a path outside the checkout' }
+                [void]$tracked.Add($entry.path)
+                if ($entry.skipWorktree -or $type -eq 0xE000) { continue }   # not checked out, or a submodule (its files count as untracked)
+                $file = New-Object IO.FileInfo ([IO.Path]::Combine($Path, $entry.path))
+                if (-not $file.Exists) { return ('a tracked file is missing: {0}' -f $entry.path) }
+                $remainder = [long]0
+                $seconds = [Math]::DivRem($file.LastWriteTimeUtc.Ticks - $epochTicks, [long]10000000, [ref]$remainder)
+                if ($file.Length % [long]4294967296 -ne $entry.size -or $seconds -ne $entry.sec -or
+                    ($entry.nsec -ne 0 -and [Math]::Floor($entry.nsec / 100) -ne $remainder)) {
+                    return ('a tracked file changed: {0}' -f $entry.path)
+                }
+                if ($file.LastWriteTimeUtc -gt $indexWritten) { return ('a tracked file was written after the index: {0}' -f $entry.path) }
+            }
+        }
+        $lists = @()
+        $exclude = Read-IgnoreList ([IO.Path]::Combine($gitDir, 'info', 'exclude')) ''
+        if ($exclude) { $lists += $exclude }
+        $untracked = Find-UntrackedFile -Root $Path -Tracked $tracked -Lists $lists
+        if ($untracked) { return ('a file git does not track: {0}' -f $untracked) }
+        return ''
+    } catch {
+        return ('cannot be read: {0}' -f $_.Exception.Message)
+    }
 }

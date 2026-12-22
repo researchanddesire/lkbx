@@ -128,6 +128,11 @@ CONFIG_MBEDTLS_KEY_EXCHANGE_RSA_PSK=y
 # --- MQTT: tuned buffers, skip publish when disconnected ---
 CONFIG_MQTT_PROTOCOL_311=y
 CONFIG_MQTT_TRANSPORT_SSL=y
+# The broker is reached over mqtts:// on every profile (mqtt:// at most),
+# never over WebSocket. Built in, each WebSocket transport keeps a 1 KB buffer
+# and its own structures in internal RAM for as long as the client exists.
+CONFIG_MQTT_TRANSPORT_WEBSOCKET=n
+CONFIG_MQTT_TRANSPORT_WEBSOCKET_SECURE=n
 CONFIG_MQTT_SKIP_PUBLISH_IF_DISCONNECTED=y
 CONFIG_MQTT_USE_CUSTOM_CONFIG=y
 CONFIG_MQTT_BUFFER_SIZE=4096

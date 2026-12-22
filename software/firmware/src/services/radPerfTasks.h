@@ -26,6 +26,8 @@
 #include <nimconfig.h>
 #endif
 
+#include <RadBle.h>
+
 #include "radPerf.h"
 #include "tasks/TaskParams.h"
 
@@ -71,13 +73,11 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {Tasks::button.name, Tasks::button.stackSize},
     {Tasks::idle.name, Tasks::idle.stackSize},
     {Tasks::activityLog.name, Tasks::activityLog.stackSize},
-    {Tasks::nimble.name, Tasks::nimble.stackSize},
     {Tasks::httpWorker.name, Tasks::httpWorker.stackSize},
-    {Tasks::headerBar.name, Tasks::headerBar.stackSize},
-    {Tasks::hourlyWeb.name, Tasks::hourlyWeb.stackSize},
     {"serialIdentity", radPerfStack::serialIdentity},
     {"radHil", radPerfStack::radHil},
     {"mqtt_task", radPerfStack::mqttClient},
+    {"rad-ble-v1", radble::DEFAULT_TASK_STACK_BYTES},
 
     // Page tasks: each lives while its page is shown.
     {Tasks::drawMenu.name, Tasks::drawMenu.stackSize},
@@ -97,6 +97,7 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {Tasks::checkWifi.name, Tasks::checkWifi.stackSize},
     {Tasks::wifiConnect.name, Tasks::wifiConnect.stackSize},
     {Tasks::checkUpdates.name, Tasks::checkUpdates.stackSize},
+    {Tasks::updateCheck.name, Tasks::updateCheck.stackSize},
     {Tasks::syncClock.name, Tasks::syncClock.stackSize},
     {Tasks::mqttConnect.name, Tasks::mqttConnect.stackSize},
     {Tasks::mqttHello.name, Tasks::mqttHello.stackSize},
@@ -104,7 +105,6 @@ inline constexpr RadPerfTask radPerfTasks[] = {
     {Tasks::pairingPoll.name, Tasks::pairingPoll.stackSize},
     {Tasks::syncLockState.name, Tasks::syncLockState.stackSize},
     {Tasks::update.name, Tasks::update.stackSize},
-    {Tasks::taskMonitor.name, Tasks::taskMonitor.stackSize},  // MEMORY_LOGGING
     {"rad-net-ota", radPerfStack::bleRequest},
     {"rad-restart", radPerfStack::bleRequest},
 

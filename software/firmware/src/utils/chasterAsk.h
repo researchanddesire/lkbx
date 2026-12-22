@@ -7,6 +7,7 @@
 
 #include "breakTiming.h"
 #include "freezeState.h"
+#include "printableText.h"
 
 // While Chaster controls a session, Chaster decides when the box may open. The
 // box therefore asks the dashboard before it opens for a break or unlocks at
@@ -142,6 +143,10 @@ constexpr size_t kAskReasonBytes = 96;
 
 struct AskAnswer {
     AskOutcome outcome = AskOutcome::UNANSWERED;
+    // The dashboard answered, and could not ask Chaster (`unavailable`). The
+    // outcome stays UNANSWERED, so the box does what it does with no answer;
+    // only the page says who could not be reached (rad-app#3438).
+    bool chasterUnavailable = false;
     char reason[kAskReasonBytes] = "";
 };
 
@@ -172,11 +177,14 @@ inline AskAnswer classifyAskAnswer(int httpStatus, const TJsonObject& body,
         return answer;
     }
 
+    // The page fonts draw only printable ASCII: the dashboard's "…" at the
+    // end of a cut reason becomes "...", before the reason is bounded, so a
+    // reason the dashboard cut to 90 characters fits whole.
     const auto reason = body[chasterAsk::kReason];
-    copyBoundedString(answer.reason, sizeof(answer.reason),
-                      reason.template is<const char*>()
-                          ? reason.template as<const char*>()
-                          : nullptr);
+    printableText::copy(answer.reason, sizeof(answer.reason),
+                        reason.template is<const char*>()
+                            ? reason.template as<const char*>()
+                            : nullptr);
 
     if (allowed.template as<bool>()) {
         answer.outcome = AskOutcome::GRANTED;
@@ -190,10 +198,44 @@ inline AskAnswer classifyAskAnswer(int httpStatus, const TJsonObject& body,
         answer.outcome = AskOutcome::STALE_SESSION;
     } else if (strcmp(codeText, chasterAsk::kCodeUnavailable) == 0) {
         answer.outcome = AskOutcome::UNANSWERED;
+        answer.chasterUnavailable = true;
     } else {
         answer.outcome = AskOutcome::REFUSED;
     }
     return answer;
+}
+
+// The page an answer that did not open the box leads to (LKBX::drawAskAnswer).
+// It only words what already happened: the outcome alone decides what opens.
+enum class AskAnswerPage : uint8_t {
+    REFUSED,              // Chaster said no: its reason
+    STILL_LOCKED,         // the dashboard's own end time has not passed
+    CHASTER_UNAVAILABLE,  // the dashboard answered; Chaster could not be asked
+    CHECKING,             // the dashboard holds no such session: state is read
+    NO_ANSWER,            // nobody answered: no Wi-Fi, a timeout, a bad body
+};
+
+inline AskAnswerPage askAnswerPage(AskOutcome outcome, bool chasterUnavailable,
+                                   AskAction action, bool chasterSession) {
+    switch (outcome) {
+        case AskOutcome::REFUSED:
+            // An unlock of a session Chaster does not control was refused by
+            // the dashboard's own end time: time was added that the box had
+            // not heard of.
+            return action == AskAction::UNLOCK && !chasterSession
+                       ? AskAnswerPage::STILL_LOCKED
+                       : AskAnswerPage::REFUSED;
+        case AskOutcome::STALE_SESSION:
+            // The state read that follows replaces the page once it answers.
+            return AskAnswerPage::CHECKING;
+        case AskOutcome::UNANSWERED:
+            return chasterUnavailable ? AskAnswerPage::CHASTER_UNAVAILABLE
+                                      : AskAnswerPage::NO_ANSWER;
+        case AskOutcome::GRANTED:
+        default:
+            // A granted answer opens instead of drawing a page.
+            return AskAnswerPage::NO_ANSWER;
+    }
 }
 
 // What a granted unlock does when the answer lands. The question may have been

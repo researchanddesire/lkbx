@@ -8,6 +8,7 @@
 #include "constants/dashboard.h"
 #include "services/deviceKeyProvisioning.h"
 #include "services/http_worker.h"
+#include "services/idle.h"
 #include "services/mqtt.h"
 #include "services/ntp.h"
 #include "services/rad_ble.h"
@@ -50,6 +51,8 @@ namespace {
     // unchanged session comes back as NONE/TIMER_META and emits nothing, so a
     // flapping link can never replay the locking sequence.
     void applyReconciledEffect(LKBX *plkbx, SyncEffect effect) {
+        // The dashboard's state (services/eventLog).
+        eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
         switch (effect) {
             case SyncEffect::OFFER:
                 plkbx->sm->process_event(LockOffered{});
@@ -143,15 +146,13 @@ void LKBX::runWifiConnection(LKBX *plkbx) {
              WiFi.localIP().toString().c_str());
 
     // Obtain authenticated time before cloud state synchronization. A rejected
-    // time request leaves the application clock unchanged.
-    if (!isTimeSynced) {
-        updateTime();
-    }
+    // time request leaves the application clock unchanged. The time comes from
+    // the health check itself, so once it is in, the check is done: asking
+    // again took a second secure connection, about two seconds of every boot.
+    int responseCode = !isTimeSynced && updateTime() ? 200 : -1;
 
-    String healthUrl = String(RAD_SERVER) + Str::Api::HEALTH_CHECK;
-    int responseCode = -1;
-
-    for (int attempt = 0; attempt < 10; attempt++) {
+    const String healthUrl = String(RAD_SERVER) + Str::Api::HEALTH_CHECK;
+    for (int attempt = 0; attempt < 10 && responseCode != 200; attempt++) {
         responseCode = get(healthUrl, nullptr);
         if (responseCode == 200) {
             break;
@@ -267,10 +268,12 @@ void LKBX::startPairingCheckTask(void *pvParameters) {
 }
 
 // Onboarding pairing prompt — phase 2.
-// One persistent worker serves both QR states. It remains dormant elsewhere,
-// avoiding task-handle races when a prompt is exited/re-entered during HTTP.
-void LKBX::pollPairingTask(void *pvParameters) {
-    LKBX *plkbx = static_cast<LKBX *>(pvParameters);
+// One worker serves both QR states, and ends once neither is up. It used to
+// stay for good, so a box that had shown a pairing code held this 5 KB stack
+// until it restarted. A prompt entered again while the last request is still
+// out finds the worker running; one entered as it ends gets a new worker from
+// restorePairingPoll.
+void LKBX::runPairingPoll(LKBX *plkbx) {
     struct Prompt {
         LKBX* device;
         String lastVisible;
@@ -302,9 +305,39 @@ void LKBX::pollPairingTask(void *pvParameters) {
         }
     };
     Prompt prompt{plkbx, ""};
-    for (;;) {
+    while (prompt.active()) {
         pollPairingPrompt(prompt);
         vTaskDelay(1000 / portTICK_PERIOD_MS);
+    }
+}
+
+void LKBX::pollPairingTask(void *pvParameters) {
+    // The last code shown is a String of runPairingPoll's: vTaskDelete never
+    // returns, so nothing declared here would be freed.
+    runPairingPoll(static_cast<LKBX *>(pvParameters));
+    TaskHandles::pairingPoll = nullptr;
+    vTaskDelete(nullptr);
+}
+
+void LKBX::startPairingPoll() {
+    // A page being entered and restorePairingPoll can both get here.
+    std::lock_guard<std::mutex> lock(pairingPollStart);
+    if (TaskHandles::pairingPoll != nullptr) return;
+    ESP_LOGD(TASKDEBUG_TAG, "Creating pairing poll task");
+    startTaskWithRetry(pollPairingTask, Tasks::pairingPoll, this,
+                       &TaskHandles::pairingPoll);
+}
+
+// A pairing code on the screen needs its worker: it renews the code and sees
+// that the box has been paired. The page was entered as the worker of an
+// earlier visit was ending, or there was no memory for its stack. Called from
+// the activity log task.
+void LKBX::restorePairingPoll() {
+    const bool onPrompt =
+        sm->is("init.preflight.pairingPrompt"_s) || sm->is("pairing"_s);
+    if (pairingWatch.due(onPrompt, TaskHandles::pairingPoll != nullptr,
+                         millis())) {
+        startPairingPoll();
     }
 }
 
@@ -350,9 +383,15 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
     }
 
     bool offline = isOffline();
+    // The sign-in of this start has said that the box is paired: asking again
+    // took one more secure connection, over a second of every start. It is
+    // asked when that is not known, or when the box was not paired then (the
+    // wearer may have paired it on the pages since).
+    const bool signedInPaired =
+        plkbx->initPairingStatusKnown && !plkbx->initNeedsPairing;
     // The pairing endpoint can wait for a network route. Do not call it
     // before resuming a saved session when WiFi is unavailable.
-    bool paired = !offline && isPaired();
+    bool paired = !offline && (signedInPaired || isPaired());
     ESP_LOGI(SYNC_LOCK_STATE_TAG, "offline: %d, paired: %d", offline, paired);
 
     if (offline || !paired) {
@@ -367,6 +406,10 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
     SyncResult result = pullSession(&outcome);
     ESP_LOGI(SYNC_LOCK_STATE_TAG, "pullSession result: %d",
              static_cast<int>(result));
+    // What the dashboard's answer makes the box do is the dashboard's
+    // (services/eventLog); a failed or unchanged pull only carries on.
+    if (result != SyncResult::FAILED && result != SyncResult::NO_CHANGE)
+        eventLog::setTaskSource(eventLog::EventSource::cloud);
     switch (result) {
         case SyncResult::PENDING:
             plkbx->sm->process_event(LockOffered{});
@@ -416,6 +459,7 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
             break;
     }
 
+    eventLog::setTaskSource(eventLog::EventSource::unknown);
     bootHttpDone = true;
     vTaskDelete(nullptr);
 }
@@ -777,17 +821,88 @@ void LKBX::serviceStateRead() {
 }
 
 // update methods
+//
+// The Updating page asks the dashboard first, on a small stack, and takes the
+// install task's 26.5 KB only when a verified release is due. Before, the
+// install task did the asking too: from Settings > Update Device on a box
+// that is online, its stack either could not be found in one piece (R8, the
+// largest block was 9 KB) or left too little internal RAM for the secure
+// connection of the check, and the page ended on "Update Check Failed"
+// (rad-app#3489).
 void LKBX::startUpdate() {
+    if (firmwareUpdateIsStaged()) {
+        // The check at boot (or an earlier visit of this page) has staged a
+        // verified release: nothing is left to ask.
+        startUpdateInstall();
+        return;
+    }
+    if (TaskHandles::updateCheck != nullptr) {
+        // A check from an earlier visit of this page is still waiting for
+        // its answer. Its result ends this visit.
+        return;
+    }
+    if (!startTaskWithRetry(updateCheckTask, Tasks::updateCheck, this,
+                            &TaskHandles::updateCheck)) {
+        TaskHandles::updateCheck = nullptr;
+        ESP_LOGE(OTA_TAG,
+                 "Could not start the update check; carrying on without it");
+        updateCheck::record(updateCheck::Outcome::NOT_STARTED);
+        sm->process_event(Error{.error = ErrorT::UPDATE_CHECK_FAILED});
+    }
+}
+
+void LKBX::updateCheckTask(void *pvParameters) {
+    static_cast<LKBX *>(pvParameters)->runUpdateCheck();
+    // Includes the page the result led to, which is drawn on this stack.
+    ESP_LOGI(UPDATE_TAG,
+             "Update check ended: at least %u bytes of its %u-byte stack have "
+             "stayed free",
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+             static_cast<unsigned>(Tasks::updateCheck.stackSize));
+    TaskHandles::updateCheck = nullptr;
+    vTaskDelete(nullptr);
+}
+
+void LKBX::runUpdateCheck() {
+    const bool staged = checkDatabaseForUpdate();
+    switch (updateCheck::afterCheck(staged, updateCheck::last())) {
+        case updateCheck::Next::INSTALL:
+            // The install task gets its stack from the delay task, a moment
+            // from now: this task has ended by then and given its own back
+            // (utils/bootStep.h).
+            ESP_LOGI(UPDATE_TAG, "A verified update is due; starting it");
+            bootHandover.ask(bootStep::Step::UPDATE_INSTALL, millis());
+            break;
+        case updateCheck::Next::UP_TO_DATE:
+            // "You're up to date!" only for the dashboard's answer that no
+            // update is due (rad-app#3398).
+            ESP_LOGI(UPDATE_TAG, "No firmware update is due");
+            sm->process_event(Error{.error = ErrorT::NO_UPDATE_AVAILABLE});
+            break;
+        case updateCheck::Next::CHECK_FAILED:
+            ESP_LOGW(UPDATE_TAG,
+                     "The update check got no answer it can use");
+            sm->process_event(Error{.error = ErrorT::UPDATE_CHECK_FAILED});
+            break;
+    }
+}
+
+// The install task, for a release a check has staged. Called from the page's
+// entry (the boot check staged it) or by the delay task after the page's own
+// check.
+void LKBX::startUpdateInstall() {
     if (!startTaskWithRetry(updateTask, Tasks::update, this,
                             &TaskHandles::update)) {
         // The Updating page has no buttons, and a locked box can be sent here
         // (forceUpdate), so it must not wait for a task that does not exist.
-        // Leave through the "no update" page: any button returns home, which
-        // restores a lock. Restarting instead (as a failed install does) could
-        // loop on a forced update while memory stays short.
+        // Leave through the "could not start" page: Back returns home, which
+        // restores a lock, and Retry tries again. Restarting instead (as a
+        // failed install does) could loop on a forced update while memory
+        // stays short. It is not "up to date": nothing was installed.
         TaskHandles::update = nullptr;
         ESP_LOGE(OTA_TAG, "Could not start the update; carrying on without it");
-        sm->process_event(Error{.error = ErrorT::NO_UPDATE_AVAILABLE});
+        updateCheck::record(updateCheck::Outcome::NOT_STARTED);
+        sm->process_event(Error{.error = ErrorT::UPDATE_CHECK_FAILED});
     }
 }
 
@@ -798,9 +913,16 @@ void LKBX::updateTask(void *pvParameters) {
     // the install fails, the next boot can skip this exact automatic retry and
     // finish startup; a manual retry or a different release remains available.
     if (!prepareSoftwareUpdate()) {
-        ESP_LOGW(OTA_TAG, "No safe firmware update is ready to install");
+        // "You're up to date!" only for the dashboard's answer that no update
+        // is due; no answer, a refused offer or an update that could not start
+        // get the page that says the box could not check (rad-app#3398).
+        const updateCheck::Outcome outcome = updateCheck::last();
+        const bool upToDate = updateCheck::showsUpToDate(outcome);
+        ESP_LOGW(OTA_TAG, "No safe firmware update is ready to install (%s)",
+                 upToDate ? "none is due" : "the check failed");
         plkbx->sm->process_event(
-            Error{.error = ErrorT::NO_UPDATE_AVAILABLE});
+            Error{.error = upToDate ? ErrorT::NO_UPDATE_AVAILABLE
+                                    : ErrorT::UPDATE_CHECK_FAILED});
         vTaskDelete(nullptr);
         return;
     }
@@ -808,15 +930,19 @@ void LKBX::updateTask(void *pvParameters) {
     ESP_LOGI(OTA_TAG, "=== Pre-OTA cleanup (free heap: %lu) ===",
              (unsigned long)esp_get_free_heap_size());
 
-    if (TaskHandles::hourlyWeb) {
-        vTaskDelete(TaskHandles::hourlyWeb);
-        TaskHandles::hourlyWeb = nullptr;
-        ESP_LOGI(OTA_TAG, "Stopped hourlyWeb task");
-    }
-
     if (TaskHandles::mqttConnect) {
-        vTaskDelete(TaskHandles::mqttConnect);
-        TaskHandles::mqttConnect = nullptr;
+        // Not while it holds the settings or the display: nobody could take
+        // them any more (rad-app#3519).
+        const bool held = xSemaphoreTake(preferencesMutex,
+                                         pdMS_TO_TICKS(1000)) == pdTRUE;
+        {
+            DisplayFrame screen(frameDiag::Part::PAGE);
+            if (TaskHandles::mqttConnect) {
+                vTaskDelete(TaskHandles::mqttConnect);
+                TaskHandles::mqttConnect = nullptr;
+            }
+        }
+        if (held) xSemaphoreGive(preferencesMutex);
     }
     if (!stopHttpWorker()) {
         ESP_LOGW(OTA_TAG, "HTTP shutdown is still draining; deferring update");
@@ -832,28 +958,13 @@ void LKBX::updateTask(void *pvParameters) {
 
     if (NimBLEDevice::isInitialized()) {
         radBleServer.end();
-        if (TaskHandles::nimble) {
-            vTaskDelete(TaskHandles::nimble);
-            TaskHandles::nimble = nullptr;
-        }
         NimBLEDevice::deinit(true);
         ESP_LOGI(OTA_TAG, "Stopped NimBLE");
     }
 
-    if (TaskHandles::idle) {
-        vTaskDelete(TaskHandles::idle);
-        TaskHandles::idle = nullptr;
+    if (!stopIdleTask()) {
+        ESP_LOGW(OTA_TAG, "The idle task is still running; going on");
     }
-    if (TaskHandles::headerBar) {
-        vTaskDelete(TaskHandles::headerBar);
-        TaskHandles::headerBar = nullptr;
-    }
-#ifdef MEMORY_LOGGING
-    if (TaskHandles::taskMonitor) {
-        vTaskDelete(TaskHandles::taskMonitor);
-        TaskHandles::taskMonitor = nullptr;
-    }
-#endif
 
     vTaskDelay(100 / portTICK_PERIOD_MS);
     ESP_LOGI(OTA_TAG, "=== Post-cleanup (free heap: %lu) ===",

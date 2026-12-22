@@ -28,6 +28,6 @@ First boot auto-detects motor pin inversion and button swap; stored in NVS (`isM
 
 - **MQTT:** subscribe/publish on device MAC, QoS 2, TLS in production
 - **HTTP:** `{RAD_SERVER}/api/lockbox/...` for state sync
-- **BLE:** NimBLE until MQTT TLS connects
+- **BLE:** NimBLE, on from boot and kept beside MQTT on every build profile; it is released only for a Wi-Fi firmware update. Staging and production builds answer Bluetooth reads only (`sensor.read`, `setting.read`) and accept one legacy write, Wi-Fi setup on the welcome page; development builds keep the full control surface for bench work (`lib/LockboxSecurity/src/BleControlPolicy.h`)
 
 Configure `RAD_SERVER` and `MQTT_SERVER` in `platformio_private.ini`.

@@ -1,17 +1,28 @@
 #include "LKBX.h"
 
-#include <esp_heap_caps.h>
-#include <new>
-
 #include "LockboxDuration.h"
 
 #include "Fonts/FreeSans9pt7b.h"
-#include "services/radPerf.h"
-#include "ui/Animation.h"
-#include "utils/clearDisplay.h"
-#include "utils/memory.h"
+#include "utils/timerDialLabel.h"
 
-void drawArc(GFXcanvas16 *canvas, int rawSteps, int value, int min, int max) {
+namespace {
+
+// The dial with its label, in the middle of the page.
+constexpr int kDialSize = 128;
+constexpr int kDialLeft = Display::WIDTH / 2 - kDialSize / 2;
+constexpr int kDialTop =
+    Display::HEIGHT / 2 - kDialSize / 2 + Display::StatusbarHeight;
+
+// How often the dial is looked at. A turn is on the screen about this long
+// after the hand made it, and what is on the screen is what a press locks for.
+constexpr uint32_t kDialPollMs = 15;
+// The pause after a picture (LKBX.menu.cpp).
+constexpr uint32_t kAfterPictureMs = 5;
+
+}  // namespace
+
+static void drawArc(Adafruit_GFX &gfx, int rawSteps, int value, int min,
+                    int max) {
     const int RADIUS = 64;
     const int INNER_RADIUS = 54;
     const int CENTER_X = 64;
@@ -33,7 +44,8 @@ void drawArc(GFXcanvas16 *canvas, int rawSteps, int value, int min, int max) {
         int y2 = CENTER_Y - sin(angle) * RADIUS;
 
         uint16_t color = (i <= activeSteps) ? ST77XX_GREEN : Colors::bgGray900;
-        canvas->drawLine(x1, y1, x2, y2, color);
+        gfx.drawLine(kDialLeft + x1, kDialTop + y1, kDialLeft + x2,
+                     kDialTop + y2, color);
     }
 }
 
@@ -51,14 +63,17 @@ const int maxDays = maxHours + 30 - offsetDays;
 const int maxWeeks = maxDays + 8 - offsetWeeks;
 const int maxMonths = maxWeeks + 12 - offsetMonths;
 const int maxYears = maxMonths + 1000 - offsetYears;
-GFXcanvas16 *timerCanvas = nullptr;
 
-void drawTimerConfigTask(void *pvParameters) {
-    auto *lkbx = static_cast<LKBX *>(pvParameters);
-
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(lkbx->display);
-        xSemaphoreGive(displayMutex);
+// The timer page's work, until the page is left.
+static void runTimerConfig(LKBX *lkbx) {
+    // The title and hints at once, then the dial. The page this visit asked
+    // for (TimerPage::REDRAW) is then up, and the loop below only adds the
+    // dial to it. If the display was busy, the loop draws the whole page
+    // instead.
+    if (lkbx->drawTimerFrame()) {
+        LKBX::TimerPage expected = LKBX::TimerPage::REDRAW;
+        lkbx->timerPage.compare_exchange_strong(expected,
+                                                LKBX::TimerPage::DIAL);
     }
 
     auto isInCorrectState = [](LKBX *lkbx) { return lkbx->sm->is("timer"_s); };
@@ -71,35 +86,11 @@ void drawTimerConfigTask(void *pvParameters) {
     char durationString[24];
     strncpy(durationString, Str::Screen::TIMER_DEFAULT, sizeof(durationString));
 
-    // Wait for a contiguous block large enough for the 128x128 canvas buffer
-    // (128 * 128 * 2 = 32768 bytes) plus object overhead.
-    constexpr size_t canvasBytes = 128 * 128 * sizeof(uint16_t) + 256;
-    while (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < canvasBytes &&
-           isInCorrectState(lkbx)) {
-        printMemoryDiagnostics("drawTimerConfigTask");
-        vTaskDelay(100 / portTICK_PERIOD_MS);
-    }
-
-    if (isInCorrectState(lkbx)) {
-        timerCanvas = new (std::nothrow) GFXcanvas16(128, 128);
-    }
-
-    if (timerCanvas == nullptr || timerCanvas->getBuffer() == nullptr) {
-        ESP_LOGE(TIMER_TAG, "Failed to allocate timer canvas");
-        delete timerCanvas;
-        timerCanvas = nullptr;
-        // Say so instead of leaving a blank page. No duration was shown, so
-        // Lock is refused (LocalTimerTransitions.inc).
-        if (isInCorrectState(lkbx)) lkbx->drawTimerUnavailable();
-        TaskHandles::timerConfig = nullptr;
-        vTaskDelete(nullptr);
-        return;
-    }
-
     while (isInCorrectState(lkbx)) {
-        // If we're sleeping, don't draw anything (poll often for encoder wake).
+        // If we're sleeping, don't draw anything. The idle task watches the
+        // dial then, and turns the screen on again.
         if (idleState != IdleState::NOT_IDLE) {
-            vTaskDelay(100 / portTICK_PERIOD_MS);
+            vTaskDelay(pdMS_TO_TICKS(kDialPollMs));
             continue;
         }
 
@@ -107,26 +98,27 @@ void drawTimerConfigTask(void *pvParameters) {
             constrain(maxYears - lkbx->encoder.readEncoder(), 30, maxYears);
 
         // The page was entered again while this task was still running, or
-        // a notice was drawn over the dial: paint the whole page again. A
-        // notice stays up until the dial is turned.
+        // a notice was drawn over the dial: paint the whole page again, its
+        // title and hints included. A notice stays up until the dial is
+        // turned.
         const LKBX::TimerPage shown = lkbx->timerPage.load();
         const bool turned = encoderValue != lastEncoderValue;
         if (shown == LKBX::TimerPage::REDRAW ||
             (shown == LKBX::TimerPage::NOTICE && turned)) {
-            if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-                clearScreen(lkbx->display);
-                xSemaphoreGive(displayMutex);
+            if (!lkbx->drawTimerFrame()) {
+                // The display was busy: try again rather than leave the
+                // page without its title and hints.
+                vTaskDelay(pdMS_TO_TICKS(kDialPollMs));
+                continue;
             }
             lkbx->timerPage.store(LKBX::TimerPage::DIAL);
             isFirstRun = true;
         }
 
         if (!isFirstRun && !turned) {
-            vTaskDelay(250 / portTICK_PERIOD_MS);
+            vTaskDelay(pdMS_TO_TICKS(kDialPollMs));
             continue;
         }
-
-        timerCanvas->fillScreen(ST77XX_BLACK);
 
         // the first 120 ticks are in units of seconds,
         // the next 120 ticks are in units of minutes,
@@ -137,55 +129,48 @@ void drawTimerConfigTask(void *pvParameters) {
         // all the remaining ticks are in units of years.
         using lockbox::security::DurationUnit;
         using lockbox::security::durationMilliseconds;
-        bool validDuration = false;
+        int count = 0;
+        DurationUnit unit = DurationUnit::Seconds;
+        // The first and last tick of the unit the dial is in.
+        int first = 0;
+        int last = maxSeconds;
+        // The arc starts at 30 seconds, the shortest lock.
+        int arcFrom = 30;
         if (encoderValue < maxSeconds) {
-            validDuration = durationMilliseconds(encoderValue, DurationUnit::Seconds, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s", encoderValue, Str::Time::SUFFIX_SECONDS);
-
-            drawArc(timerCanvas, maxSeconds, encoderValue, 30, maxSeconds);
+            count = encoderValue;
         } else if (encoderValue < maxMinutes) {
-            validDuration = durationMilliseconds(encoderValue - maxSeconds + offsetMinutes,
-                                                 DurationUnit::Minutes, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxSeconds + offsetMinutes, Str::Time::SUFFIX_MINUTES);
-            drawArc(timerCanvas, maxMinutes - maxSeconds, encoderValue,
-                    maxSeconds, maxMinutes);
+            count = encoderValue - maxSeconds + offsetMinutes;
+            unit = DurationUnit::Minutes;
+            arcFrom = first = maxSeconds;
+            last = maxMinutes;
         } else if (encoderValue < maxHours) {
-            validDuration = durationMilliseconds(encoderValue - maxMinutes + offsetHours,
-                                                 DurationUnit::Hours, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxMinutes + offsetHours, Str::Time::SUFFIX_HOURS);
-            drawArc(timerCanvas, maxHours - maxMinutes, encoderValue,
-                    maxMinutes, maxHours);
+            count = encoderValue - maxMinutes + offsetHours;
+            unit = DurationUnit::Hours;
+            arcFrom = first = maxMinutes;
+            last = maxHours;
         } else if (encoderValue < maxDays) {
-            validDuration = durationMilliseconds(encoderValue - maxHours + offsetDays,
-                                                 DurationUnit::Days, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxHours + offsetDays, Str::Time::SUFFIX_DAYS);
-            drawArc(timerCanvas, maxDays - maxHours, encoderValue, maxHours,
-                    maxDays);
+            count = encoderValue - maxHours + offsetDays;
+            unit = DurationUnit::Days;
+            arcFrom = first = maxHours;
+            last = maxDays;
         } else if (encoderValue < maxWeeks) {
-            validDuration = durationMilliseconds(encoderValue - maxDays + offsetWeeks,
-                                                 DurationUnit::Weeks, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxDays + offsetWeeks, Str::Time::SUFFIX_WEEKS);
-            drawArc(timerCanvas, maxWeeks - maxDays, encoderValue, maxDays,
-                    maxWeeks);
+            count = encoderValue - maxDays + offsetWeeks;
+            unit = DurationUnit::Weeks;
+            arcFrom = first = maxDays;
+            last = maxWeeks;
         } else if (encoderValue < maxMonths) {
-            validDuration = durationMilliseconds(encoderValue - maxWeeks + offsetMonths,
-                                                 DurationUnit::Months, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxWeeks + offsetMonths, Str::Time::SUFFIX_MONTHS);
-            drawArc(timerCanvas, maxMonths - maxWeeks, encoderValue, maxWeeks,
-                    maxMonths);
+            count = encoderValue - maxWeeks + offsetMonths;
+            unit = DurationUnit::Months;
+            arcFrom = first = maxWeeks;
+            last = maxMonths;
         } else {
-            validDuration = durationMilliseconds(encoderValue - maxMonths + offsetYears,
-                                                 DurationUnit::Years, duration);
-            snprintf(durationString, sizeof(durationString), "%d%s",
-                     encoderValue - maxMonths + offsetYears, Str::Time::SUFFIX_YEARS);
-            drawArc(timerCanvas, maxYears - maxMonths, encoderValue, maxMonths,
-                    maxYears);
+            count = encoderValue - maxMonths + offsetYears;
+            unit = DurationUnit::Years;
+            arcFrom = first = maxMonths;
+            last = maxYears;
         }
+        const bool validDuration = durationMilliseconds(count, unit, duration);
+        timerDial::formatLabel(durationString, sizeof(durationString), count, unit);
 
         if (!validDuration) {
             ESP_LOGW(TIMER_TAG, "Rejected invalid timer duration");
@@ -193,30 +178,30 @@ void drawTimerConfigTask(void *pvParameters) {
             continue;
         }
 
-        int16_t x1, y1;
-        uint16_t w, h;
-
-        timerCanvas->setFont(&FreeSans9pt7b);
-        timerCanvas->getTextBounds(durationString, 0, 0, &x1, &y1, &w, &h);
-
-        int x = (128 - w) / 2;
-
-        timerCanvas->setCursor(x, 110);
-        timerCanvas->setTextColor(ST77XX_WHITE);
-        timerCanvas->println(durationString);
-
         {
-            // One dial frame for the Test Rig's frame count
-            // (services/radPerf.h): the wait for the display and the push.
-            RadPerfDraw draw;
-            if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-                ui::fastBlit(lkbx->display, Display::WIDTH / 2 - 64,
-                             Display::HEIGHT / 2 - 64 + Display::StatusbarHeight,
-                             timerCanvas->getBuffer(), 128, 128);
-                xSemaphoreGive(displayMutex);
-            } else {
-                draw.cancel();
+            DisplayFrame frame(frameDiag::Part::DIAL);
+            if (!frame) {
+                // The display was busy. The page still holds the duration it
+                // shows; the turn is drawn, and counts, on the next pass.
+                vTaskDelay(pdMS_TO_TICKS(kDialPollMs));
+                continue;
             }
+            // Looked at again with the display held: a dial must not land on
+            // the page that has replaced this one meanwhile.
+            if (!isInCorrectState(lkbx)) break;
+
+            Adafruit_GFX &gfx = lkbx->display;
+            gfx.fillRect(kDialLeft, kDialTop, kDialSize, kDialSize,
+                         ST77XX_BLACK);
+            drawArc(gfx, last - first, encoderValue, arcFrom, last);
+
+            int16_t x1, y1;
+            uint16_t w, h;
+            gfx.setFont(&FreeSans9pt7b);
+            gfx.setTextColor(ST77XX_WHITE);
+            gfx.getTextBounds(durationString, 0, 0, &x1, &y1, &w, &h);
+            gfx.setCursor(kDialLeft + (kDialSize - w) / 2, kDialTop + 110);
+            gfx.print(durationString);
         }
 
         lkbx->duration = duration;
@@ -224,11 +209,12 @@ void drawTimerConfigTask(void *pvParameters) {
         lastEncoderValue = encoderValue;
         isFirstRun = false;
 
-        vTaskDelay(100 / portTICK_PERIOD_MS);
+        vTaskDelay(pdMS_TO_TICKS(kAfterPictureMs));
     }
+}
 
-    delete timerCanvas;
-    timerCanvas = nullptr;
+static void drawTimerConfigTask(void *pvParameters) {
+    runTimerConfig(static_cast<LKBX *>(pvParameters));
 
     TaskHandles::timerConfig = nullptr;
     vTaskDelete(nullptr);

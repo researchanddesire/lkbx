@@ -36,6 +36,26 @@ inline int64_t breakTimeRemaining(uint64_t breakStart, uint64_t breakMax,
            static_cast<int64_t>(now);
 }
 
+// What one tick of the break page does once the break's time is up. The
+// missed break is reported once. The break then ends, which locks the box
+// again, unless the dashboard has asked the wearer to end it: that request
+// waits for the wearer's answer. A break that is already over when its page
+// starts (a box that restarted, or woke, after the deadline) is reported and
+// ended the same way on its first tick.
+struct BreakExpiry {
+    bool reportMissed = false;
+    bool endBreak = false;
+};
+
+inline BreakExpiry breakExpiryStep(int64_t timeRemaining, bool missedReported,
+                                   bool endRequested) {
+    BreakExpiry step;
+    if (timeRemaining > 0) return step;
+    step.reportMissed = !missedReported;
+    step.endBreak = !endRequested;
+    return step;
+}
+
 // Whether the entire lock window has ended (now is strictly past lockEnd). Used
 // as a defense-in-depth guard so the device won't (re)start or keep a break for
 // a session whose lock has already finished -- even if the server still reports
@@ -98,6 +118,13 @@ enum class BreakPreflight : uint8_t {
     KEYHOLDER_ONLY,
     TOO_SOON,
 };
+
+// Whether breaks are allowed when the stored session has no `isBreak` flag
+// (a session stored by older firmware, or a partial write). The dashboard sends
+// the flag with every session, so a missing flag grants nothing: the wearer
+// gets only the breaks the keyholder allowed. The lock menu reads the flag the
+// same way.
+inline constexpr bool kBreakAllowedWhenUnset = false;
 
 // Whether a wearer-initiated break may start. Keyholder-only is checked before
 // the interval so the wearer never sees a countdown to a break they cannot

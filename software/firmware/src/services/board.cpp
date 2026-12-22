@@ -21,6 +21,7 @@
 #include "sleep.h"
 #include "state/LKBX.h"
 #include "structs/Version.h"
+#include "ui/statusBar.h"
 #include "utils/psram.h"
 #include "wm.h"
 
@@ -69,14 +70,12 @@ void initPowerDetect() {
 
 void initServices() {
     initNimble(lkbx);
-    ESP_LOGD(TASKDEBUG_TAG, "Creating nimble task");
-    xTaskCreatePinnedToCore(
-        nimbleTask, Tasks::nimble.name, Tasks::nimble.stackSize, lkbx,
-        Tasks::nimble.priority, &TaskHandles::nimble, Tasks::nimble.core);
 
     initWM();
     initHttpWorker();
 }
+
+void serviceLegacyBle() { serviceLegacyBleQueue(); }
 
 void initButtonGPIO() {
     rtc_gpio_deinit(gpio_num_t(Pins::Buttons::buttonBack));
@@ -115,4 +114,6 @@ void initBoard() {
     initINA();
     initServices();
     initButtonGPIO();
+    // The idle task goes on with it.
+    statusBar::update();
 }

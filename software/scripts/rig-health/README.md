@@ -82,10 +82,61 @@ It never follows a link or junction, never leaves a rule's root, and never
 touches a path matched by `disk.neverDelete` (the harness, tools, fixture
 identities, locks, the guard, backups, this installation, runner binaries).
 Outside an emergency, rules marked `skipWhenBusy` wait for a hardware job to
-end, rules marked `keepGitWork` keep a checkout that has uncommitted files,
-commits on no remote or a stash, and rules marked `olderThanBoot` keep what
-was written since Windows started. Every run writes what it removed, and what
-it kept for holding work, to `state\janitor-last-<mode>.txt`.
+end, rules marked `keepGitWork` keep a checkout that may hold work that exists
+nowhere else (below), and rules marked `olderThanBoot` keep what was written
+since Windows started. Every run writes what it removed, and what it kept for
+holding work and why, to `state\janitor-last-<mode>.txt`.
+
+### Checkouts that may hold work
+
+The janitor decides from a checkout's files and never runs git, or anything
+else, inside the folders it scans (`Get-CheckoutWorkAtRisk` in
+`RigHealth.Common.ps1`). It reads `.git` (`HEAD`, refs, `packed-refs`, reflogs
+of remote-tracking refs, `FETCH_HEAD`, the index) and compares the index with
+the working tree. A checkout is kept when:
+
+- `.git` is not a plain directory (a linked worktree or a submodule);
+- a merge, rebase, cherry-pick, revert or bisect is unfinished, a git command
+  was interrupted (`index.lock`), or other worktrees or submodule repositories
+  hang off it;
+- it holds a stash;
+- a local branch, or a detached HEAD, is at a commit no remote is known to have
+  had: no remote-tracking ref holds or once held it, and the last fetch did not
+  bring it;
+- the index shows something staged or a conflict;
+- a tracked file is missing, differs in size or modification time from what the
+  index recorded, or was written after the index;
+- any other file is not ignored by the checkout's `.gitignore` files or
+  `.git/info/exclude` (patterns are matched case-sensitively; one it cannot
+  translate ignores nothing);
+- anything of this cannot be read or is in a form it does not know (a split or
+  sparse index, the reftable format).
+
+This is stricter than `git status`: a branch at a commit its remote has but no
+remote-tracking ref ever pointed at, a cached tree that `git add` or
+`git reset` left incomplete, or a file only a user's global ignore settings
+cover keeps a checkout as well. Such a checkout goes in an emergency, or by
+hand. Only an item that is itself a checkout is examined, as before: a
+checkout nested inside a plain folder is not.
+
+### Who writes to the scanned roots
+
+The janitor runs as SYSTEM, and the roots of the `keepGitWork` rules are
+written by other accounts. These are the accounts expected to write there:
+
+| Root | Rule | Expected writers |
+| --- | --- | --- |
+| `C:\rb` | `scratch-builds` | People building firmware on the rig, under their own accounts, and the tools they start there |
+| `C:\rad-build` | `old-build-trees` | The same |
+| `C:\rad-hil\manual-pr-evidence` | `bench-evidence` | Bench operators running a manual pull-request session |
+| `C:\rad-hil\evidence` | `rig-evidence` | The hardware harness and the release queue worker (the runner service's dedicated account, the bench operator's account) |
+
+So everything below them is treated as untrusted: the janitor reads names,
+times, `.gitignore` files and what is under `.git` there, follows no link out
+of them and executes nothing from them. Keep it that way for every rule: never call git or
+another program on a scanned folder. The roots' ACLs are not recorded here;
+check them on the rig (`icacls C:\rb`, and so on) and give write access to the
+accounts above only.
 
 ## Install
 
@@ -186,8 +237,12 @@ Check in this order:
 
 The decisions (`Get-NetworkVerdict`, `Select-RepairStep`, `Test-RebootAllowed`,
 `Get-MemoryLevel`, `Get-DiskMode`, `Test-JanitorCandidate`) are pure functions
-in `RigHealth.Common.ps1`. `Test-RigHealth.ps1` covers them and runs the
-janitor end to end in a temporary tree, links and unpushed checkouts included.
+in `RigHealth.Common.ps1`; `Get-CheckoutWorkAtRisk` only reads files.
+`Test-RigHealth.ps1` covers them, builds checkouts with git in the states
+listed above (pushed, behind, unpushed, stashed, staged, edited, built,
+mid-merge, ...), and runs the janitor end to end in a temporary tree, links,
+unpushed checkouts and checkouts whose own settings name programs to run
+included.
 Run it on Windows PowerShell 5.1 before installing a change; add a case for
 every new verdict, ladder row or rule option. Keep the scripts ASCII: Windows
 PowerShell reads a file without a byte order mark in the system code page.

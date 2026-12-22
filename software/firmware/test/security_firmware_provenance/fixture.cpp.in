@@ -10,7 +10,6 @@
 #include <RadBleProtocol.generated.h>
 static bool allocationFails = false;
 // ACTUAL_NATIVE_STRING_PORT
-struct { template <typename... Args> void printf(const char*, Args...) {} } Serial;
 namespace radble {
 struct Result {
     bool ok;
@@ -19,12 +18,21 @@ struct Result {
     static Result failure(const char* code, const char* message);
 };
 // ACTUAL_RESULT
+}
+// ACTUAL_ENCODER
+namespace radble {
+// Server::sendStage sends what response::encode writes; this keeps only that.
 struct Server {
     String sent;
-    void sendStage(uint16_t, uint32_t, const char*, bool, const char*, const char*, const String&, const String&, const String&);
-    void sendSerialized(uint16_t, const String& value, bool) { sent = value; }
+    void sendStage(uint16_t, uint32_t id, const char* stage, bool ok, const char* code,
+                   const char* message, const std::string& result, const char* before,
+                   const char* after) {
+        response::Frame frame;
+        const char* wireError = response::encode(frame, {id, stage, ok, code, message, result, before, after});
+        assert(wireError == nullptr);
+        sent = String(frame.bytes, frame.size);
+    }
 };
-// ACTUAL_REPLY
 }
 #define ARDUINO_ARCH_ESP32 1
 #include <FirmwareProvenance.h>
@@ -78,6 +86,117 @@ static std::string readProof(const firmware::provenance::Snapshot& snapshot) {
     } while (offset < snapshot.token.size());
     assert(token == snapshot.token);
     return token;
+}
+
+// A Wi-Fi offer that matches the signed vector's claims exactly.
+static firmware::Decision vectorOffer() {
+    firmware::Decision decision;
+    decision.shouldUpdate = true;
+    decision.reportedTrack = "staging";
+    decision.assignedTrack = "staging";
+    decision.currentVersion = "9.8.6";
+    decision.targetVersion = "9.8.7";
+    decision.nextHopVersion = "9.8.7";
+    decision.releaseId = "00000000-0000-4000-8000-000000000001";
+    decision.buildSha = "0123456789abcdef0123456789abcdef01234567";
+    decision.kind = "firmware";
+    decision.provenance = signedToken;
+    firmware::Artifact application;
+    application.role = "application";
+    application.url = "https://meuaxbjzqrszxdvmacug.supabase.co/storage/v1/object/public/ossm-firmware/releases/9.8.7/firmware.bin";
+    application.sha256 = std::string(64, '2');
+    application.sizeBytes = 123456;
+    application.installOrder = 1;
+    decision.artifacts[0] = application;
+    decision.artifactCount = 1;
+    return decision;
+}
+
+static firmware::DeviceReport vectorRunning() {
+    firmware::DeviceReport running;
+    running.deviceType = "ossm";
+    running.reportedTrack = "staging";
+    running.currentVersion = "9.8.6";
+    running.currentBuild = std::string(40, 'e');
+    running.firmwareHash = std::string(64, '9');
+    return running;
+}
+
+static firmware::UpdateRefusal stage(const firmware::Decision& decision,
+                                     const firmware::DeviceReport& running,
+                                     const char* variant, std::string& signedSha) {
+    fixturePreferences.clear();
+    signedSha = "stale";
+    const auto refusal =
+        firmware::provenance::stageUpdate(running, decision, variant, signedSha);
+    if (refusal == firmware::UpdateRefusal::NONE && decision.shouldUpdate) {
+        assert(fixturePreferences["pending"] == decision.provenance);
+        assert(signedSha == std::string(64, '2'));
+    } else {
+        assert(fixturePreferences.empty()); // a refusal stores nothing
+        assert(signedSha.empty());
+    }
+    return refusal;
+}
+
+// The signature is what decides: every offer below goes through the unchanged
+// ES256 verifier, and only the one the vector signs, for this board, is
+// accepted, also as a rollback from a newer running version.
+static size_t checkStagedUpdates() {
+    using firmware::UpdateRefusal;
+    size_t checked = 0;
+    std::string signedSha;
+    const auto expect = [&](UpdateRefusal expected, const firmware::Decision& decision,
+                            const firmware::DeviceReport& running, const char* variant) {
+        assert(stage(decision, running, variant, signedSha) == expected);
+        ++checked;
+    };
+    const auto offer = vectorOffer();
+    const auto running = vectorRunning();
+    expect(UpdateRefusal::NONE, offer, running, "default");
+
+    auto noUpdate = offer; noUpdate.shouldUpdate = false; noUpdate.provenance.clear();
+    fixturePreferences.clear();
+    assert(firmware::provenance::stageUpdate(running, noUpdate, "default", signedSha) ==
+           UpdateRefusal::NONE && signedSha.empty() && fixturePreferences.empty());
+    ++checked;
+
+    auto unsigned_ = offer; unsigned_.provenance.clear();
+    expect(UpdateRefusal::MISSING_PROVENANCE, unsigned_, running, "default");
+    auto altered = offer; altered.provenance.back() = altered.provenance.back() == 'A' ? 'B' : 'A';
+    expect(UpdateRefusal::INVALID_PROVENANCE, altered, running, "default");
+    auto garbage = offer; garbage.provenance = "not.a.token";
+    expect(UpdateRefusal::INVALID_PROVENANCE, garbage, running, "default");
+    auto otherVersion = offer; otherVersion.nextHopVersion = "9.8.8";
+    expect(UpdateRefusal::INVALID_PROVENANCE, otherVersion, running, "default");
+    auto otherBuild = offer; otherBuild.buildSha = std::string(40, 'f');
+    expect(UpdateRefusal::INVALID_PROVENANCE, otherBuild, running, "default");
+    auto otherTrack = offer; otherTrack.assignedTrack = "main";
+    expect(UpdateRefusal::INVALID_PROVENANCE, otherTrack, running, "default");
+    auto otherDevice = running; otherDevice.deviceType = "lkbx";
+    expect(UpdateRefusal::INVALID_PROVENANCE, offer, otherDevice, "default");
+    auto otherImage = offer; otherImage.artifacts[0].sha256 = std::string(64, '4');
+    expect(UpdateRefusal::RELEASE_MISMATCH, otherImage, running, "default");
+    auto otherSize = offer; otherSize.artifacts[0].sizeBytes = 123457;
+    expect(UpdateRefusal::RELEASE_MISMATCH, otherSize, running, "default");
+    auto otherKind = offer; otherKind.kind = "migration";
+    expect(UpdateRefusal::RELEASE_MISMATCH, otherKind, running, "default");
+    auto withFilesystem = offer;
+    withFilesystem.artifacts[1] = offer.artifacts[0];
+    withFilesystem.artifacts[1].role = "filesystem";
+    withFilesystem.artifacts[1].installOrder = 0;
+    withFilesystem.artifactCount = 2;
+    expect(UpdateRefusal::UNSIGNED_ARTIFACT, withFilesystem, running, "default");
+    expect(UpdateRefusal::WRONG_HARDWARE, offer, running, "r8");
+    expect(UpdateRefusal::WRONG_HARDWARE, offer, running, "");
+    auto newer = running; newer.currentVersion = "9.8.8";
+    expect(UpdateRefusal::NONE, offer, newer, "default");
+    newer.currentVersion = "10.0.0";
+    expect(UpdateRefusal::NONE, offer, newer, "default");
+    auto same = running; same.currentVersion = "9.8.7";
+    expect(UpdateRefusal::NONE, offer, same, "default");
+    fixturePreferences.clear();
+    return checked;
 }
 
 int main() {
@@ -157,6 +276,9 @@ int main() {
     args["view"] = std::string("proof\0extra", 11);
     assert(!response(matching, args.as<JsonObjectConst>()).ok);
     assert(fixturePreferences.empty()); // response helpers never mutate NVS
+    const size_t stagedUpdates = checkStagedUpdates();
+    std::cout << "provenance update gate: " << stagedUpdates
+              << " offers checked against the real verifier\n";
     std::cout << "provenance real sender: " << replies << " replies, max=" << maximum
               << "/" << radble::MAX_MESSAGE_BYTES << "; signed proof bytes=" << signedToken.size() << "\n";
 }

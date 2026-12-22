@@ -315,7 +315,7 @@ inline FreezeState readStoredFreezeLocked() {
     stored.isFrozen = preferences.getBool(Keys::Session::isFrozen, false);
     stored.frozenAt = preferences.getULong64(Keys::Session::frozenAt, 0);
     copyBoundedString(stored.reason, sizeof(stored.reason),
-                      preferences.getString(Keys::Session::freezeReason, "").c_str());
+                      preferences.getStoredString(Keys::Session::freezeReason).c_str());
     return stored;
 }
 

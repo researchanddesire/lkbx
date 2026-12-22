@@ -14,6 +14,8 @@ void LKBX::checkOfferedLock() {
     // An offer received during boot/calibration can miss its first event.
     // Retry when the state machine reaches a screen that handles offers.
     if (!id.isEmpty() && savedState == Str::Protocol::PENDING && !sm->is("acceptLock"_s)) {
+        // The dashboard's offer (services/eventLog).
+        eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
         sm->process_event(LockOffered{});
     }
     if (sm->is("acceptLock"_s) && savedState == Str::Protocol::PENDING) {

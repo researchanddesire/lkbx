@@ -9,13 +9,18 @@
 #include "constants/Colors.h"
 #include "constants/fonts/Workbench_20pt7b.h"
 #include "constants/strings.h"
+#include "services/board.h"
 #include "services/display.h"
 #include "services/hardwareHealth.h"
 #include "services/ntp.h"
-#include "services/radPerf.h"
 #include "structs/Version.h"
+#include "ui/Animation.h"
+#include "ui/countdownFrame.h"
+#include "ui/lockoutTimeLine.h"
+#include "ui/timeLine.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
+#include "utils/printableText.h"
 #include "utils/stringFormat.h"
 
 namespace sml = boost::sml;
@@ -27,7 +32,7 @@ void LKBX::immediateTransition() { sm->process_event(Done{}); }
 
 // Now we can define the OSSM constructor since OSSMStateMachine::operator() is
 // fully defined
-LKBX::LKBX(Adafruit_ST7789 &display, AiEsp32RotaryEncoder &encoder,
+LKBX::LKBX(BufferedDisplay &display, AiEsp32RotaryEncoder &encoder,
            Motor &motor, esp_mqtt_client_handle_t &client)
     : display(display),
       encoder(encoder),
@@ -37,15 +42,11 @@ LKBX::LKBX(Adafruit_ST7789 &display, AiEsp32RotaryEncoder &encoder,
           sml::sm<InnerStateMachine, sml::thread_safe<ESP32RecursiveMutex>,
                   sml::logger<StateLogger>>>(logger, *this)) {}
 
-void LKBX::startDeferredServices() {
-    ESP_LOGI(BOOT_TAG, "Update check passed, starting deferred services");
-    initNTP();
-}
-
 // Boot-time clock sync. Always runs during preflight so isTimeSynced is set
 // before the lock timer UI and MQTT timestamps rely on it. When online, sync
-// from verified HTTPS even if preferences restored a stale clock. Offline with a
-// cached clock is enough to show time remaining.
+// from verified HTTPS. Offline, a clock that is already set is enough to show
+// time remaining: it survived deep sleep or a restart, and only verified HTTPS
+// time ever sets it (utils/trustedClock.h).
 void LKBX::syncClockOnBootTask(void *pvParameters) {
     LKBX *plkbx = static_cast<LKBX *>(pvParameters);
 
@@ -96,46 +97,44 @@ void LKBX::runHello(LKBX *plkbx) {
                                  : Str::Screen::HELLO_VERSION_PREFIX;
     versionText += currentVersionString;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        // Fill only below status bar to preserve header
-        plkbx->display.fillRect(0, Display::StatusbarHeight, Display::WIDTH,
-                                Display::HEIGHT - Display::StatusbarHeight,
-                                Colors::black);
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
+    // Fill only below status bar to preserve header
+    plkbx->display.fillRect(0, Display::StatusbarHeight, Display::WIDTH,
+                            Display::HEIGHT - Display::StatusbarHeight,
+                            Colors::black);
 
-        // Draw logo centered in content area, offset up to make room for text
-        int contentHeight = Display::HEIGHT - Display::StatusbarHeight;
-        int logoX = (Display::WIDTH - logoWidth) / 2;
-        int logoY =
-            Display::StatusbarHeight + (contentHeight - logoHeight) / 2 - 30;
+    // Draw logo centered in content area, offset up to make room for text
+    int contentHeight = Display::HEIGHT - Display::StatusbarHeight;
+    int logoX = (Display::WIDTH - logoWidth) / 2;
+    int logoY =
+        Display::StatusbarHeight + (contentHeight - logoHeight) / 2 - 30;
 
-        plkbx->display.drawXBitmap(logoX, logoY, Images::RDLogo, logoWidth,
-                                   logoHeight, Colors::white);
+    plkbx->display.drawXBitmap(logoX, logoY, Images::RDLogo, logoWidth,
+                               logoHeight, Colors::white);
 
-        // Set up text rendering
-        plkbx->display.setFont(&FreeSans9pt7b);
-        plkbx->display.setTextColor(Colors::white);
+    // Set up text rendering
+    plkbx->display.setFont(&FreeSans9pt7b);
+    plkbx->display.setTextColor(Colors::white);
 
-        int16_t x1, y1;
-        uint16_t w, h;
+    int16_t x1, y1;
+    uint16_t w, h;
 
-        // Draw "Chastity Lockbox" centered below logo
-        String titleText = Str::Screen::HELLO_TITLE_TEXT;
-        plkbx->display.getTextBounds(titleText, 0, 0, &x1, &y1, &w, &h);
-        int titleX = (Display::WIDTH - w) / 2;
-        int titleY = logoY + logoHeight + textPadding + h;
-        plkbx->display.setCursor(titleX, titleY);
-        plkbx->display.print(titleText);
+    // Draw "Chastity Lockbox" centered below logo
+    String titleText = Str::Screen::HELLO_TITLE_TEXT;
+    plkbx->display.getTextBounds(titleText, 0, 0, &x1, &y1, &w, &h);
+    int titleX = (Display::WIDTH - w) / 2;
+    int titleY = logoY + logoHeight + textPadding + h;
+    plkbx->display.setCursor(titleX, titleY);
+    plkbx->display.print(titleText);
 
-        // Draw version string centered below title (smaller built-in font)
-        plkbx->display.setFont(NULL);  // Use built-in 5x7 font
-        plkbx->display.getTextBounds(versionText, 0, 0, &x1, &y1, &w, &h);
-        int versionX = (Display::WIDTH - w) / 2;
-        int versionY = titleY + textPadding + h;
-        plkbx->display.setCursor(versionX, versionY);
-        plkbx->display.print(versionText);
-
-        xSemaphoreGive(displayMutex);
-    }
+    // Draw version string centered below title (smaller built-in font)
+    plkbx->display.setFont(NULL);  // Use built-in 5x7 font
+    plkbx->display.getTextBounds(versionText, 0, 0, &x1, &y1, &w, &h);
+    int versionX = (Display::WIDTH - w) / 2;
+    int versionY = titleY + textPadding + h;
+    plkbx->display.setCursor(versionX, versionY);
+    plkbx->display.print(versionText);
 }
 
 void LKBX::drawHelloTask(void *pvParameters) {
@@ -166,6 +165,114 @@ void LKBX::drawHello() {
     }
 }
 
+// A boot step's task is started here, on the delay task, a moment after its
+// page asked for it: the step before has ended by then and its stack is free
+// again (utils/bootStep.h). A page the box has left since does not get its
+// task: the step's Done would arrive on another page.
+void LKBX::serviceBootSteps() {
+    const bootStep::Step step = bootHandover.take(millis());
+    if (step == bootStep::Step::NONE) return;
+    if (!wantsBootStep(step)) {
+        ESP_LOGW(BOOT_TAG, "Boot step %d not started: its page was left",
+                 static_cast<int>(step));
+        return;
+    }
+    startBootStep(step);
+}
+
+bool LKBX::wantsBootStep(bootStep::Step step) const {
+    using bootStep::Step;
+    switch (step) {
+        case Step::WIFI_CHECK:
+            return sm->is("init.preflight.wifiCheck"_s);
+        case Step::WIFI_CONNECT:
+            return sm->is("init.preflight.wifiConnecting"_s);
+        case Step::UPDATE_CHECK:
+            return sm->is("init.preflight.updateCheck"_s);
+        case Step::CLOCK_SYNC:
+            return sm->is("init.preflight.datetimeSync"_s);
+        case Step::MQTT_CONNECT:
+            return sm->is("init.preflight.mqttConnecting"_s);
+        case Step::PAIRING_CHECK:
+            return sm->is("init.preflight.pairingCheck"_s);
+        case Step::SESSION_SYNC:
+            return sm->is("init.preflight.syncLockState"_s);
+        case Step::UPDATE_INSTALL:
+            return sm->is("update"_s);
+        case Step::NONE:
+            break;
+    }
+    return false;
+}
+
+// A step whose task cannot be created must not hold the box on the loading
+// page: a locked box that restarts has to reach its locked page. Such a step
+// is reported as done through the delay task (delayTimeout), which is how
+// each of these steps ends when the box is offline; the Wi-Fi and sign-in
+// steps report the error their pages know.
+void LKBX::startBootStep(bootStep::Step step) {
+    using bootStep::Step;
+    switch (step) {
+        case Step::WIFI_CHECK:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating check wifi task");
+            if (!startTaskWithRetry(checkWifiTask, Tasks::checkWifi, this,
+                                    &TaskHandles::checkWifi)) {
+                delayTimeout = 100;
+            }
+            break;
+        case Step::WIFI_CONNECT:
+            startWifiConnection();
+            break;
+        case Step::UPDATE_CHECK:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating check for updates task");
+            if (!startTaskWithRetry(checkForUpdatesTask, Tasks::checkUpdates,
+                                    this, &TaskHandles::checkUpdates)) {
+                delayTimeout = 100;
+            }
+            break;
+        case Step::CLOCK_SYNC:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating sync clock on boot task");
+            if (!startTaskWithRetry(syncClockOnBootTask, Tasks::syncClock,
+                                    this, &TaskHandles::syncClock)) {
+                // Offline, a clock kept through sleep or a restart still
+                // counts, as it does in the task. Online the clock stays
+                // unverified; a held LOCKED report retries the sync
+                // (startClockRetry).
+                if (isOffline() && isWallClockSet()) isTimeSynced = true;
+                delayTimeout = 100;
+            }
+            break;
+        case Step::MQTT_CONNECT:
+            startMqttConnection();
+            break;
+        case Step::PAIRING_CHECK:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating pairing check task");
+            if (!startTaskWithRetry(startPairingCheckTask, Tasks::pairingCheck,
+                                    this, &TaskHandles::pairingCheck)) {
+                delayTimeout = 100;
+            }
+            break;
+        case Step::SESSION_SYNC:
+            ESP_LOGD(TASKDEBUG_TAG, "Creating sync lock state on boot task");
+            if (!startTaskWithRetry(syncLockStateOnBootTask,
+                                    Tasks::syncLockState, this,
+                                    &TaskHandles::syncLockState)) {
+                // No memory for the task: carry on as after a failed pull,
+                // through the delay task, instead of waiting here forever.
+                bootHttpDone = true;
+                delayTimeout = 1000;
+            }
+            break;
+        case Step::UPDATE_INSTALL:
+            // Leaves through the "could not start" page when there is no
+            // memory for the task (LKBX.wifi.cpp).
+            startUpdateInstall();
+            break;
+        case Step::NONE:
+            break;
+    }
+}
+
 void LKBX::delayTask(void *pvParameters) {
     LKBX *plkbx = (LKBX *)pvParameters;
     long lastLoopTime = millis();
@@ -183,6 +290,9 @@ void LKBX::delayTask(void *pvParameters) {
             }
         }
 
+        // The task of the boot step a page asked for.
+        plkbx->serviceBootSteps();
+
         // A Chaster session's question runs here, one step per pass, so
         // asking never depends on memory for a task of its own. So does the
         // state read from the dashboard.
@@ -191,6 +301,10 @@ void LKBX::delayTask(void *pvParameters) {
         // And the deadline of a locked page whose countdown task could not
         // be created.
         plkbx->serviceCountdownWatch();
+        // The Bluetooth pairing pages draw what rad-ble reported.
+        plkbx->serviceBlePairing();
+        // The Wi-Fi network a phone sent during first setup.
+        serviceLegacyBle();
 
         vTaskDelay(100 / portTICK_PERIOD_MS);
     }
@@ -237,6 +351,10 @@ void LKBX::startPreflightScreen() {
 }
 
 void LKBX::startPreflight() const {
+    // The motor has just moved beside the display's cable: the next page gives
+    // the panel its whole picture, not only what changed.
+    display.sendWhole();
+
     bool paddleLocked = isPaddleLocked();
 #ifdef BYPASS_BACKPLATE_CHECK
     bool backplateClosed = true;
@@ -287,9 +405,13 @@ void LKBX::startPreflight() const {
              "isLockHeld: %d",
              locked, paddleLocked, backplateClosed, lockHeld);
 
+    // The event log records what this check confirms (services/eventLog): a
+    // lock or an unlock when it is a change, nothing when the box is only
+    // checked again in the state it was already in.
     switch (decidePreflight(locked, paddleLocked, backplateClosed, lockHeld)) {
         case Preflight::LOCK_CONFIRMED:
             markLockHeld();
+            eventLog::observeLocked(isLockedTimer());
             sm->process_event(Done{});
             break;
         case Preflight::KEEP_CLOSED:
@@ -303,6 +425,7 @@ void LKBX::startPreflight() const {
                      "%d); keeping the paddle closed",
                      paddleLocked, backplateClosed);
             motor.lock(false);
+            eventLog::observeLocked(isLockedTimer());
             sm->process_event(Done{});
             break;
         case Preflight::CANNOT_LOCK:
@@ -312,6 +435,7 @@ void LKBX::startPreflight() const {
             sm->process_event(Error{.error = ErrorT::NO_BACKPLATE});
             break;
         case Preflight::PADDLE_OPEN:
+            eventLog::observeOpen();
             sm->process_event(Done{});
             break;
         case Preflight::CANNOT_UNLOCK:
@@ -320,14 +444,96 @@ void LKBX::startPreflight() const {
     }
 }
 
+// The picture the countdown band is written in before it goes on the page.
+static constexpr int kCountdownCanvasHeight = 48;
+static_assert(lockoutTimeLine::HEIGHT <= kCountdownCanvasHeight,
+              "the lockout page's band is drawn from the time canvas");
+
+// The row of the page the band starts at.
+static int countdownBandTop(const countdownFrame::Band &band) {
+    // The lockout page is a QR page with a "Wi-Fi >" hint. Its line gets the
+    // band between the QR code and the hint row, and only that band is drawn
+    // (ui/lockoutTimeLine.h, rad-app#3407).
+    if (band.lockout()) return lockoutTimeLine::TOP;
+    // The held page keeps the paused value and the reason below its own
+    // heading and above the snowflake.
+    if (band.held()) return 96;
+    return Display::StatusbarHeight + 24;
+}
+
+static void writeCountdownBand(GFXcanvas1 &canvas,
+                               const countdownFrame::Band &band) {
+    using countdownFrame::Layout;
+    canvas.fillScreen(0);
+    canvas.setTextColor(1);
+
+    int16_t x, y;
+    uint16_t w, h;
+    auto measure = [&](const char *text, const GFXfont *font) {
+        canvas.setFont(font);
+        canvas.getTextBounds(text, 0, 0, &x, &y, &w, &h);
+    };
+
+    if (band.held()) {
+        auto writeCentered = [&](const char *text, int baseline) {
+            canvas.setCursor((Display::WIDTH - w) / 2 - x, baseline);
+            canvas.println(text);
+        };
+        measure(band.line, &FreeSans9pt7b);
+        if (band.layout == Layout::HELD_TIME) {
+            // A plain, legible face, bold where it fits. The scan font's
+            // 32-pixel digits previously overlapped the 17-pixel freeze label.
+            measure(band.line, &FreeSansBold12pt7b);
+            if (w > Display::WIDTH - 2 * Display::Padding::P2) {
+                measure(band.line, &FreeSans9pt7b);
+            }
+        }
+        writeCentered(band.line, 21);
+        if (band.reason[0] != '\0') {
+            measure(band.reason, &FreeSans9pt7b);
+            writeCentered(band.reason, 44);
+        }
+        return;
+    }
+
+    switch (band.layout) {
+        case Layout::NOTICE:
+        case Layout::LOCKOUT_NOTICE:
+            measure(band.line, &FreeSans9pt7b);
+            break;
+        case Layout::LONG_TIME:
+            measure(band.line, &Workbench_Regular_VariableFont_BLED_SCAN16pt7b);
+            break;
+        case Layout::LOCKOUT_TIME:
+            measure(band.line, &Workbench_Regular_VariableFont_BLED_SCAN16pt7b);
+            // Every lockout countdown fits beside the QR code; a longer time
+            // (the ended session's elapsed time, in days) takes the text face
+            // so that it does too.
+            if (!lockoutTimeLine::fitsColumn(x, w)) {
+                measure(band.line, &FreeSans9pt7b);
+            }
+            break;
+        default:
+            measure(band.line, &Workbench_Regular_VariableFont_BLED_SCAN20pt7b);
+            break;
+    }
+    if (band.lockout()) {
+        canvas.setCursor(lockoutTimeLine::LEFT, lockoutTimeLine::baseline(y, h));
+    } else {
+        canvas.setCursor((Display::WIDTH - w) / 2, 14 + 20);
+    }
+    canvas.println(band.line);
+}
+
 // The countdown task's work. A function of its own, because the task ends with
 // vTaskDelete, which never returns: nothing declared in the task function
-// itself is ever destroyed. The time canvas below owns a 1,920-byte buffer in
-// internal RAM, and while it was declared in the task function that buffer
-// stayed allocated every time the task ended, which is every time the box
-// left its locked pages (2026-11-17 rig run on R8: about 6 KB less free
-// internal RAM after every visit to the Wi-Fi page and unlock, until TLS could
-// not encrypt and tasks could not be created). Here it is freed on return.
+// itself is ever destroyed. The time canvas below owns a 1,920-byte buffer
+// (then in internal RAM, now in PSRAM), and while it was declared in the task
+// function that buffer stayed allocated every time the task ended, which is
+// every time the box left its locked pages (2026-11-17 rig run on R8: about
+// 6 KB less free internal RAM after every visit to the Wi-Fi page and unlock,
+// until TLS could not encrypt and tasks could not be created). Here it is
+// freed on return.
 void LKBX::runUnlockTimer(LKBX *plkbx) {
     auto isInCorrectState = [](LKBX *ossm) {
         return ossm->sm->is("locked.timer"_s) || ossm->onLockMenuPage() ||
@@ -361,32 +567,26 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     // shows only the detail.
     bool isUnlockHold = false;
     auto readHeldReason = [&]() {
+        // Read once a second; most sessions have no reason stored.
         const String stored =
-            preferences.getString(Keys::Session::freezeReason, "");
+            preferences.getStoredString(Keys::Session::freezeReason);
         isUnlockHold = isUnlockHoldReason(stored.c_str());
         boundedFreezeReason(heldReasonLine(stored.c_str()), freezeReason,
                             sizeof(freezeReason));
+        // The font draws only printable ASCII ("…" becomes "...").
+        printableText::copy(freezeReason, sizeof(freezeReason), freezeReason);
     };
     uint32_t seenCorrectionVersion = UINT32_MAX;
     uint32_t seenFreezeVersion = freezeDisplayVersion();
     uint32_t refreshedAt = 0;
-    // Snapshot of the last frame actually blitted. While frozen the countdown is
-    // static, so a repaint is a no-op unless one of these changed. This keeps a
-    // periodic poll (or a duplicate freeze sync) from redrawing the frozen page
-    // every second.
-    struct FrozenDisplay {
-        bool valid = false;
-        bool isEmergencyBlocked = false;
-        bool freezeHolds = false;
-        bool isTimeDisp = true;
-        bool displayElapsedTime = false;
-        uint64_t remainingTimeMs = 0;
-        // Only meaningful while frozen. Zero whenever the live countdown is
-        // drawn, so leaving the freeze always forces one repaint.
-        uint32_t counter = 0;
-        char reason[kFreezeReasonDisplayBytes] = "";
-    };
-    FrozenDisplay lastFrozenDisplay;
+    // The band the screen shows. It is worked out on every pass and written
+    // again only when it reads differently, or when the page around it has
+    // been drawn since (ui/countdownFrame.h): a held countdown is static, and
+    // a running one changes once a second, while a pass comes every 100 ms.
+    countdownFrame::Band shownBand;
+    bool bandShown = false;
+    uint32_t shownClears = 0;
+    uint32_t shownVersion = 0;
 
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::base);
@@ -416,13 +616,10 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
 
     ESP_LOGD(UNLOCK_TIMER_TAG, "lockEndDatetimeMs: %llu", lockEndDatetimeMs);
 
-    // Define the height for the time canvas
-    const int TIME_CANVAS_HEIGHT = 48;
-    GFXcanvas1 timeRemainingCanvas(Display::WIDTH, TIME_CANVAS_HEIGHT);
+    ui::TextCanvas timeRemainingCanvas(Display::WIDTH, kCountdownCanvasHeight);
     // Without its buffer the canvas draws nothing and has nothing to show.
     // The loop still runs: it is what acts at the deadline.
-    const bool canvasReady = timeRemainingCanvas.getBuffer() != nullptr;
-    if (!canvasReady) {
+    if (!timeRemainingCanvas.ready()) {
         ESP_LOGE(UNLOCK_TIMER_TAG,
                  "No memory for the countdown canvas; the time is not drawn");
     }
@@ -495,13 +692,21 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
              (!freezeShown && plkbx->sm->is("locked.frozen"_s)))) {
             plkbx->sm->process_event(FreezeChange{});
         }
-        // A freeze can turn into an unlock hold, or back, without leaving the
-        // page: repaint its heading. The repaint also redraws the band below.
-        if (freezeShown && plkbx->sm->is("locked.frozen"_s) &&
-            plkbx->heldPageShowsWaiting != isUnlockHold) {
-            plkbx->drawLockedActions();
+        // Draw the page again when the screen does not show the one this
+        // state wants: an entry from another task that found the display
+        // busy with the band below drew nothing, and a freeze can turn into
+        // an unlock hold, or back, without leaving the page
+        // (ui/lockedPage.h, rad-app#3417). The repaint also redraws the band.
+        if (!isEmergencyBlocked &&
+            lockedPage::needsRepaint(
+                lockedPage::wanted(plkbx->sm->is("locked.timer"_s),
+                                   freezeShown &&
+                                       plkbx->sm->is("locked.frozen"_s),
+                                   isUnlockHold),
+                plkbx->lockedPageOnScreen.load())) {
+            plkbx->repaintLockedPage();
         }
-        if (!shouldDrawCountdown(plkbx)) lastFrozenDisplay.valid = false;
+        if (!shouldDrawCountdown(plkbx)) bandShown = false;
 
         // Only a visible timer with a server-supplied anchor may show a paused
         // value: the anchor is the same before and after a reboot, and a hidden
@@ -544,154 +749,101 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             plkbx->sm->process_event(LockTimer{});
         }
 
-        int16_t x1, y1;
-        uint16_t w, h;
-
-        timeRemainingCanvas.fillScreen(0);
-        timeRemainingCanvas.setTextColor(ST77XX_WHITE);
-
-        int x = 0;
-        int y = Display::StatusbarHeight + 24;
-        if (isEmergencyBlocked) {
-            y = Display::HEIGHT - 24;
-        }
-
-        if (freezeShown) {
-            // Keep the paused value and reason in their own 48-pixel band,
-            // below the dedicated frozen heading and above the snowflake.
-            y = 96;
-            // Draw one centered line on the timer canvas.
-            auto drawCenteredLine = [&](const char *text, const GFXfont *font,
-                                        int baseline, uint16_t *outWidth) {
-                timeRemainingCanvas.setFont(font);
-                int16_t tx, ty;
-                uint16_t tw, th;
-                timeRemainingCanvas.getTextBounds(text, 0, 0, &tx, &ty, &tw,
-                                                  &th);
-                timeRemainingCanvas.setCursor((Display::WIDTH - tw) / 2 - tx,
-                                              baseline);
-                timeRemainingCanvas.println(text);
-                if (outWidth != nullptr) *outWidth = tw;
-            };
-
-            // The wearer keeps watching the timer they normally watch -- the
-            // countdown, or the elapsed time when that is selected -- stopped at
-            // frozenAt. A hidden timer stays hidden: the banner alone reveals
-            // nothing.
-            const uint64_t pausedDisplayMs =
-                freezeShowsTime
-                    ? frozenPausedDisplayMs(frozenAtMs, lockEndDatetimeMs,
-                                            lockStartDatetimeMs,
-                                            displayElapsedTime)
-                    : 0;
-            // Under a second there is nothing worth showing (the formatter
-            // would render "Now"), so the banner stands on its own.
-            const char *pausedTime = pausedDisplayMs >= 1000
-                                         ? formatTimeString(pausedDisplayMs)
-                                         : nullptr;
-
-            if (pausedTime != nullptr) {
-                // Use a plain, legible face. The scan font's 32-pixel digits
-                // previously overlapped the 17-pixel freeze label.
-                uint16_t width = 0;
-                drawCenteredLine(pausedTime, &FreeSansBold12pt7b, 21, &width);
-                if (width > Display::WIDTH - 2 * Display::Padding::P2) {
-                    timeRemainingCanvas.fillScreen(0);
-                    drawCenteredLine(pausedTime, &FreeSans9pt7b, 21, nullptr);
+        const countdownFrame::Band band = [&]() {
+            using countdownFrame::Layout;
+            countdownFrame::Band next;
+            if (freezeShown) {
+                // The wearer keeps watching the timer they normally watch --
+                // the countdown, or the elapsed time when that is selected --
+                // stopped at frozenAt. A hidden timer stays hidden: the banner
+                // alone reveals nothing.
+                const uint64_t pausedDisplayMs =
+                    freezeShowsTime
+                        ? frozenPausedDisplayMs(frozenAtMs, lockEndDatetimeMs,
+                                                lockStartDatetimeMs,
+                                                displayElapsedTime)
+                        : 0;
+                // Under a second there is nothing worth showing (the formatter
+                // would render "Now"), so the banner stands on its own.
+                if (pausedDisplayMs >= 1000) {
+                    next.write(
+                        Layout::HELD_TIME, formatTimeString(pausedDisplayMs),
+                        freezeReason[0] != '\0' ? freezeReason : "Time paused");
+                } else {
+                    next.write(
+                        Layout::HELD_TEXT,
+                        isTimeDisp ? "Time paused" : Str::Screen::TIME_HIDDEN,
+                        freezeReason);
                 }
-            } else {
-                drawCenteredLine(isTimeDisp ? "Time paused" : Str::Screen::TIME_HIDDEN,
-                                 &FreeSans9pt7b, 21, nullptr);
+                return next;
             }
-            if (freezeReason[0] != '\0')
-                drawCenteredLine(freezeReason, &FreeSans9pt7b, 44, nullptr);
-            else if (pausedTime != nullptr)
-                drawCenteredLine("Time paused", &FreeSans9pt7b, 44, nullptr);
-        } else {
+
             const uint64_t elapsedTimeMs =
                 currentDatetimeMs > lockStartDatetimeMs
                     ? currentDatetimeMs - lockStartDatetimeMs
                     : 0;
 
-            const uint64_t displayTimeMs =
-                displayElapsedTime ? elapsedTimeMs : remainingTimeMs;
-
-            // convert to pretty time string
-            const char *timeStr;
-            if (isTimeDisp) {
-                timeStr = formatTimeString(displayTimeMs);
-            } else {
-                timeStr = Str::Screen::TIME_HIDDEN;
+            // A hidden timer reads "Time Hidden" whatever the clock; an
+            // unverified clock asks for Wi-Fi only while Wi-Fi is down
+            // (ui/timeLine.h, rad-app#3414).
+            const timeLine::Shows shows = timeLine::choose(
+                isTimeDisp, isTimeSynced, WiFiClass::status() == WL_CONNECTED);
+            const char *timeStr = timeLine::fixedText(shows);
+            if (timeStr == nullptr) {
+                timeStr = formatTimeString(displayElapsedTime ? elapsedTimeMs
+                                                              : remainingTimeMs);
             }
 
             // The smaller face is for a long visible countdown only: a hidden
-            // timer's page must look the same however much time is left.
-            if (isTimeDisp && remainingTimeMs > 365 * 24 * 60 * 60 * 1000ULL) {
-                timeRemainingCanvas.setFont(
-                    &Workbench_Regular_VariableFont_BLED_SCAN16pt7b);
-            } else {
-                timeRemainingCanvas.setFont(
-                    &Workbench_Regular_VariableFont_BLED_SCAN20pt7b);
+            // timer's page must look the same however much time is left. The
+            // lockout page always uses it: its line sits under the
+            // description, in a band the larger face's digits would fill.
+            const bool isNotice = timeLine::isNotice(shows);
+            Layout layout = Layout::TIME;
+            if (isEmergencyBlocked) {
+                layout =
+                    isNotice ? Layout::LOCKOUT_NOTICE : Layout::LOCKOUT_TIME;
+            } else if (isNotice) {
+                layout = Layout::NOTICE;
+            } else if (isTimeDisp &&
+                       remainingTimeMs > 365 * 24 * 60 * 60 * 1000ULL) {
+                layout = Layout::LONG_TIME;
             }
-            timeRemainingCanvas.getTextBounds(timeStr, 0, 0, &x1, &y1, &w, &h);
-
-            if (!isTimeSynced) {
-                timeStr = Str::Screen::WIFI_FOR_TIME;
-                timeRemainingCanvas.setFont(&FreeSans9pt7b);
-                timeRemainingCanvas.getTextBounds(timeStr, 0, 0, &x1, &y1, &w,
-                                                  &h);
-            }
-
-            x = (Display::WIDTH - w) / 2;
-            timeRemainingCanvas.setCursor(x, 14 + 20);
-            timeRemainingCanvas.println(timeStr);
-        }
-
-        // A held countdown is static, so compare what would be drawn with the
-        // last frame. A duplicate freeze sync (or the once-a-second poll) must
-        // not keep redrawing the same frozen page.
-        const FrozenDisplay nextDisplay = [&]() {
-            FrozenDisplay snapshot;
-            snapshot.valid = true;
-            snapshot.isEmergencyBlocked = isEmergencyBlocked;
-            snapshot.freezeHolds = freezeShown;
-            snapshot.isTimeDisp = isTimeDisp;
-            snapshot.displayElapsedTime = displayElapsedTime;
-            snapshot.remainingTimeMs = freezeShown
-                ? frozenPausedDisplayMs(frozenAtMs, lockEndDatetimeMs,
-                                        lockStartDatetimeMs, displayElapsedTime)
-                : remainingTimeMs;
-            snapshot.counter = freezeDisplayVersion();
-            if (freezeShown) {
-                strncpy(snapshot.reason, freezeReason,
-                        sizeof(snapshot.reason) - 1);
-            }
-            return snapshot;
+            next.write(layout, timeStr);
+            return next;
         }();
-        const bool frozenFrameUnchanged =
-            lastFrozenDisplay.valid &&
-            lastFrozenDisplay.isEmergencyBlocked == nextDisplay.isEmergencyBlocked &&
-            lastFrozenDisplay.freezeHolds == nextDisplay.freezeHolds &&
-            lastFrozenDisplay.isTimeDisp == nextDisplay.isTimeDisp &&
-            lastFrozenDisplay.displayElapsedTime ==
-                nextDisplay.displayElapsedTime &&
-            lastFrozenDisplay.remainingTimeMs == nextDisplay.remainingTimeMs &&
-            lastFrozenDisplay.counter == nextDisplay.counter &&
-            strcmp(lastFrozenDisplay.reason, nextDisplay.reason) == 0;
 
-        if (canvasReady && shouldDrawCountdown(plkbx) &&
-            !frozenFrameUnchanged) {
-            // One countdown frame for the Test Rig's frame count
-            // (services/radPerf.h): the wait for the display and the push.
-            RadPerfDraw draw;
-            if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-                plkbx->display.drawBitmap(0, y, timeRemainingCanvas.getBuffer(),
-                                          Display::WIDTH, TIME_CANVAS_HEIGHT,
-                                          Colors::white, Colors::black);
-                xSemaphoreGive(displayMutex);
-                lastFrozenDisplay = nextDisplay;
-            } else {
-                draw.cancel();
+        // A duplicate freeze sync, the once-a-second poll and the nine passes
+        // between two seconds must not write the same band again.
+        const uint32_t clears = screenClears.load(std::memory_order_relaxed);
+        const uint32_t version = freezeDisplayVersion();
+        if (shouldDrawCountdown(plkbx) && timeRemainingCanvas.ready() &&
+            (!bandShown || band != shownBand || clears != shownClears ||
+             version != shownVersion)) {
+            writeCountdownBand(timeRemainingCanvas, band);
+
+            DisplayFrame frame(frameDiag::Part::COUNTDOWN);
+            // Checked again with the display held: another task may have
+            // moved the box to another page since this band was worked out,
+            // and a band for the old page must not land on the new one
+            // (ui/lockedPage.h bandFits, rad-app#3417). The next pass reads
+            // the settings again and draws the band that fits.
+            if (frame && shouldDrawCountdown(plkbx) &&
+                (isEmergencyBlocked ||
+                 lockedPage::bandFits(freezeShown,
+                                      plkbx->lockedPageOnScreen.load()))) {
+                // The canvas's top rows: a bitmap of the canvas's width has
+                // the canvas's row stride.
+                plkbx->display.drawBitmap(
+                    0, countdownBandTop(band), timeRemainingCanvas.getBuffer(),
+                    Display::WIDTH,
+                    band.lockout() ? lockoutTimeLine::HEIGHT
+                                   : kCountdownCanvasHeight,
+                    Colors::white, Colors::black);
+                shownBand = band;
+                bandShown = true;
+                shownClears = clears;
+                shownVersion = version;
             }
         }
 
@@ -712,7 +864,12 @@ void LKBX::startUnlockTimerTask(void *pvParameters) {
     // Everything the countdown allocates lives in runUnlockTimer and is
     // released when it returns. Keep this function free of objects that own
     // memory: vTaskDelete does not return, so they would never be destroyed.
-    runUnlockTimer(static_cast<LKBX *>(pvParameters));
+    {
+        // What the countdown sends is the timer's (services/eventLog). The
+        // scope ends before the task does.
+        eventLog::SourceScope timerSource(eventLog::EventSource::timer);
+        runUnlockTimer(static_cast<LKBX *>(pvParameters));
+    }
 
     // set the handle to null
     TaskHandles::unlockTimer = nullptr;
@@ -826,6 +983,8 @@ void LKBX::serviceCountdownWatch() {
     lockboxGetTimeOfDay(&tv, nullptr);
     view.nowMs = ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
 
+    // The countdown's own work, done here in its place (services/eventLog).
+    eventLog::SourceScope timerSource(eventLog::EventSource::timer);
     switch (countdownDue(view)) {
         case CountdownDue::TIMER_EXPIRED:
             sm->process_event(TimerExpired{});

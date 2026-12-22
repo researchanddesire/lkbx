@@ -2,14 +2,15 @@
 #define LOCKBOX_DISPLAY_H
 
 #include <Adafruit_GFX.h>
-#include <Adafruit_ST7789.h>
 #include <SPI.h>
 
 #include "constants/Colors.h"
 #include "constants/Pins.h"
 #include "constants/Sizes.h"
+#include "bufferedDisplay.h"
+#include "frameDiag.h"
+#include "radPerf.h"
 #include "utils/RecusiveMutex.h"
-#include "capturedDisplay.h"
 
 /**
  * Welcome to our display service.
@@ -26,15 +27,42 @@
 
 extern long timeout;
 
-#ifdef VERSIONDEV
-extern CapturedDisplay display;
-#else
-extern Adafruit_ST7789 display;
-#endif
+extern BufferedDisplay display;
 
 // semaphore for multithreading with display
 extern SemaphoreHandle_t displayMutex;
 
+// One picture for the screen. It holds the display from construction to the
+// end of the scope; everything drawn on `display` meanwhile reaches the panel
+// together there, and only where it differs from what the panel shows
+// (services/bufferedDisplay.h):
+//
+//     DisplayFrame frame(frameDiag::Part::PAGE);
+//     if (!frame) return;      // another task held the display for 100 ms
+//     clearScreen(display);
+//     display.print("...");
+//
+// Take the display only this way, and never wait for anything inside a frame.
+class DisplayFrame {
+  public:
+    explicit DisplayFrame(frameDiag::Part part);
+    ~DisplayFrame();
+    DisplayFrame(const DisplayFrame &) = delete;
+    DisplayFrame &operator=(const DisplayFrame &) = delete;
+
+    explicit operator bool() const { return held_; }
+
+  private:
+    const bool held_;
+    // Test Rig builds count and time the pictures that reach the panel.
+    RadPerfDraw counted_;
+    frameDiag::Picture picture_;
+};
+
 void initDisplay();
+
+#ifdef VERSIONDEV
+void startScreenCaptureConsole();
+#endif
 
 #endif  // LOCKBOX_DISPLAY_H

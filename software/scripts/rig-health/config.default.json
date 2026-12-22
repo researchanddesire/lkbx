@@ -64,7 +64,6 @@
       {"name": "user-temp", "root": "C:\\Users\\*\\AppData\\Local\\Temp", "kind": "children", "days": {"daily": 7, "pressure": 2, "emergency": 0.5}, "olderThanBoot": true},
       {"name": "kernel-dump", "root": "C:\\Windows", "kind": "files", "recurse": false, "include": ["MEMORY.DMP"], "days": {"daily": 30, "pressure": 3, "emergency": 0.25}}
     ],
-    "reportOnlyModes": [],
-    "gitExe": "C:\\Program Files\\Git\\cmd\\git.exe"
+    "reportOnlyModes": []
   }
 }

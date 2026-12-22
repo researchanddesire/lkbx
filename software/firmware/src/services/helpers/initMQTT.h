@@ -3,6 +3,7 @@
 
 #include "utils/trustedClock.h"
 #include <WiFi.h>
+#include <new>
 #include <esp_log.h>
 #include <mqtt_client.h>
 
@@ -18,6 +19,7 @@
 #include "services/tlsTurn.h"
 #include "state/LKBX.h"
 #include "structs/Version.h"
+#include "utils/psram.h"
 #include "utils/dashboard.hpp"
 #include "utils/decisionReport.h"
 #include "utils/emergencyReport.h"
@@ -58,11 +60,28 @@ const char* root_ca =
 
 // "AA:BB:CC:DD:EE:FF" after a v1 sign-in, "v2/<32 hex device id>" after v2.
 static char mqttTopic[40] = "";
-static lockbox::security::MqttFrame<> mqttFrame;
+
+// A command is put together here before it is opened: 8 KB that only the MQTT
+// task touches. It comes from PSRAM (internal RAM only when there is none),
+// taken at the first use and kept; as a static object it stood in internal
+// RAM for as long as the box was up. Null when no memory could be had: the
+// message is then dropped, and the state read after the next connection
+// fetches what it said.
+using CommandFrame = lockbox::security::MqttFrame<>;
+static CommandFrame* commandFrame() {
+    static CommandFrame* frame = nullptr;
+    if (frame == nullptr) {
+        void* memory = lockboxAllocPreferPsram(sizeof(CommandFrame));
+        if (memory != nullptr) frame = new (memory) CommandFrame();
+    }
+    return frame;
+}
 
 void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                         int32_t event_id, void* event_data) {
     esp_mqtt_event_handle_t event = (esp_mqtt_event_handle_t)event_data;
+    // What a message makes the box do is the dashboard's (services/eventLog).
+    eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
 
     String mqtt_data_string;
     JsonDocument doc;
@@ -130,7 +149,7 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
             // Also how a failed connection attempt ends.
             endTlsTurn(TlsUser::MQTT);
             noteMqttLink(false);
-            mqttFrame.reset();
+            if (CommandFrame* frame = commandFrame()) frame->reset();
             Serial.println(Str::Protocol::MQTT_DISCONNECTED);
             mqttConnected = false;
             break;
@@ -144,17 +163,23 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
             Serial.println(Str::Protocol::MQTT_SUBSCRIBED);
             break;
         case MQTT_EVENT_DATA:
-            if (mqttFrame.append(mqttTopic, event->topic, event->topic_len,
-                                 event->data, event->data_len,
-                                 event->total_data_len, event->current_data_offset,
-                                 event->retain) !=
-                lockbox::security::FrameResult::complete) break;
-            if (!openCloudCommand(mqttTopic, mqttFrame.data(), mqttFrame.size(),
-                                  mqtt_data_string)) {
-                mqttFrame.reset();
+            if (commandFrame() == nullptr) {
+                ESP_LOGE(MQTT_TAG, "No memory to put a message together; "
+                                   "dropping it");
                 break;
             }
-            mqttFrame.reset();
+            if (commandFrame()->append(mqttTopic, event->topic,
+                                       event->topic_len, event->data,
+                                       event->data_len, event->total_data_len,
+                                       event->current_data_offset,
+                                       event->retain) !=
+                lockbox::security::FrameResult::complete) break;
+            if (!openCloudCommand(mqttTopic, commandFrame()->data(),
+                                  commandFrame()->size(), mqtt_data_string)) {
+                commandFrame()->reset();
+                break;
+            }
+            commandFrame()->reset();
             message = parseJsonMessage(mqtt_data_string, doc);
 
             if (!message.valid) {
