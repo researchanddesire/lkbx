@@ -33,6 +33,7 @@ What happens then:
 - Code style: `software/.clang-format`.
 - Tools and workflows: `python -m unittest discover -s software/scripts -p 'test_*.py'`.
 - If the firmware behaves differently, update [`developer-docs/`](developer-docs/) in the same pull request.
+- If people will notice the change on the Lockbox, add a line under **Unreleased** in [`CHANGELOG.md`](CHANGELOG.md).
 - SDK settings: edit `software/firmware/sdkconfig.defaults`. The `sdkconfig.<profile>` files are written by each build and are not tracked.
 - Never commit passwords, keys or certificates.
 
