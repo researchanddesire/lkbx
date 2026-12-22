@@ -21,18 +21,34 @@
 // have been built (tidy): a report without a session would end whatever the
 // dashboard has for this box.
 //
-// Only a build with owner control (kOwnerControlEnabled) has such sessions.
-// The inline functions ask that constant first, so that the other builds do
-// not even link the rest; a caller of any other function asks it itself.
+// Only a build with owner control has such sessions. In the others every
+// function here is an inline one that says so, and the callers need no check
+// of their own.
 //
 // A function that ends in "Locked" expects the caller to hold
 // preferencesMutex with no namespace open. The others take it.
 namespace ownerSession {
 
+// The session a report names instead of the owner's, which the dashboard does
+// not know. An empty id would stand for whatever the dashboard has for this
+// box.
+constexpr char kNotTheDashboards[] = "00000000-0000-0000-0000-000000000000";
+
+// What a report to the dashboard says about the owner's session.
+struct Report {
+    // The stored session is or was the owner's: the report names
+    // kNotTheDashboards and carries no dates.
+    bool owners = false;
+    // The app that uses the box, while it does.
+    String inUseBy;
+};
+
+#if LKBX_OWNER
+
 // --- The owner's requests, on rad-ble's task ---
 
 // Decides on an owner.session command and stores what it changes, in one go.
-// On GO the caller tells the state machine.
+// On GO and WITHDRAWN the caller tells the state machine.
 Verdict apply(const Request &request, bool connected, bool paddleLocked);
 
 // For owner.status.
@@ -40,31 +56,11 @@ Stored read();
 
 // --- Whose session it is ---
 
-// Implementation of holdsLocked and holds.
-bool heldLocked();
-bool held();
-
 // Whether the box holds a session the owner started, or shows its offer.
-inline bool holdsLocked() {
-    return lockbox::security::kOwnerControlEnabled && heldLocked();
-}
-inline bool holds() {
-    return lockbox::security::kOwnerControlEnabled && held();
-}
+bool holdsLocked();
+bool holds();
 
-// What a report to the dashboard says about it.
-struct Report {
-    // The stored session is or was the owner's. The dashboard does not know
-    // it: the report names no session of its own and carries no dates.
-    bool owners = false;
-    // The app that uses the box, while it does.
-    String inUseBy;
-};
-Report readReportLocked();
-inline Report reportLocked() {
-    return lockbox::security::kOwnerControlEnabled ? readReportLocked()
-                                                   : Report{};
-}
+Report reportLocked();
 
 // --- Its course ---
 
@@ -74,21 +70,24 @@ bool accept();
 
 // The session or the offer ends this way. Before anything else is stored and
 // before the motor moves, so that a box that loses power in between knows how
-// it ended. False when the box holds none.
+// it ended. False when the box holds none that can end this way: only an offer
+// is declined or runs out, and only a session reaches the end of its time.
+bool end(End end);
 bool endLocked(End end);
 
 // The check after a motor movement saw the paddle open: a session the owner
 // unlocked is over now.
 void paddleOpened();
 
-// Drops what is left of a session that has ended. True when there was
-// something: the dashboard counts again, and has to be asked what it has for
-// the box. Only from a page of an open box.
+// Drops what is left of a session that has ended. True when the dashboard has
+// to be asked what it has for the box, because it counts again. A box without
+// an account has nobody to ask.
 bool tidy();
 
-// The wearer starts a lock of their own: it must not take over the settings
-// of an owner's session that has ended.
-void dropEndedLocked();
+// The same with the preferences taken: true when there was something. The
+// wearer starts a lock of their own, and it must not take over the settings of
+// an owner's session that has ended.
+bool dropEndedLocked();
 
 // The owner is being removed, and with it whatever is stored of its sessions.
 // False while the box is locked for one.
@@ -103,6 +102,27 @@ void checkAtStart();
 // The clock jumped by `jumpMs` (utils/clockCorrection.cpp). True when a stored
 // time changed.
 bool moveTimesLocked(std::int64_t jumpMs, bool madeInThisRun);
+
+#else
+
+inline Verdict apply(const Request &, bool, bool) {
+    return Verdict::STORAGE_BUSY;
+}
+inline Stored read() { return {}; }
+inline bool holdsLocked() { return false; }
+inline bool holds() { return false; }
+inline Report reportLocked() { return {}; }
+inline bool accept() { return false; }
+inline bool end(End) { return false; }
+inline bool endLocked(End) { return false; }
+inline void paddleOpened() {}
+inline bool tidy() { return false; }
+inline bool dropEndedLocked() { return false; }
+inline bool dropLocked() { return true; }
+inline void checkAtStart() {}
+inline bool moveTimesLocked(std::int64_t, bool) { return false; }
+
+#endif
 
 }  // namespace ownerSession
 

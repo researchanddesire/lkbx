@@ -7,6 +7,7 @@
 
 #include "constants/PerferenceKeys.h"
 #include "services/lastInteraction.h"
+#include "services/ownerSession.h"
 #include "services/settings.h"
 #include "utils/timerSleep.h"
 
@@ -32,11 +33,14 @@ inline uint64_t savedTimerSleepDelayMs() {
     stored.breakStart = preferences.getULong64(Keys::Session::breakStart, 0);
     stored.breakMax = preferences.getULong64(Keys::Session::breakMax, 0);
     // As the asksDashboardBeforeUnlock guard reads it.
-    stored.asksDashboard = asksBeforeUnlock(
-        preferences.getBool(Keys::Session::chasterControlled, false),
-        !localPlay && preferences.isKey(Keys::Session::sessionId) &&
-            !preferences.getString(Keys::Session::sessionId, "").isEmpty());
+    const bool chaster =
+        preferences.getBool(Keys::Session::chasterControlled, false);
+    const bool hasSession =
+        preferences.isKey(Keys::Session::sessionId) &&
+        !preferences.getString(Keys::Session::sessionId, "").isEmpty();
     preferences.end();
+    stored.asksDashboard = asksBeforeUnlock(
+        chaster, hasSession && !localPlay && !ownerSession::holdsLocked());
     xSemaphoreGive(preferencesMutex);
 
     struct timeval tv{};

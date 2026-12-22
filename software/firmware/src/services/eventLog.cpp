@@ -290,4 +290,19 @@ bool readPage(std::uint32_t after, std::size_t limit, char *out,
     return length > 0;
 }
 
+std::uint32_t newestEvent() {
+    if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return 0;
+    }
+    if (!eventLogState.loaded() && !loadRecentlyFailed() &&
+        preferences.begin(Keys::events, false)) {
+        PreferencesStore store;
+        ensureLoaded(store);
+        preferences.end();
+    }
+    const std::uint32_t newest = eventLogState.newest();
+    xSemaphoreGive(preferencesMutex);
+    return newest;
+}
+
 }  // namespace eventLog

@@ -62,6 +62,9 @@ static void runBreakTimer(LKBX *plkbx) {
     // On a Chaster session the box's own deadline ends nothing: Chaster, the
     // keyholder or the wearer ends the break.
     bool chasterControlled = false;
+    // The end of a session of the box's owner was made on the box's own clock
+    // and holds without the dashboard's time (services/ownerSession.h).
+    bool ownersSession = false;
 
     // Whether the break page is still up. Read before the preferences are
     // taken, so this task never waits on the state machine while holding
@@ -103,6 +106,7 @@ static void runBreakTimer(LKBX *plkbx) {
             breakStart = currentDatetimeMs;
         }
         preferences.end();
+        ownersSession = ownerSession::holdsLocked();
         xSemaphoreGive(preferencesMutex);
     }
 
@@ -122,8 +126,8 @@ static void runBreakTimer(LKBX *plkbx) {
 
     // Expiry ends a normal break by re-locking into Ready to unlock. A pending
     // dashboard break-end request still waits for the wearer's acceptance.
-    if (breakEndsAtLockWindow(chasterControlled, isTimeSynced, lockEnd,
-                              currentDatetimeMs) &&
+    if (breakEndsAtLockWindow(chasterControlled, isTimeSynced || ownersSession,
+                              lockEnd, currentDatetimeMs) &&
         plkbx->sm->process_event(TimerExpired{})) {
         ESP_LOGW(BREAK_TIMER_TAG,
                  "Lock window ended (lockEnd=%llu) -- ready to unlock",
@@ -172,6 +176,7 @@ static void runBreakTimer(LKBX *plkbx) {
             String requestedBy = preferences.getString(Keys::Session::requestedBy, "");
             if (requestedBy.isEmpty()) requestedBy = "Your dashboard";
             preferences.end();
+            ownersSession = ownerSession::holdsLocked();
             xSemaphoreGive(preferencesMutex);
             if (!pageDrawn || requested != endRequested ||
                 (requested && requestedBy != displayedRequester)) {
@@ -188,7 +193,8 @@ static void runBreakTimer(LKBX *plkbx) {
             endRequested = requested;
         }
 
-        if (breakEndsAtLockWindow(chasterControlled, isTimeSynced, lockEnd,
+        if (breakEndsAtLockWindow(chasterControlled,
+                                  isTimeSynced || ownersSession, lockEnd,
                                   currentDatetimeMs) &&
             plkbx->sm->process_event(TimerExpired{})) {
             ESP_LOGW(BREAK_TIMER_TAG,

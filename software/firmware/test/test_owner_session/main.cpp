@@ -1,6 +1,7 @@
 #include <ArduinoJson.h>
 #include <unity.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -69,6 +70,7 @@ Request requestFor(Action action, const char* id = kId,
 Stored openBox() {
     Stored box;
     box.read = true;
+    box.hasOwner = true;
     return box;
 }
 
@@ -245,8 +247,9 @@ void test_a_short_offer_has_the_defaults_of_the_contract() {
     TEST_ASSERT_EQUAL_STRING(fields["lockName"]["default"], request.lockName);
     TEST_ASSERT_EQUAL_STRING(fields["requestedBy"]["default"],
                              request.requestedBy);
-    // A break needs a length: the page of a break without one ends at once.
-    TEST_ASSERT_TRUE(request.breakMax == kBreakDefaultMs);
+    // A break needs a length, also one the owner starts in a session without
+    // breaks for the wearer: the page of a break without one ends at once.
+    TEST_ASSERT_TRUE(request.breakMax == fields["breakMax"]["default"]);
 }
 
 void test_a_full_offer_is_read() {
@@ -358,8 +361,6 @@ void test_a_command_that_is_not_whole_is_refused() {
         assertRefused(text);
     }
     assertRefused(offerWith(",\"lockEnd\":1797940800000"));
-    // Breaks need a length.
-    assertRefused(offerWith(",\"breakEnabled\":true"));
     Request request;
     TEST_ASSERT_NOT_NULL(parse(JsonObjectConst(), request));
 }
@@ -467,7 +468,8 @@ void test_an_offer_can_meet_the_wearers_own_lock() {
     for (bool locked : {false, true}) {
         box.locked = locked;
         TEST_ASSERT_TRUE(holderOf(box) == Holder::OWNER);
-        assertVerdict(Verdict::GO, requestFor(Action::UNLOCK), box);
+        // Not GO, which opens the box: the lock is the wearer's.
+        assertVerdict(Verdict::WITHDRAWN, requestFor(Action::UNLOCK), box);
         assertVerdict(Verdict::DONE, requestFor(Action::OFFER), box);
         TEST_ASSERT_EQUAL_STRING("offered", readStatus(box)["state"]);
     }
@@ -499,6 +501,18 @@ void test_nothing_is_done_when_the_lock_state_cannot_be_read() {
         box.read = false;
         assertVerdict(Verdict::STORAGE_BUSY, requestFor(action), box);
     }
+}
+
+// What is stored without an owner is somebody else's, or left over.
+void test_a_box_without_an_owner_takes_no_commands() {
+    for (Action action : kActions) {
+        for (Stored box : {openBox(), ownersBox(), offeredBox(),
+                           endedBox(End::TIMER), dashboardBox()}) {
+            box.hasOwner = false;
+            assertVerdict(Verdict::NO_OWNER, requestFor(action), box);
+        }
+    }
+    TEST_ASSERT_EQUAL_STRING("invalid_state", code(Verdict::NO_OWNER));
 }
 
 void test_the_first_session_wins() {
@@ -582,7 +596,8 @@ void test_only_the_named_session_is_changed() {
 }
 
 void test_an_offer_can_only_be_withdrawn() {
-    assertVerdict(Verdict::GO, requestFor(Action::UNLOCK), offeredBox());
+    assertVerdict(Verdict::WITHDRAWN, requestFor(Action::UNLOCK),
+                  offeredBox());
     for (Action action : {Action::SET_TIME, Action::BREAK, Action::BREAK_END}) {
         assertVerdict(Verdict::NOT_ACCEPTED, requestFor(action), offeredBox());
     }
@@ -793,18 +808,29 @@ void test_the_status_says_whether_the_wearer_can_get_out() {
     TEST_ASSERT_EQUAL_STRING("on", readStatus(box)["emergency"]);
 }
 
-void test_the_longest_status_fits() {
-    Stored box = ownersBox();
-    std::strcpy(box.id, std::string(kIdChars, 'x').c_str());
-    box.lockEnd = kNow + kDurationMaxMs;
-    box.emergencyUnlock = false;
-    box.clockLost = true;
-    const std::string text = statusOf(box, Sensors{}, 4294967295u);
-    TEST_ASSERT_NOT_NULL(std::strstr(text.c_str(), "\"clock\":false"));
-    TEST_ASSERT_LESS_THAN(kStatusTextBytes, text.size() + 16);
-    char output[kStatusTextBytes];
-    TEST_ASSERT_EQUAL(0, writeStatus(box, kNow, Sensors{}, 1, output,
-                                     text.size() - 9));
+// The answer around it has to fit one RAD BLE message, so its length is known
+// (services/rad_ble.cpp).
+void test_the_longest_status_is_known() {
+    std::size_t longest = 0;
+    for (Stored box : {openBox(), ownersBox(), offeredBox(),
+                       endedBox(End::EMERGENCY), dashboardBox(),
+                       wearersBox()}) {
+        std::strcpy(box.id, std::string(kIdChars, 'a').c_str());
+        std::strcpy(box.lastId, box.id);
+        box.duration = kDurationMaxMs;
+        box.lockEnd = kNow + kDurationMaxMs;
+        box.emergencyUnlock = false;
+        box.clockLost = true;
+        for (bool lockout : {false, true}) {
+            box.lockout = lockout;
+            const std::string text = statusOf(box, Sensors{}, UINT32_MAX);
+            longest = std::max(longest, text.size());
+            char output[kStatusTextBytes];
+            TEST_ASSERT_EQUAL(0, writeStatus(box, kNow, Sensors{}, UINT32_MAX,
+                                             output, text.size()));
+        }
+    }
+    TEST_ASSERT_EQUAL(kStatusTextChars, longest);
 }
 
 // --- The clock ---
@@ -977,6 +1003,7 @@ int main() {
     RUN_TEST(test_an_offer_can_meet_the_wearers_own_lock);
     RUN_TEST(test_a_session_ended_by_emergency_unlock_holds_nothing);
     RUN_TEST(test_nothing_is_done_when_the_lock_state_cannot_be_read);
+    RUN_TEST(test_a_box_without_an_owner_takes_no_commands);
     RUN_TEST(test_the_first_session_wins);
     RUN_TEST(test_an_open_box_takes_an_offer_and_nothing_else);
     RUN_TEST(test_the_same_offer_again_changes_nothing);
@@ -996,7 +1023,7 @@ int main() {
     RUN_TEST(test_the_status_never_tells_about_the_session_of_others);
     RUN_TEST(test_the_time_left_is_told_unless_the_session_hides_it);
     RUN_TEST(test_the_status_says_whether_the_wearer_can_get_out);
-    RUN_TEST(test_the_longest_status_fits);
+    RUN_TEST(test_the_longest_status_is_known);
     RUN_TEST(test_a_box_that_kept_its_clock_changes_nothing);
     RUN_TEST(test_a_lost_clock_starts_the_duration_again);
     RUN_TEST(test_the_duration_set_last_starts_again);

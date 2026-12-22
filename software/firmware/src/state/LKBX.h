@@ -187,10 +187,14 @@ class LKBX {
     std::mutex pairingPollStart;
     MissingTask pairingWatch;
     void checkOfferedLock();
+    // Whether the page of the offer made it onto the screen (drawAcceptLock).
+    std::atomic<bool> offerShown{false};
     void repeatDecisionReport(const char *state, const String &sessionId);
     uint32_t offerStartedMs = 0;
     String offerSessionId;
     uint32_t decisionPublishedMs = 0;
+    // When the box last held a session of its owner's.
+    uint32_t ownerHeldMs = 0;
     void startUpdate();
     static void updateCheckTask(void *pvParameters);
     void runUpdateCheck();
@@ -533,6 +537,9 @@ class LKBX {
             auto drawAcceptLockQR = [](LKBX &o) {
                 o.drawAcceptLock();
             };
+            auto acceptShownOffer = [](LKBX &o) {
+                return o.offerShown && acceptOfferedLockSession();
+            };
             auto declineLockAction = [](LKBX &o) {
                 const String id = declineOfferedLockSession();
                 if (!id.isEmpty()) o.sendMessage(Str::Protocol::ABANDONED, id);
@@ -634,6 +641,8 @@ class LKBX {
             auto emergencyUnlockAction = [](LKBX &o) {
                 // Whose session this ends, read before the local flag goes.
                 const bool wasLocal = isLocalPlay();
+                const bool wasOwners =
+                    ownerSession::end(ownerSession::End::EMERGENCY);
                 clearLocalPlay();
                 o.motor.unlock();
 
@@ -641,9 +650,10 @@ class LKBX {
                                    portTICK_PERIOD_MS * 1000) == pdTRUE) {
                     // The dashboard's session this ends, kept so that it is
                     // never taken up again (utils/emergencyRecord.h). A local
-                    // session is not the dashboard's: none is recorded.
+                    // session is not the dashboard's, nor is one the box's
+                    // owner started: none is recorded.
                     String endedSession;
-                    if (!wasLocal) {
+                    if (!wasLocal && !wasOwners) {
                         preferences.begin(Keys::session);
                         if (preferences.isKey(Keys::Session::sessionId)) {
                             endedSession = preferences.getString(
@@ -1034,7 +1044,7 @@ class LKBX {
 
                 "permalock.confirm"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "acceptLock"_s + on_entry<_> / (drawAcceptLockQR, logOpen),
-                "acceptLock"_s + buttonPress[acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
+                "acceptLock"_s + buttonPress[acceptShownOffer] / (clearEBlock, lockTimerAction) = "locking"_s,
                 "acceptLock"_s + backPress / declineLockAction = "home"_s,
                 "acceptLock"_s + decline / declineLockAction = "home"_s,
                 "acceptLock"_s + lockOffered / drawAcceptLockQR,
@@ -1293,6 +1303,9 @@ class LKBX {
     // task: it only notes that the read is wanted. The delay task runs it and
     // tries until one read has completed (serviceStateRead).
     void confirmServerClear() { stateReadPlan.want(); }
+    // Has the activity log task send an activity log, as after a change of
+    // page. Safe from any task.
+    void reportActivitySoon() { logger.stateChangeMessagePending = true; }
     // Shown over the Wi-Fi setup page when its portal could not be opened,
     // so the page does not offer a network that is not there.
     void drawWifiSetupUnavailable();

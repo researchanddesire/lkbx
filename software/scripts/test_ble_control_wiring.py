@@ -207,11 +207,50 @@ class OwnerControl(unittest.TestCase):
         for change in ("ask", "confirm", "release"):
             self.assertLess(read, body.index(f"boxOwner::{change}(args, box)"), change)
 
+    def test_a_command_is_stored_before_the_box_acts_on_it(self):
+        body = function_body(self.rad_ble, "radble::Result applyOwnerCommand(")
+        parsed = body.index("ownerSession::parse(args, request)")
+        stored = body.index("ownerSession::apply(request")
+        self.assertLess(parsed, stored)
+        self.assertLess(stored, body.index("process_event("))
+        self.assertLess(stored, body.index("carryOutOwnerCommand("))
+        # A withdrawn offer never opens the box: the wearer can have started a
+        # lock of their own beside it.
+        self.assertEqual(re.findall(r"process_event\((\w+)", body), ["Decline"])
+        carried_out = function_body(self.rad_ble, "bool carryOutOwnerCommand(")
+        self.assertEqual(re.findall(r"process_event\((\w+)", carried_out),
+                         ["LockOffered", "FreezeChange", "Break", "Unlock"])
+        self.assertEqual(self.callers("ownerSession::apply("),
+                         ["services/rad_ble.cpp"])
+
+    def test_a_new_time_does_not_light_the_screen(self):
+        """The session can hide its timer: a change must not tell that its end
+        is near."""
+        body = function_body(self.rad_ble, "radble::Result applyOwnerCommand(")
+        self.assertRegex(
+            body,
+            r"if \(ownerSession::changes\(verdict\) &&\s*"
+            r"request\.action != Action::SET_TIME\)\s*setNotIdle\(")
+        self.assertEqual(body.count("setNotIdle("), 1)
+        self.assertNotIn(
+            "setNotIdle(", function_body(self.rad_ble, "bool carryOutOwnerCommand("))
+
+    def test_a_signed_status_fits_a_message_on_every_page(self):
+        """rad-ble puts the name of the page around the answer, twice."""
+        names = set()
+        for name, text in self.source.items():
+            if name.startswith("state/"):
+                names.update(re.findall(r'"([\w.]+)"_s', text))
+        self.assertGreater(len(names), 60)
+        body = function_body(self.rad_ble, "radble::Result readOwnerStatus(")
+        allowed = int(re.search(r"kPageNameChars = (\d+);", body).group(1))
+        self.assertLessEqual(max(map(len, names)), allowed)
+
     def test_the_owner_paths_are_listed_only_with_owner_control(self):
         table = self.rad_ble[self.rad_ble.index("const radble::Resource RESOURCES[]"):]
         table = table[:table.index("};")]
         start, end = table.index("#if LKBX_OWNER"), table.index("#endif")
-        self.assertGreaterEqual(table.count("lockbox::owner::k"), 4)
+        self.assertEqual(table.count("lockbox::owner::k"), 6)
         self.assertEqual(table.count("lockbox::owner::k"),
                          table[start:end].count("lockbox::owner::k"))
 

@@ -359,6 +359,8 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
             preferences.getBool(Keys::Base::isLocalPlay, false),
             preferences.getBool(Keys::Base::isLocked, false));
         preferences.end();
+        // The same goes for a session of the box's owner, and for its offer.
+        keepsLocalSession = keepsLocalSession || ownerSession::holdsLocked();
         xSemaphoreGive(preferencesMutex);
         stateKnown = true;
     }
@@ -730,7 +732,7 @@ void LKBX::serviceStateRead() {
 
         // A local session is the box's own: an answer that was on its way
         // when the wearer started one must not end it.
-        if (isLocalPlay()) {
+        if (isLocalPlay() || ownerSession::holds()) {
             stateReadPlan.finished(true, millis());
             ESP_LOGI(MQTT_TAG, "State read dropped: a local session started");
             return;
@@ -791,7 +793,7 @@ void LKBX::serviceStateRead() {
     stateReadPlan.begin(now);
 
     // Nothing to read for a session the dashboard does not manage.
-    if (isLocalPlay()) {
+    if (isLocalPlay() || ownerSession::holds()) {
         stateReadPlan.finished(true, now);
         ESP_LOGI(MQTT_TAG, "State read skipped: local session");
         return;

@@ -362,6 +362,19 @@ namespace Str {
             "Some paired devices could not be forgotten. Go back and try "
             "again.";
 
+        // The offer of an app that controls the box: "<name> wants to lock
+        // this box for <time>" and what the wearer can do about it
+        // (ui/ownerText.h).
+        constexpr char OWNER_OFFER_WANTS[] PROGMEM =
+            " wants to lock this box for ";
+        constexpr char OWNER_OFFER_HIDDEN[] PROGMEM = "a hidden time";
+        constexpr char OWNER_OFFER_EMERGENCY_ON[] PROGMEM =
+            ". You can open it with emergency unlock. Cancels in 5 min if not "
+            "answered.";
+        constexpr char OWNER_OFFER_EMERGENCY_OFF[] PROGMEM =
+            ". Emergency unlock is OFF: only the app can open the box sooner, "
+            "or add time.";
+
         // An app that controls the box, or asks to (services/owner.h). The
         // app's name stands between the two parts of a text
         // (ui/ownerText.h).
@@ -492,6 +505,9 @@ namespace Str {
         constexpr char REQUESTED_BY[] PROGMEM = "requestedBy";
         constexpr char BREAK_LAST[] PROGMEM = "breakLast";
         constexpr char BREAK_START[] PROGMEM = "breakStart";
+        // The app that uses the box, "" when none does (state reports and
+        // activity logs of builds with owner control).
+        constexpr char IN_USE_BY[] PROGMEM = "inUseBy";
         constexpr char IS_ACTIVITY_LOG[] PROGMEM = "isActivityLog";
         constexpr char CURRENT_STATE[] PROGMEM = "currentState";
         constexpr char TMR1[] PROGMEM = "tmr1";
@@ -681,6 +697,7 @@ namespace Str {
         constexpr char NIMBLE_WRITE[] PROGMEM = "NimBLE onWrite";
         constexpr char BLE_PAIRING_CODE[] PROGMEM = "Bluetooth pairing code";
         constexpr char OWNER_QUESTION[] PROGMEM = "app asks for control";
+        constexpr char OWNER_COMMAND[] PROGMEM = "command of the owner's app";
         constexpr char MQTT_DATA[] PROGMEM = "MQTT_EVENT_DATA";
         constexpr char STATE_MACHINE[] PROGMEM = "stateMachine";
         constexpr char UNLOCK_TIMER[] PROGMEM = "UnlockTimer";

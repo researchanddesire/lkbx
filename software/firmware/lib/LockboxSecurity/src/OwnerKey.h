@@ -136,6 +136,13 @@ inline bool isNonce(const char* text) {
            security::isBase64UrlOfLength(text, std::strlen(text), kNonceBytes);
 }
 
+// How long the answer to a read of owner.status is for a status of this length
+// (writeSignedStatus).
+constexpr std::size_t signedStatusLength(std::size_t statusLength) {
+    return sizeof("{\"kid\":\"\",\"s\":\"\",\"sig\":\"\"}") - 1 + kKeyIdChars +
+           security::base64UrlEncodedLength(statusLength) + kSignatureChars;
+}
+
 // The answer to a read of owner.status: the status as base64url, signed
 // together with the nonce of whoever asked, so that an answer someone kept
 // cannot be shown again. Returns its length, without the terminator, or 0 when
@@ -150,10 +157,7 @@ inline std::size_t writeSignedStatus(const Keys& keys, const char* nonce,
     const std::size_t statusLength = std::strlen(status);
     const std::size_t payloadLength =
         security::base64UrlEncodedLength(statusLength);
-    const std::size_t total = sizeof(kOpening) - 1 + kKeyIdChars +
-                              sizeof(kPayload) - 1 + payloadLength +
-                              sizeof(kSignature) - 1 + kSignatureChars +
-                              sizeof(kClosing) - 1;
+    const std::size_t total = signedStatusLength(statusLength);
     if (keys.empty() || total + 1 > capacity) return 0;
 
     char* out = output;

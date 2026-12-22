@@ -115,11 +115,13 @@ void motorOpens() {
 }
 void lockConfirmed() { setFlag(Keys::base, Keys::Base::lockHeld, true); }
 
-// An open box that has "Sam's app" for its owner.
+// An open box that has "Sam's app" for its owner, and an account.
 void newBox(int64_t clockMs) {
   preferencesBusy = false;
   preferences = LockboxPreferences();
   setText(Keys::owner, Keys::Owner::name, "Sam's app");
+  setText(Keys::owner, Keys::Owner::key, "32 random bytes");
+  setFlag(Keys::base, Keys::Base::isPaired, true);
   start(clockMs);
 }
 
@@ -195,7 +197,7 @@ void anOfferIsStoredAsItIsMade() {
   preferences.writesLeft = -1;
 
   // Nothing of an offer stays for the next one.
-  assert(send(command(Action::UNLOCK, request.id)) == Verdict::GO);
+  assert(send(command(Action::UNLOCK, request.id)) == Verdict::WITHDRAWN);
   assert(send(offer("s-2")) == Verdict::GO);
   assert(text(Keys::session, Keys::Session::lockName).empty());
   assert(flag(Keys::session, Keys::Session::isTimeDisp));
@@ -214,7 +216,8 @@ void aNameTheScreenCannotDrawCountsAsNone() {
   assert(text(Keys::session, Keys::Session::requestedBy) == "Sam's app");
 
   // The mark is there also when the owner's name is not.
-  preferences = LockboxPreferences();
+  newBox(kNow);
+  setText(Keys::owner, Keys::Owner::name, "");
   assert(send(offer()) == Verdict::GO);
   assert(holds() && inUse());
 }
@@ -315,9 +318,27 @@ void theOtherEnds() {
   // The owner takes the offer back.
   newBox(kNow);
   assert(send(offer()) == Verdict::GO);
-  assert(send(command(Action::UNLOCK, "s-1")) == Verdict::GO);
+  assert(send(command(Action::UNLOCK, "s-1")) == Verdict::WITHDRAWN);
   assert(!accept());
   endsAs(End::OWNER);
+
+  // An offer has no time that runs out, and once it is accepted it can be
+  // neither declined nor too late.
+  newBox(kNow);
+  assert(send(offer()) == Verdict::GO);
+  assert(!endLocked(End::TIMER) && holds());
+  assert(accept());
+  for (const End end : {End::DECLINED, End::TIMEOUT}) {
+    assert(!endLocked(end));
+    assert(holds() && read().lastEnd == End::NONE);
+  }
+
+  // Without an account there is no dashboard to ask.
+  newBox(kNow);
+  setFlag(Keys::base, Keys::Base::isPaired, false);
+  assert(send(offer()) == Verdict::GO);
+  assert(end(End::DECLINED));
+  assert(!tidy() && !sessionStored());
 
   // There is nothing to end on a box without a session of the owner's.
   newBox(kNow);
@@ -371,33 +392,65 @@ void nobodyElsesSessionIsTouched() {
 }
 
 // The wearer presses Lock while the offer is being stored. The box shows the
-// offer, and goes on with the wearer's lock when it is declined.
+// offer then, beside a lock that goes on when the offer is not accepted.
+void lockByTheWearerDuringAnOffer() {
+  Request request = offer();
+  request.timeDisplay = false;
+  std::snprintf(request.lockName, sizeof(request.lockName), "Evening");
+  assert(send(request) == Verdict::GO);
+  assert(saveLocalLockTimerDuration(kHour));
+  setFlag(Keys::base, Keys::Base::isLocked, true);
+  assert(holds() && stateOf(read(), wallMs) == State::OFFERED);
+}
+
+// Nothing of the offer is left on the wearer's lock.
+bool onlyTheWearersLockIsLeft() {
+  const Stored box = read();
+  preferences.begin(Keys::session);
+  const bool clean = !preferences.isKey(Keys::Session::ownerApp) &&
+                     !preferences.isKey(Keys::Session::lockState) &&
+                     !preferences.isKey(Keys::Session::sessionId) &&
+                     !preferences.isKey(Keys::Session::requestedBy) &&
+                     !preferences.isKey(Keys::Session::lockName);
+  preferences.end();
+  return clean && box.timeDisplay && box.locked && box.localPlay &&
+         holderOf(box) == Holder::WEARER && !reportLocked().owners;
+}
+
+void declineTheOffer() { assert(end(End::DECLINED)); }
+void withdrawTheOffer() {
+  assert(send(command(Action::UNLOCK, "s-1"), true) == Verdict::WITHDRAWN);
+}
+
 void anOfferMeetsTheWearersOwnLock() {
-  for (const bool accepted : {false, true}) {
+  newBox(kNow);
+  lockByTheWearerDuringAnOffer();
+  pass(kMinute);
+  assert(accept());
+  assert(!flag(Keys::base, Keys::Base::isLocalPlay));
+  assert(holds() && left() == 3 * kHour);
+
+  for (const bool declined : {true, false}) {
     newBox(kNow);
-    Request request = offer();
-    request.timeDisplay = false;
-    assert(send(request) == Verdict::GO);
-    assert(saveLocalLockTimerDuration(kHour));
-    setFlag(Keys::base, Keys::Base::isLocked, true);
-    assert(holds() && stateOf(read(), wallMs) == State::OFFERED);
+    lockByTheWearerDuringAnOffer();
     pass(kMinute);
-    if (accepted) {
-      assert(accept());
-      assert(!flag(Keys::base, Keys::Base::isLocalPlay));
-      assert(holds() && left() == 3 * kHour);
-      continue;
-    }
-    assert(endLocked(End::DECLINED));
-    assert(!holds() && !reportLocked().owners);
-    assert(holderOf(read()) == Holder::WEARER);
+    declined ? declineTheOffer() : withdrawTheOffer();
+    assert(onlyTheWearersLockIsLeft());
     assert(left() == kHour - kMinute);
-    // Its time shows.
-    preferences.begin(Keys::session);
-    assert(preferences.getBool(Keys::Session::isTimeDisp, true));
-    preferences.end();
+    assert(read().lastEnd == (declined ? End::DECLINED : End::OWNER));
     assert(!tidy());
+    assert(send(command(Action::UNLOCK, "s-1"), true) ==
+           Verdict::HELD_BY_OTHER);
   }
+
+  // The box starts without its clock. Whose lock it is does not change, and
+  // the offer's duration is no matter for it.
+  newBox(kNow);
+  lockByTheWearerDuringAnOffer();
+  const uint64_t end = read().lockEnd;
+  start(0);
+  assert(stateOf(read(), wallMs) == State::OFFERED);
+  assert(read().lockEnd == end && !read().clockLost);
 
   // A lock the wearer starts later takes nothing over from a session that
   // has ended.
@@ -417,6 +470,16 @@ void removingTheOwner() {
   assert(dropLocked() && !holds() && !sessionStored());
   lockFor(3 * kHour);
   assert(!dropLocked() && holds());
+
+  // A command whose signature was checked just before the wearer removed the
+  // owner comes too late.
+  newBox(kNow);
+  assert(dropLocked());
+  preferences.begin(Keys::owner);
+  preferences.clear();
+  preferences.end();
+  assert(send(offer()) == Verdict::NO_OWNER);
+  assert(!holds() && !sessionStored());
 }
 
 // A full loss of power, without Wi-Fi: the box cannot know how long it was
@@ -562,6 +625,7 @@ void powerGoesAtAnyWrite() {
       {"accept", [] { send(offer()); }, [] { accept(); }},
       {"withdraw", [] { send(offer()); },
        [] { send(command(Action::UNLOCK, "s-1")); tidy(); }},
+      {"decline", [] { send(offer()); }, [] { end(End::DECLINED); tidy(); }},
       {"remove the owner", [] { send(offer()); }, [] { dropLocked(); }},
       {"longer", [] { lockFor(3 * kHour); }, [] { send(setTime(9 * kHour)); }},
       {"shorter", [] { lockFor(3 * kHour); }, [] { send(setTime(kHour)); }},
@@ -630,6 +694,36 @@ void powerGoesAtAnyWrite() {
     }
   }
 }
+// The same for an offer beside the wearer's own lock. That lock stands with
+// its end, and it is beside a whole offer or alone.
+void powerGoesWhileTheOfferBesideALockEnds() {
+  for (void (*const end)() : {declineTheOffer, withdrawTheOffer}) {
+    for (const int64_t clock : {kNow + kMinute, int64_t(0)}) {
+      for (int writes = 0;; ++writes) {
+        newBox(kNow);
+        lockByTheWearerDuringAnOffer();
+        const uint64_t lockEnd = read().lockEnd;
+        preferences.writesLeft = writes;
+        bool lost = false;
+        try {
+          end();
+        } catch (const Preferences::PowerLoss&) {
+          lost = true;
+        }
+        start(clock);
+        assert(read().lockEnd == lockEnd);
+        if (holds()) {
+          assert(lost && !read().timeDisplay);
+          assert(text(Keys::session, Keys::Session::lockName) == "Evening");
+        } else {
+          assert(onlyTheWearersLockIsLeft());
+        }
+        if (!lost) break;
+        assert(writes < 200);
+      }
+    }
+  }
+}
 }  // namespace
 
 int main() {
@@ -647,6 +741,7 @@ int main() {
   theClockIsCorrected();
   busyPreferences();
   powerGoesAtAnyWrite();
+  powerGoesWhileTheOfferBesideALockEnds();
 }
 '''
 

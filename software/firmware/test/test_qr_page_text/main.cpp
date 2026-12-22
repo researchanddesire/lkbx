@@ -898,6 +898,98 @@ void test_an_owner_without_a_readable_name_is_the_app() {
     }
 }
 
+// The page of the owner's offer (LKBX::drawAcceptLock). What it says is what
+// the wearer agrees to.
+constexpr std::uint64_t MINUTE_MS = 60000;
+constexpr std::uint64_t HOUR_MS = 60 * MINUTE_MS;
+constexpr std::uint64_t DAY_MS = 24 * HOUR_MS;
+
+std::string ownerOffer(const std::string& from, const std::string& lockName,
+                       std::uint64_t ms, bool timeShown,
+                       bool emergencyUnlock) {
+    return ownerText::offering(bodyGlyph, from.c_str(), lockName.c_str(), ms,
+                               timeShown, emergencyUnlock);
+}
+
+void test_the_owners_offer_says_what_the_wearer_agrees_to() {
+    const std::uint64_t time = 3 * DAY_MS + 4 * HOUR_MS;
+    TEST_ASSERT_EQUAL_STRING(
+        "Sam wants to lock this box for 3 days 4 h. You can open it with "
+        "emergency unlock. Cancels in 5 min if not answered.",
+        ownerOffer("Sam", "", time, true, true).c_str());
+    TEST_ASSERT_EQUAL_STRING(
+        "Sam wants to lock this box for 3 days 4 h (\"Weekend\"). Emergency "
+        "unlock is OFF: only the app can open the box sooner, or add time.",
+        ownerOffer("Sam", "Weekend", time, true, false).c_str());
+    // A session that hides its timer does not give the time away here.
+    TEST_ASSERT_EQUAL_STRING(
+        "Sam wants to lock this box for a hidden time. Emergency unlock is "
+        "OFF: only the app can open the box sooner, or add time.",
+        ownerOffer("Sam", "", time, false, false).c_str());
+}
+
+void test_an_offer_never_says_less_time_than_it_takes() {
+    const struct {
+        std::uint64_t ms;
+        const char* text;
+    } times[] = {
+        {MINUTE_MS, "1 min"},
+        {MINUTE_MS + 1, "2 min"},
+        {HOUR_MS - 1, "1 h"},
+        {HOUR_MS, "1 h"},
+        {90 * MINUTE_MS, "1 h 30 min"},
+        {DAY_MS, "1 day"},
+        {DAY_MS + HOUR_MS + MINUTE_MS + 1000, "1 day 1 h 2 min"},
+        {7 * DAY_MS + 5 * MINUTE_MS, "7 days 5 min"},
+        {365 * DAY_MS, "365 days"},
+    };
+    for (const auto& time : times)
+        TEST_ASSERT_EQUAL_STRING(time.text,
+                                 ownerText::lockTime(time.ms).c_str());
+}
+
+void test_every_offer_of_the_owner_fits_its_page() {
+    TEST_ASSERT_EQUAL_INT(-1, headingBreak(Str::Screen::ACCEPT_LOCK_TITLE));
+    // The longest time in words.
+    const std::uint64_t time =
+        364 * DAY_MS + 23 * HOUR_MS + 59 * MINUTE_MS;
+    std::vector<std::string> names = {"Sam", "Keyholder Companion"};
+    for (const char widest : {widestInk(), widestAdvance(), 'W', 'i'}) {
+        names.push_back(std::string(32, widest));
+        names.push_back(std::string(15, widest) + ' ' +
+                        std::string(16, widest));
+    }
+    for (const bool timeShown : {true, false}) {
+        for (const bool emergencyUnlock : {true, false}) {
+            const std::string terms =
+                std::string(emergencyUnlock
+                                ? Str::Screen::OWNER_OFFER_EMERGENCY_ON
+                                : Str::Screen::OWNER_OFFER_EMERGENCY_OFF);
+            for (const std::string& from : names) {
+                for (const std::string& lockName : names) {
+                    const std::string text = ownerOffer(
+                        from, lockName, time, timeShown, emergencyUnlock);
+                    assertNoticeFits(text);
+                    // A long name is cut, never the terms.
+                    TEST_ASSERT_TRUE_MESSAGE(
+                        text.size() > terms.size() &&
+                            text.compare(text.size() - terms.size(),
+                                         terms.size(), terms) == 0,
+                        text.c_str());
+                }
+                // An ordinary name is there in full.
+                if (from.size() < 32) {
+                    TEST_ASSERT_EQUAL_INT_MESSAGE(
+                        0,
+                        ownerOffer(from, "", time, timeShown, emergencyUnlock)
+                            .find(from + Str::Screen::OWNER_OFFER_WANTS),
+                        from.c_str());
+                }
+            }
+        }
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_a_qr_page_has_room_for_five_description_lines);
@@ -928,5 +1020,8 @@ int main(int, char**) {
     RUN_TEST(test_every_owner_text_fits_with_an_ordinary_name_in_full);
     RUN_TEST(test_the_widest_app_names_are_shortened_to_fit);
     RUN_TEST(test_an_owner_without_a_readable_name_is_the_app);
+    RUN_TEST(test_the_owners_offer_says_what_the_wearer_agrees_to);
+    RUN_TEST(test_an_offer_never_says_less_time_than_it_takes);
+    RUN_TEST(test_every_offer_of_the_owner_fits_its_page);
     return UNITY_END();
 }

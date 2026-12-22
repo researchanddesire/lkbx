@@ -342,18 +342,45 @@ void LKBX::drawBreakEndRequest(const String& requestedBy) {
 void LKBX::drawAcceptLock() {
     String name;
     String requestedBy;
-    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+    bool byOwner = false;
+    uint64_t duration = 0;
+    bool timeShown = true;
+    bool emergencyUnlock = true;
+    // However long it takes: the wearer decides on what this page says.
+    if (xSemaphoreTake(preferencesMutex, portMAX_DELAY) == pdTRUE) {
         preferences.begin(Keys::session);
-        name = preferences.getString(Keys::Session::lockName, "");
-        requestedBy = preferences.getString(Keys::Session::requestedBy, "");
+        name = preferences.getStoredString(Keys::Session::lockName);
+        requestedBy = preferences.getStoredString(Keys::Session::requestedBy);
+        if (lockbox::security::kOwnerControlEnabled &&
+            preferences.isKey(Keys::Session::ownerApp)) {
+            byOwner = true;
+            duration = preferences.getULong64(Keys::Session::duration, 0);
+            timeShown = preferences.getBool(Keys::Session::isTimeDisp, true);
+            emergencyUnlock = preferences.getBool(Keys::Session::isEUnlock,
+                                                  true);
+        }
         preferences.end();
         xSemaphoreGive(preferencesMutex);
+    }
+    if (byOwner) {
+        // From the box's owner (services/ownerSession.h). It can switch
+        // emergency unlock off, so nobody accepts it before this page is on
+        // the screen (checkOfferedLock tries again).
+        offerShown = drawNotice(
+            Str::Screen::ACCEPT_LOCK_TITLE,
+            ownerText::offering(freeSans9Glyph, requestedBy.c_str(),
+                                name.c_str(), duration, timeShown,
+                                emergencyUnlock)
+                .c_str(),
+            {Str::Action::ACCEPT}, {Str::Action::DECLINE});
+        return;
     }
     const std::string description =
         offerText::describe(freeSans9Glyph, requestedBy.c_str(), name.c_str());
     drawQRCode(Str::Screen::ACCEPT_LOCK_TITLE, description.c_str(),
                Str::Url::DOCS_QUICK_START, Str::Label::INFO,
                {Str::Action::ACCEPT}, {Str::Action::DECLINE});
+    offerShown = true;
 }
 
 void LKBX::drawVoteQR() {

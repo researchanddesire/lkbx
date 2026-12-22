@@ -16,6 +16,7 @@
 #include "constants/PerferenceKeys.h"
 #include "constants/strings.h"
 #include "services/lastInteraction.h"
+#include "services/ownerSession.h"
 #include "services/rad_ble.h"
 #include "services/settings.h"
 #include "ui/offerText.h"
@@ -54,13 +55,15 @@ void adopt(const std::uint8_t (&key)[owner::kKeyBytes]) {
     owned = true;
 }
 
-// The name goes first. The key is what makes an owner, so losing power in
-// between leaves a box without one.
+// The key goes in last. It is what makes an owner, so losing power in between
+// leaves a box without one.
 bool store(const std::uint8_t (&key)[owner::kKeyBytes], const char* app) {
     if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
         return false;
     }
     preferences.begin(Keys::owner, false);
+    // What an earlier owner may have left behind says nothing about this one.
+    preferences.clear();
     std::uint8_t stored[owner::kKeyBytes] = {};
     const bool saved =
         preferences.putString(Keys::Owner::name, app) > 0 &&
@@ -78,17 +81,20 @@ bool store(const std::uint8_t (&key)[owner::kKeyBytes], const char* app) {
     return saved;
 }
 
+// The owner's sessions go with the owner. While one of them holds the box
+// nothing is erased: nobody else could open it any more.
 bool erase() {
     if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
         return false;
     }
-    preferences.begin(Keys::owner, false);
-    const bool erased = !preferences.isKey(Keys::Owner::key) ||
-                        preferences.remove(Keys::Owner::key);
-    if (erased && preferences.isKey(Keys::Owner::name)) {
-        preferences.remove(Keys::Owner::name);
+    bool erased = ownerSession::dropLocked();
+    if (erased) {
+        preferences.begin(Keys::owner, false);
+        erased = !preferences.isKey(Keys::Owner::key) ||
+                 preferences.remove(Keys::Owner::key);
+        if (erased) preferences.clear();
+        preferences.end();
     }
-    preferences.end();
     xSemaphoreGive(preferencesMutex);
     return erased;
 }
@@ -214,6 +220,18 @@ Result readChallenge() {
         R"({"v":1,"kid":"%s","challenge":"%s","ttlMs":%lu})", keys->id,
         challenges.issue(connection, random, millis()),
         static_cast<unsigned long>(Challenges::kLifetimeMs));
+    return Result::success(answer);
+}
+
+Result signStatus(const char* nonce, const char* status) {
+    char answer[owner::kMaxMessageBytes];
+    std::lock_guard<std::mutex> lock(ownerMutex);
+    if (!owned) return Result::failure("invalid_state", kNoOwner);
+    if (owner::writeSignedStatus(ownerKeys, nonce, status, answer,
+                                 sizeof(answer)) == 0) {
+        return Result::failure("storage_failed",
+                               "The owner's key could not be read");
+    }
     return Result::success(answer);
 }
 

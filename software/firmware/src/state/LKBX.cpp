@@ -439,6 +439,7 @@ void LKBX::startPreflight() const {
             sm->process_event(Error{.error = ErrorT::NO_BACKPLATE});
             break;
         case Preflight::PADDLE_OPEN:
+            ownerSession::paddleOpened();
             eventLog::observeOpen();
             sm->process_event(Done{});
             break;
@@ -562,6 +563,9 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     // or any other session the dashboard gave the box), read again with the
     // session every second.
     bool asksDashboard = asksDashboardBeforeUnlock();
+    // A session of the box's owner has its end from the box's own clock, so
+    // its time shows on a box that has never been online too.
+    bool ownersSession = ownerSession::holds();
     bool displayElapsedTime = false;
     // Chaster freeze: "Frozen by Chaster" holds the countdown at frozenAt. The
     // anchor is a server epoch, so the paused value is identical after a reboot;
@@ -662,6 +666,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
                     preferences.end();
                     xSemaphoreGive(preferencesMutex);
                     asksDashboard = asksDashboardBeforeUnlock();
+                    ownersSession = ownerSession::holds();
                     seenCorrectionVersion = correctionVersion;
                     seenFreezeVersion = freezeVersion;
                     refreshedAt = millis();
@@ -802,7 +807,8 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             // unverified clock asks for Wi-Fi only while Wi-Fi is down
             // (ui/timeLine.h, rad-app#3414).
             const timeLine::Shows shows = timeLine::choose(
-                isTimeDisp, isTimeSynced, WiFiClass::status() == WL_CONNECTED);
+                isTimeDisp, isTimeSynced || (ownersSession && !isEmergencyBlocked),
+                WiFiClass::status() == WL_CONNECTED);
             const char *timeStr = timeLine::fixedText(shows);
             if (timeStr == nullptr) {
                 timeStr = formatTimeString(displayElapsedTime ? elapsedTimeMs

@@ -219,9 +219,7 @@ bool saveLocalLockTimerDuration(uint64_t durationMs) {
         return false;
     }
 
-    if (lockbox::security::kOwnerControlEnabled) {
-        ownerSession::dropEndedLocked();
-    }
+    ownerSession::dropEndedLocked();
 
     // The deadline goes in first and is read back. The flags that make this a
     // local timed lock follow only once it is stored, so a failed write can

@@ -27,6 +27,7 @@ WITHOUT_UNLOCK = {
     "pairing": OPEN,
     "pairing.wifi": OPEN,
     "blePairing": OPEN,
+    "ownerClaim": OPEN,
     "bleForget": OPEN,
     "bleForget.done": OPEN,
     "update.wifi": OPEN,

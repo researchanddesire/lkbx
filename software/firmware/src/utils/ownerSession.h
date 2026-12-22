@@ -31,7 +31,8 @@ constexpr std::uint64_t kDurationMaxMs = 365 * kDayMs;
 constexpr std::uint64_t kLockedInMaxMs = 7 * kDayMs;
 constexpr std::uint64_t kBreakMinMs = kMinuteMs;
 constexpr std::uint64_t kBreakMaxMs = kDayMs;
-// For a break the owner starts in a session that names no length.
+// When the offer does not say. It also counts for the breaks that only the
+// owner starts.
 constexpr std::uint64_t kBreakDefaultMs = 30 * kMinuteMs;
 constexpr std::uint64_t kBreakRegularityMaxMs = 365 * kDayMs;
 constexpr std::size_t kIdChars = 36;
@@ -89,6 +90,8 @@ inline Phase phaseOf(const char *lockState) {
 struct Stored {
     // False when it could not be read: then nothing below counts.
     bool read = false;
+    // The box has an owner now.
+    bool hasOwner = false;
 
     bool locked = false;
     bool localPlay = false;
@@ -150,8 +153,10 @@ struct Now {
 
 enum class Verdict : std::uint8_t {
     GO,             // carry it out
+    WITHDRAWN,      // the offer is gone: take it off the screen
     DONE,           // it is so already
     STORAGE_BUSY,   // the stored state could not be read
+    NO_OWNER,       // nobody to take commands from
     HELD_BY_OTHER,  // the dashboard's session, or the wearer's own
     UNSETTLED,      // the dashboard still has to hear how its session ended
     OCCUPIED,       // the page on the screen does not take it now
@@ -168,6 +173,9 @@ enum class Verdict : std::uint8_t {
 inline Verdict decide(const Request &request, const Stored &box,
                       const Now &now) {
     if (!box.read) return Verdict::STORAGE_BUSY;
+    // Nobody signed the command then, or the owner was removed after its
+    // signature was checked.
+    if (!box.hasOwner) return Verdict::NO_OWNER;
     const Holder holder = holderOf(box);
     if (holder == Holder::WEARER || holder == Holder::DASHBOARD)
         return Verdict::HELD_BY_OTHER;
@@ -190,7 +198,10 @@ inline Verdict decide(const Request &request, const Stored &box,
     }
 
     if (request.action == Action::UNLOCK) {
-        if (held) return Verdict::GO;
+        if (held) {
+            return box.phase == Phase::OFFERED ? Verdict::WITHDRAWN
+                                               : Verdict::GO;
+        }
         if (!over) return Verdict::NO_SESSION;
         // The motor may try again when the paddle did not open.
         return holder == Holder::NOBODY && now.paddleLocked ? Verdict::GO
@@ -215,8 +226,13 @@ inline Verdict decide(const Request &request, const Stored &box,
     }
 }
 
+// Whether the command changes anything: a command that is repeated does not.
+inline bool changes(Verdict verdict) {
+    return verdict == Verdict::GO || verdict == Verdict::WITHDRAWN;
+}
+
 inline bool succeeded(Verdict verdict) {
-    return verdict == Verdict::GO || verdict == Verdict::DONE;
+    return changes(verdict) || verdict == Verdict::DONE;
 }
 
 // The error code of the contract, and a sentence for whoever reads the log of
@@ -224,6 +240,7 @@ inline bool succeeded(Verdict verdict) {
 inline const char *code(Verdict verdict) {
     switch (verdict) {
         case Verdict::GO:
+        case Verdict::WITHDRAWN:
         case Verdict::DONE: return "";
         case Verdict::STORAGE_BUSY:
         case Verdict::HELD_BY_OTHER:
@@ -238,9 +255,11 @@ inline const char *code(Verdict verdict) {
 inline const char *message(Verdict verdict) {
     switch (verdict) {
         case Verdict::GO:
+        case Verdict::WITHDRAWN:
         case Verdict::DONE: return "";
         case Verdict::STORAGE_BUSY:
             return "Could not read the lock state; try again";
+        case Verdict::NO_OWNER: return "This Lockbox has no owner";
         case Verdict::HELD_BY_OTHER:
             return "The box holds a session that is not the owner's";
         case Verdict::UNSETTLED:
@@ -317,8 +336,11 @@ struct Sensors {
     bool backplateClosed = false;
 };
 
-// More than the longest status.
-constexpr std::size_t kStatusTextBytes = 256;
+// The longest status, of an offer that hides nothing. Signed and with the
+// longest name of a page around it, twice, it still has to fit a RAD BLE
+// answer (services/rad_ble.cpp).
+constexpr std::size_t kStatusTextChars = 182;
+constexpr std::size_t kStatusTextBytes = kStatusTextChars + 1;
 
 // Writes the status as JSON in the order of the contract. Every text in it is
 // one of the words above or an id, which has only letters, digits and "-"

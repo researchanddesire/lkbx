@@ -73,6 +73,8 @@ void initServices() {
     // Before Bluetooth answers anyone: a box that did not know its owner yet
     // would take unsigned requests.
     if (lockbox::security::kOwnerControlEnabled) boxOwner::load();
+    // Before anything can set the clock.
+    ownerSession::checkAtStart();
     initNimble(lkbx);
 
     initWM();

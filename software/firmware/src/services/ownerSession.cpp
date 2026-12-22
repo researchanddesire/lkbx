@@ -1,5 +1,7 @@
 #include "services/ownerSession.h"
 
+#if LKBX_OWNER
+
 #include <esp_log.h>
 
 #include <cstdio>
@@ -80,6 +82,7 @@ Stored readLocked() {
     box.endedByEmergency = id.length() > 0 && id == emergencyEnded;
 
     if (!preferences.begin(Keys::owner)) return box;
+    box.hasOwner = preferences.isKey(Keys::Owner::key);
     readNote(preferences.getStoredString(Keys::Owner::lastSession), box);
     preferences.end();
     box.read = true;
@@ -141,6 +144,21 @@ bool storeTimes(const Times &before, const Times &times) {
         preferences.remove(Keys::Session::keptStart);
     }
     return stored;
+}
+
+void restartTimesAfterClockLoss(const Stored &box) {
+    preferences.begin(Keys::session, false);
+    const Times before = readTimes();
+    Times times = before;
+    if (restartAfterClockLoss(
+            times, box.duration,
+            static_cast<std::uint64_t>(currentWallClockMs()))) {
+        storeTimes(before, times);
+        ESP_LOGW(OWNER_SESSION_TAG,
+                 "The clock went back: the owner's session starts its stored "
+                 "duration again");
+    }
+    preferences.end();
 }
 
 // --- What a command changes ---
@@ -211,6 +229,44 @@ bool storeStateLocked(const char *state) {
     return stored;
 }
 
+// The offer is gone. The wearer's own lock, started while the offer was being
+// stored, goes on (holderOf). Its end stays then, and of the offer everything
+// goes that would change how that lock looks: what makes it an offer first,
+// and the mark last, so that the next start can finish an interrupted removal
+// (checkAtStart).
+bool closeOfferLocked(const Stored &box) {
+    if (!box.localPlay) return storeStateLocked(Str::Protocol::ABANDONED);
+    preferences.begin(Keys::session, false);
+    bool removed = true;
+    for (const char *key :
+         {Keys::Session::lockState, Keys::Session::sessionId,
+          Keys::Session::requestedBy, Keys::Session::lockName,
+          Keys::Session::isTimeDisp, Keys::Session::displayElapsedTime,
+          Keys::Session::ownerApp}) {
+        if (preferences.isKey(key)) removed = preferences.remove(key) && removed;
+    }
+    preferences.end();
+    return removed;
+}
+
+// Everything the owner's session has left behind, but for the wearer's own
+// lock beside it.
+bool removeLocked(const Stored &box) {
+    if (box.localPlay) return closeOfferLocked(box);
+    clearSessionLocked();
+    return true;
+}
+
+void finishLocked(const Stored &box, End end) {
+    noteLocked(box.id, end);
+    if (box.phase == Phase::OFFERED) {
+        closeOfferLocked(box);
+    } else {
+        storeStateLocked(Str::Protocol::COMPLETED);
+    }
+    ESP_LOGI(OWNER_SESSION_TAG, "The owner's session ended: %s", endText(end));
+}
+
 bool storeLocked(const Request &request, const Stored &box,
                  std::uint64_t nowMs) {
     switch (request.action) {
@@ -223,11 +279,11 @@ bool storeLocked(const Request &request, const Stored &box,
             return storeStateLocked(Str::Protocol::BREAK_ENDING);
         case Action::UNLOCK: break;
     }
+    // The motor tries once more to open a box that holds nothing.
     if (holderOf(box) != Holder::OWNER) return true;
     noteLocked(box.id, End::OWNER);
     // A running session is over when its paddle has opened (paddleOpened).
-    return box.phase != Phase::OFFERED ||
-           storeStateLocked(Str::Protocol::ABANDONED);
+    return box.phase != Phase::OFFERED || closeOfferLocked(box);
 }
 
 }  // namespace
@@ -238,7 +294,7 @@ Verdict apply(const Request &request, bool connected, bool paddleLocked) {
     const auto nowMs = static_cast<std::uint64_t>(currentWallClockMs());
     const Stored box = readLocked();
     Verdict verdict = decide(request, box, {nowMs, connected, paddleLocked});
-    if (verdict == Verdict::GO) {
+    if (changes(verdict)) {
         if (!storeLocked(request, box, nowMs)) {
             verdict = Verdict::NOT_STORED;
         } else if (request.action == Action::SET_TIME) {
@@ -256,7 +312,7 @@ Stored read() {
     return box;
 }
 
-bool heldLocked() {
+bool holdsLocked() {
     // Both are cached, so that asking costs no read of flash.
     String id;
     String state;
@@ -268,21 +324,21 @@ bool heldLocked() {
            preferences.getLockedState();
 }
 
-bool held() {
+bool holds() {
     if (!takePreferences()) return false;
-    const bool result = heldLocked();
+    const bool held = holdsLocked();
     xSemaphoreGive(preferencesMutex);
-    return result;
+    return held;
 }
 
-Report readReportLocked() {
+Report reportLocked() {
     Report report;
     String id;
     String state;
     String app;
     if (!preferences.getSessionIdentity(id, state, &app)) return report;
     report.owners = app.length() > 0;
-    if (heldLocked()) report.inUseBy = app;
+    if (holdsLocked()) report.inUseBy = app;
     return report;
 }
 
@@ -323,38 +379,37 @@ bool accept() {
     return accepted;
 }
 
+bool end(End end) {
+    // The caller opens the box next, whether or not this is on record; it
+    // waits for the settings as Motor::unlock does.
+    if (xSemaphoreTake(preferencesMutex, portMAX_DELAY) != pdTRUE) return false;
+    const bool ended = endLocked(end);
+    xSemaphoreGive(preferencesMutex);
+    return ended;
+}
+
 bool endLocked(End end) {
     const Stored box = readLocked();
     if (!box.read || holderOf(box) != Holder::OWNER) return false;
-    noteLocked(box.id, end);
-    if (box.phase == Phase::OFFERED && box.localPlay) {
-        // The wearer's own lock goes on (holderOf). Of the offer, everything
-        // goes that would change how that lock looks; its end stays.
-        preferences.begin(Keys::session, false);
-        for (const char *key :
-             {Keys::Session::ownerApp, Keys::Session::sessionId,
-              Keys::Session::lockState, Keys::Session::requestedBy,
-              Keys::Session::lockName, Keys::Session::isTimeDisp,
-              Keys::Session::displayElapsedTime}) {
-            if (preferences.isKey(key)) preferences.remove(key);
-        }
-        preferences.end();
-        return true;
-    }
-    storeStateLocked(box.phase == Phase::OFFERED ? Str::Protocol::ABANDONED
-                                                 : Str::Protocol::COMPLETED);
-    ESP_LOGI(OWNER_SESSION_TAG, "The owner's session ended: %s", endText(end));
+    // The answer of the wearer, the five minutes an offer has and the owner's
+    // commands come from different tasks. Whichever comes first counts: an
+    // accepted offer cannot run out any more.
+    const bool offered = box.phase == Phase::OFFERED;
+    if ((end == End::DECLINED || end == End::TIMEOUT) && !offered) return false;
+    if (end == End::TIMER && offered) return false;
+    finishLocked(box, end);
     return true;
 }
 
 void paddleOpened() {
     // The paddle is open, and that must be on record.
     if (xSemaphoreTake(preferencesMutex, portMAX_DELAY) != pdTRUE) return;
-    if (heldLocked() && !preferences.getLockedState()) {
+    if (holdsLocked() && !preferences.getLockedState()) {
         const Stored box = readLocked();
         // An offer stands for an open box.
-        if (box.phase == Phase::RUNNING) {
-            endLocked(same(box.id, box.lastId) ? box.lastEnd : End::OWNER);
+        if (box.read && box.phase == Phase::RUNNING) {
+            finishLocked(box, same(box.id, box.lastId) ? box.lastEnd
+                                                       : End::OWNER);
         }
     }
     xSemaphoreGive(preferencesMutex);
@@ -362,20 +417,22 @@ void paddleOpened() {
 
 bool tidy() {
     if (!takePreferences()) return false;
-    const Stored box = readLocked();
-    const bool over = box.read && box.byOwner && !box.locked &&
-                      box.phase != Phase::OFFERED;
-    if (over) clearSessionLocked();
+    bool asksDashboard = false;
+    if (dropEndedLocked()) {
+        preferences.begin(Keys::base);
+        asksDashboard = preferences.getBool(Keys::Base::isPaired, false);
+        preferences.end();
+    }
     xSemaphoreGive(preferencesMutex);
-    return over;
+    return asksDashboard;
 }
 
-void dropEndedLocked() {
+bool dropEndedLocked() {
     const Stored box = readLocked();
-    if (box.read && box.byOwner && !box.locked &&
-        box.phase != Phase::OFFERED) {
-        clearSessionLocked();
-    }
+    if (!box.read || !box.byOwner || holderOf(box) == Holder::OWNER)
+        return false;
+    removeLocked(box);
+    return !box.localPlay;
 }
 
 bool dropLocked() {
@@ -383,34 +440,26 @@ bool dropLocked() {
     if (!box.read) return false;
     if (!box.byOwner) return true;
     if (box.locked) return false;
-    clearSessionLocked();
-    return true;
+    return removeLocked(box);
 }
 
 void checkAtStart() {
     xSemaphoreTake(preferencesMutex, portMAX_DELAY);
     const Stored box = readLocked();
-    if (box.read && box.byOwner) {
-        if (box.locked) {
-            preferences.begin(Keys::session, false);
-            const Times before = readTimes();
-            Times times = before;
-            if (restartAfterClockLoss(
-                    times, box.duration,
-                    static_cast<std::uint64_t>(currentWallClockMs()))) {
-                storeTimes(before, times);
-                ESP_LOGW(OWNER_SESSION_TAG,
-                         "The clock went back: the owner's session starts its "
-                         "stored duration again");
-            }
-            preferences.end();
-        } else if (box.phase != Phase::OFFERED) {
-            // It ended, or was accepted without getting as far as the lock.
-            if (box.phase == Phase::RUNNING && !same(box.id, box.lastId)) {
-                noteLocked(box.id, End::DECLINED);
-            }
-            clearSessionLocked();
-        }
+    const bool ownersSession = box.read && holderOf(box) == Holder::OWNER;
+    // The end is on record, but the box did not get as far as acting on it.
+    const bool noted = same(box.id, box.lastId);
+    if (ownersSession && box.phase == Phase::OFFERED) {
+        // It goes on the screen again, unless it was on its way out.
+        if (noted) removeLocked(box);
+    } else if (ownersSession && box.locked) {
+        restartTimesAfterClockLoss(box);
+    } else if (ownersSession) {
+        // Accepted without getting as far as the lock, or opened.
+        if (!noted) noteLocked(box.id, End::DECLINED);
+        removeLocked(box);
+    } else {
+        dropEndedLocked();
     }
     xSemaphoreGive(preferencesMutex);
 }
@@ -431,3 +480,5 @@ bool moveTimesLocked(std::int64_t jumpMs, bool madeInThisRun) {
 }
 
 }  // namespace ownerSession
+
+#endif  // LKBX_OWNER

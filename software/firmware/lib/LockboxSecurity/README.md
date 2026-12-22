@@ -196,3 +196,20 @@ An owned box takes only signed requests for everything that is not a read (`Owne
 - The box signs the answer to `owner.status` with a second derived key, over a nonce the app sends. No other read proves anything.
 
 Pairing keeps strangers from reading and writing, but two apps on one phone share one paired link: the signature is what tells the owner from the rest. The box itself, its buttons and its menus never need one.
+
+### Sessions of the owner
+
+The owner offers a session with `owner.session`; the wearer accepts it on the box, as an offer from the dashboard. The rules are `utils/ownerSession.h` and `utils/ownerSessionRequest.h`, the flash behind them is `src/services/ownerSession.cpp`.
+
+| The box holds | The owner may |
+|---------------|---------------|
+| Nothing | Offer a session |
+| The owner's offer | Withdraw it (`unlock`) |
+| The owner's session | Set the time left, start or end a break, unlock |
+| A session of the dashboard or of the wearer | Read. Every command answers `busy` |
+| The day after an emergency unlock | Read. An offer answers `invalid_state` |
+
+- The first session wins and only the one who started it changes or ends it. While the box holds the owner's, the dashboard's word for the box is not applied, and the box tells the dashboard that another app uses it.
+- The offer says whether the wearer has emergency unlock, and the wearer sees that before accepting. Without it a session has an end at most seven days ahead. During the session the owner can only switch it on.
+- Every time is a duration, never a date: the box may have no clock that was ever set. A box that lost all power starts the stored duration again and says in the status that it lost its clock.
+- `owner.status` says how the last session ended (declined, timeout, timer, owner, emergency), so an app that was away knows.

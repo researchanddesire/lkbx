@@ -54,6 +54,9 @@ radble::Result verifyRequest(const radble::RequestMessage &request,
 // now (readStoredLock in services/rad_ble.cpp).
 radble::Result readClaim();
 radble::Result readChallenge();
+// The answer to owner.status: `status` signed for whoever made `nonce`, which
+// has passed lockbox::owner::isNonce.
+radble::Result signStatus(const char *nonce, const char *status);
 radble::Result ask(JsonObjectConst args, const bleUpdate::BoxState &box);
 radble::Result confirm(JsonObjectConst args, const bleUpdate::BoxState &box);
 radble::Result release(JsonObjectConst args, const bleUpdate::BoxState &box);
@@ -88,7 +91,8 @@ void questionShown(std::uint32_t revision);
 bool allow();
 void refuse();
 
-// Removes the owner. False when flash did not take it: the owner stays.
+// Removes the owner and what is left of its sessions. False when the box is
+// locked for one, or when flash did not take it: the owner stays.
 bool remove();
 
 }  // namespace boxOwner

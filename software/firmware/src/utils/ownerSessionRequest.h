@@ -80,7 +80,6 @@ inline const char *parse(JsonObjectConst args, Request &request) {
     const bool timed = offer || request.action == Action::SET_TIME;
     bool duration = false;
     bool emergencyUnlock = false;
-    bool breakMax = false;
     for (JsonPairConst field : args) {
         const JsonString key = field.key();
         const JsonVariantConst value = field.value();
@@ -100,9 +99,8 @@ inline const char *parse(JsonObjectConst args, Request &request) {
             if (!readBool(value, request.breakEnabled))
                 return "breakEnabled is true or false";
         } else if (offer && key == "breakMax") {
-            breakMax =
-                readMs(value, kBreakMinMs, kBreakMaxMs, request.breakMax);
-            if (!breakMax) return "breakMax is between 60000 and 86400000 ms";
+            if (!readMs(value, kBreakMinMs, kBreakMaxMs, request.breakMax))
+                return "breakMax is between 60000 and 86400000 ms";
         } else if (offer && key == "breakRegularity") {
             if (!readMs(value, 0, kBreakRegularityMaxMs,
                         request.breakRegularity))
@@ -130,8 +128,6 @@ inline const char *parse(JsonObjectConst args, Request &request) {
     if (request.id[0] == '\0') return "sessionId is missing";
     if (timed && !duration) return "duration is missing";
     if (offer && !emergencyUnlock) return "emergencyUnlock is missing";
-    if (request.breakEnabled && !breakMax)
-        return "breakMax is missing for a session with breaks";
     if (offer && !request.emergencyUnlock && request.duration > kLockedInMaxMs)
         return "At most 7 days while emergency unlock is off";
     // It is switched on during a session, never off.
