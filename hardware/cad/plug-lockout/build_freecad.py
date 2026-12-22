@@ -13,9 +13,9 @@ Run headless with FreeCAD 1.0:
 
     freecadcmd build_freecad.py
 
-The Onshape exports in ``hardware/cad/`` are Git LFS files. If they are not
-checked out, point ``LKBX_CAD_DIR`` at a folder that holds real copies of
-``bottom-housing.step``, ``top-housing.step`` and ``lockbox-assembly.step``.
+It reads the Onshape exports ``bottom-housing.step``, ``top-housing.step`` and
+``lockbox-assembly.step`` from ``hardware/cad/``. Set ``LKBX_CAD_DIR`` to read
+them from another folder.
 
 Creates ``plug-lockout.FCStd`` next to this script and writes, into
 ``hardware/cad/`` (gitignored, regenerate them from the FCStd):
@@ -418,7 +418,7 @@ def build_params(doc):
 def build_interface(doc):
     solid = Part.read(str(BOTTOM_SOURCE))
     if len(solid.Solids) != 1:
-        raise RuntimeError("expected one solid in %s (is it an LFS pointer?)" % BOTTOM_SOURCE)
+        raise RuntimeError("expected one solid in %s" % BOTTOM_SOURCE)
     imp = doc.addObject("Part::Feature", "BottomHousingImport")
     imp.Label = "bottom-housing.step (Onshape export)"
     imp.Shape = solid.Solids[0]
@@ -990,7 +990,7 @@ def export_stl(shape, path):
 def main():
     for src in (BOTTOM_SOURCE, TOP_SOURCE, ASSEMBLY):
         if src.stat().st_size < 1000:
-            raise RuntimeError("%s is an LFS pointer; set LKBX_CAD_DIR to real STEP files" % src)
+            raise RuntimeError("%s is not a complete STEP file" % src)
     doc = App.newDocument("PlugLockout")
     build_params(doc)
     imp, interface = build_interface(doc)

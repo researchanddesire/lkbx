@@ -35,7 +35,7 @@ hardware-bundle/
 # Local development display captures
 captures/
 
-# CAD exports regenerated from the FreeCAD documents (STEP/STL are LFS patterns)
+# CAD exports regenerated from the FreeCAD documents
 hardware/cad/phone-vault.step
 hardware/cad/phone-vault-print.stl
 hardware/cad/phone-vault-escape-test-print.stl
