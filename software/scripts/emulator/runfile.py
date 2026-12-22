@@ -129,7 +129,7 @@ def summarize(d, facts, result, scenario=None, mode="recorded"):
     pass        the scenario reached its end and nothing below was seen
     fail        a finding: a panic, abort or assert; a watchdog or brownout line; a restart the
                 scenario does not expect; a failed internal allocation or task creation; a
-                milestone or an `expect` of the scenario not met
+                milestone or an `expect` of the scenario not met; a milestone of its `expect.never`
     incomplete  the scenario did not reach its end (a press was not taken, a limit was reached,
                 the emulator stopped) and there is no finding
     """
@@ -191,6 +191,10 @@ def summarize(d, facts, result, scenario=None, mode="recorded"):
     if s["failed_allocs"]:
         findings.append(f"{s['failed_allocs']} failed internal allocation(s) or task creation(s)")
     finished = mode == "live" or bool(result.get("finished"))
+    for label in expect.pop("never", []):
+        at = next((e["t"] for e in events if e["msg"] == label), None)
+        if at is not None:
+            findings.append(f"{label} at {at / 1000:.1f} s, which this scenario must never see")
     missing = [m for m in (wanted or []) if m not in msgs]
     if missing and finished:
         findings.append("milestones not reached: " + ", ".join(missing))

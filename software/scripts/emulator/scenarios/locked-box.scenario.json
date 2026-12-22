@@ -1,0 +1,15 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "locked-box",
+  "name": "A locked box",
+  "description": "From the home menu: open the timer page and press Enter on the time it offers. The run ends eight seconds into the lock, as if the power went, and leaves the flash of a box that holds a confirmed lock. Scenarios with \"boot\": {\"after\": \"locked-box\"} start from it.",
+  "limits": {"firmware_ms": 120000, "wall_s": 2400},
+  "expect": {"restarts": 0, "never": ["motor unlock"], "milestones": ["hello", "menu", "timer page", "locking", "motor lock", "locked"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "once": true, "chapter": "Home", "do": [{"at": 3000, "press": 150, "label": "enter pressed: timer page", "retry_until": "timer page"}]},
+    {"after": "timer page", "chapter": "Timer page", "do": [{"at": 3000, "press": 150, "label": "enter pressed: lock", "retry_until": "locking"}]},
+    {"after": "locking", "chapter": "Locking"},
+    {"after": "locked", "once": true, "chapter": "Locked", "do": [{"at": 8000, "end": true}]}
+  ]
+}

@@ -105,6 +105,15 @@ class Summary(unittest.TestCase):
         self.assertEqual(run_of(result={"finished": True, "restarts": 1}, scenario=sc)["summary"]["verdict"], "pass")
         self.assertEqual(run_of(scenario=sc)["summary"]["verdict"], "fail")
 
+    def test_a_milestone_the_scenario_must_never_see_fails_the_run(self):
+        sc = {"id": "x", "name": "X", "expect": {"never": ["locked"]}}
+        self.assertEqual(run_of(scenario=sc)["summary"]["verdict"], "pass")
+        sc["expect"] = {"never": ["locked", "menu"]}
+        for finished in (True, False):               # also when the scenario did not reach its end
+            s = run_of(result={"finished": finished}, scenario=sc)["summary"]
+            self.assertEqual(s["verdict"], "fail")
+            self.assertTrue(any(n.startswith("menu at ") for n in s["notes"]), s["notes"])
+
     def test_expectations_are_checked(self):
         sc = {"id": "x", "name": "X", "expect": {"ram_free_min_at_least": 60000}}
         self.assertEqual(run_of(scenario=sc)["summary"]["verdict"], "fail")

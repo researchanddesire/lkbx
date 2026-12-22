@@ -64,8 +64,9 @@ def get_build(args):
 
 def start_kind(args, scenario):
     """Which start a run records: "first", the first start of a new image (--first-start, or the
-    scenario's boot.primed false), or "normal", a start of the primed image. The two differ: on a
-    first start the firmware shows its calibration page and restarts after it."""
+    scenario's boot.primed false), or "normal", a start of the primed image or of the flash another
+    scenario left (boot.after). The two differ: on a first start the firmware shows its calibration
+    page and restarts after it."""
     first = getattr(args, "first_start", False) or not (scenario or {}).get("boot", {}).get("primed", True)
     return "first" if first else "normal"
 
@@ -191,8 +192,12 @@ def cmd_run(args):
     tools = emulator.find_tools()
     limits = scenario.get("limits", {})
     primed = start_kind(args, scenario) == "normal"
+    after = scenario.get("boot", {}).get("after") if primed else None
     try:
-        flash = builder.prime(info["dir"]) if primed else info["flash"]
+        if after:
+            flash = builder.flash_after(info, *load_scenario(after))
+        else:
+            flash = builder.prime(info["dir"]) if primed else info["flash"]
     except (builder.BuildError, emulator.EmulatorError) as e:
         raise SystemExit(str(e))
     stacks = not args.no_stacks
@@ -200,7 +205,8 @@ def cmd_run(args):
     raw = args.raw or os.path.join(emulator.home(), "runs", info["sha"][:12],
                                    f"{scenario['id']}-{time.strftime('%Y%m%d-%H%M%S')}")
     os.makedirs(args.out, exist_ok=True)
-    print(f"run {scenario['id']} on {info['sha'][:12]} ({'normal' if primed else 'first'} start), "
+    start = f"the start after {after}" if after else "normal start" if primed else "first start"
+    print(f"run {scenario['id']} on {info['sha'][:12]} ({start}), "
           f"recording {'+'.join(recorder)}; raw files in {raw}", flush=True)
     session = emulator.Session(tools, flash, info["elf"], raw, scenario=scenario,
                                end_tick=int(args.firmware_ms or limits.get("firmware_ms", 120000)),

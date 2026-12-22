@@ -45,6 +45,9 @@ class FakeWorld:
     def set_backplate(self, on):
         self.log.append((self.now, "backplate", on))
 
+    def set_stuck(self, on):
+        self.log.append((self.now, "stuck", on))
+
     def set_usb(self, on):
         self.log.append((self.now, "usb", on))
 
@@ -83,6 +86,43 @@ class BuiltInScenarios(unittest.TestCase):
             self.assertEqual(sc["id"] + ".scenario.json", name)
             own = {m["label"] for m in sc.get("milestones", [])}       # milestones the scenario adds itself
             self.assertLessEqual(set(sc.get("expect", {}).get("milestones", [])), known | own, name)
+
+    def test_a_scenario_that_starts_after_another_names_one_that_starts_from_the_primed_image(self):
+        chained = 0
+        for name in sorted(os.listdir(os.path.join(HERE, "scenarios"))):
+            sc = load(name[:-len(".scenario.json")])
+            if "after" in sc.get("boot", {}):
+                chained += 1
+                self.assertEqual(load(sc["boot"]["after"]).get("boot", {}), {}, name)
+        self.assertGreaterEqual(chained, 1)
+
+    def test_held_lock_restart_ends_locked_and_never_asks_for_an_open_paddle(self):
+        sc = load("held-lock-restart")
+        self.assertEqual(sc["world"], {"paddle": "locked", "backplate": False})
+        self.assertIn("motor unlock", sc["expect"]["never"])
+        w, p = play(sc, {2000: "hello", 6000: "wifi setup", 14000: "locking", 14100: "motor lock", 18000: "locked"})
+        self.assertTrue(p.finished)
+        self.assertEqual(w.now - 25, 18000 + 20000)
+        self.assertIn((23000, "backplate", True), w.log)
+
+    def test_failed_unlock_sticks_the_paddle_before_the_deadline_and_ends_on_the_error_page(self):
+        w, p = play(load("failed-unlock"), {
+            2000: "hello", 5150: "message page", 5250: "wifi setup", 9000: "menu", 12000: "timer page",
+            18000: "motor lock", 18300: "locking", 20300: "locked", 48000: "motor unlock", 50100: "locking",
+            52100: "motor lock", 52150: "message page"})
+        self.assertTrue(p.finished)
+        self.assertIn((25300, "stuck", True), w.log)
+        self.assertEqual(w.now - 25, 52150 + 5000)
+
+    def test_a_box_that_goes_home_after_a_failed_unlock_never_finishes_the_restart_scenario(self):
+        _, p = play(load("failed-unlock-restart"), {2000: "hello", 5250: "wifi setup", 9000: "menu"}, until=60000)
+        self.assertFalse(p.finished)
+        # What such a box does with the repeated Enter: it opens the timer page and could lock anew.
+        self.assertIn("timer page", load("failed-unlock-restart")["expect"]["never"])
+        _, p = play(load("failed-unlock-restart"), {2000: "hello", 5250: "wifi setup", 9000: "motor lock",
+                                                    9050: "locking", 11000: "locked", 48000: "motor unlock",
+                                                    50500: "menu"})
+        self.assertTrue(p.finished)
 
     def test_first_boot_presses_enter_and_ends_at_the_restart(self):
         w, p = play(load("first-boot"), {2000: "hello", 4700: "calibration", 6500: "motor calibration",
@@ -144,6 +184,13 @@ class Validation(unittest.TestCase):
             self.base(steps=[{"after": "menu", "surprise": 1}]),
             self.base(steps=[{"after": "menu", "do": [{"at": 0, "knob": 50}]}]),
             self.base(steps=[{"after": "menu", "do": [{"at": 0, "encoder_ramp": {"steps": 3}}]}]),
+            self.base(steps=[{"after": "menu", "do": [{"at": 0, "paddle": "open"}]}]),
+            self.base(boot={"flash": "mine.bin"}),
+            self.base(boot={"primed": 0}),
+            self.base(boot={"after": "x"}),                        # itself
+            self.base(boot={"after": "locked-box", "primed": False}),
+            self.base(expect={"never": ["no such milestone"]}),
+            self.base(expect={"never": "menu"}),
         ]
         for sc in bad:
             with self.assertRaises(scenario.ScenarioError, msg=json.dumps(sc)):
