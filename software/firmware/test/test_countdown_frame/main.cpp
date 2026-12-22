@@ -1,85 +1,91 @@
 #include <unity.h>
 
-#include <cstdint>
 #include <cstring>
+#include <initializer_list>
 
-#include "../../src/constants/Sizes.h"
 #include "../../src/ui/countdownFrame.h"
 
 // The countdown task works out the time line ten times a second and used to
 // send it to the display every time: 15,360 pixels, one at a time, for a line
-// that changes once a second at most. It now sends the band only when its
-// fingerprint differs from the band on the screen (ui/countdownFrame.h).
+// that changes once a second at most. It writes the band again only when it
+// reads differently from the band on the screen (ui/countdownFrame.h).
+
+using countdownFrame::Band;
+using countdownFrame::Layout;
 
 void setUp() {}
 void tearDown() {}
 
 namespace {
 
-constexpr int HEIGHT = 48;
-constexpr size_t BYTES = countdownFrame::rowBytes(Display::WIDTH, HEIGHT);
-uint8_t band[BYTES];
-uint8_t other[BYTES];
-
-void test_a_band_covers_the_canvas_rows() {
-    // GFXcanvas1 keeps one bit per pixel, each row padded to a whole byte.
-    TEST_ASSERT_EQUAL_UINT32(40 * 48, BYTES);
-    TEST_ASSERT_EQUAL_UINT32(41, countdownFrame::rowBytes(321, 1));
-    TEST_ASSERT_EQUAL_UINT32(0, countdownFrame::rowBytes(320, 0));
+Band band(Layout layout, const char *line, const char *reason = "") {
+    Band made;
+    made.write(layout, line, reason);
+    return made;
 }
 
-void test_the_same_band_is_not_drawn_twice() {
-    memset(band, 0, sizeof(band));
-    band[100] = 0x3c;
-    memcpy(other, band, sizeof(band));
-    TEST_ASSERT_EQUAL_UINT32(countdownFrame::fingerprint(band, BYTES, 44, HEIGHT),
-                             countdownFrame::fingerprint(other, BYTES, 44, HEIGHT));
+void test_the_same_line_is_not_written_twice() {
+    TEST_ASSERT_TRUE(band(Layout::TIME, "9:59") == band(Layout::TIME, "9:59"));
+    TEST_ASSERT_FALSE(band(Layout::TIME, "9:59") != band(Layout::TIME, "9:59"));
+    TEST_ASSERT_TRUE(band(Layout::HELD_TIME, "9:59", "Hygiene opening") ==
+                     band(Layout::HELD_TIME, "9:59", "Hygiene opening"));
 }
 
-void test_one_changed_pixel_is_drawn() {
-    memset(band, 0, sizeof(band));
-    memcpy(other, band, sizeof(band));
-    for (size_t index = 0; index < BYTES; index += 97) {
-        for (uint8_t bit = 1; bit != 0; bit = static_cast<uint8_t>(bit << 1)) {
-            other[index] = bit;
-            TEST_ASSERT_NOT_EQUAL(
-                countdownFrame::fingerprint(band, BYTES, 44, HEIGHT),
-                countdownFrame::fingerprint(other, BYTES, 44, HEIGHT));
-            other[index] = 0;
-        }
+void test_the_next_second_is_written() {
+    TEST_ASSERT_TRUE(band(Layout::TIME, "9:59") != band(Layout::TIME, "9:58"));
+}
+
+void test_the_same_words_in_another_layout_are_written() {
+    // A freeze that lands on a running countdown keeps the time and moves it.
+    TEST_ASSERT_TRUE(band(Layout::TIME, "9:59") !=
+                     band(Layout::HELD_TIME, "9:59"));
+    TEST_ASSERT_TRUE(band(Layout::TIME, "9:59") !=
+                     band(Layout::LONG_TIME, "9:59"));
+    TEST_ASSERT_TRUE(band(Layout::NOTICE, "Connect Wi-Fi") !=
+                     band(Layout::LOCKOUT_NOTICE, "Connect Wi-Fi"));
+}
+
+void test_a_new_reason_is_written() {
+    TEST_ASSERT_TRUE(band(Layout::HELD_TIME, "9:59", "Time paused") !=
+                     band(Layout::HELD_TIME, "9:59", "Pillory"));
+}
+
+void test_what_was_written_before_does_not_linger() {
+    Band reused = band(Layout::HELD_TIME, "9:59", "Pillory");
+    reused.write(Layout::TIME, "9:59");
+    TEST_ASSERT_TRUE(reused == band(Layout::TIME, "9:59"));
+}
+
+void test_long_text_is_cut_not_overrun() {
+    char text[200];
+    memset(text, 'a', sizeof(text));
+    text[sizeof(text) - 1] = '\0';
+    const Band cut = band(Layout::HELD_TIME, text, text);
+    TEST_ASSERT_EQUAL_UINT32(sizeof(cut.line) - 1, strlen(cut.line));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(cut.reason) - 1, strlen(cut.reason));
+}
+
+void test_which_page_a_band_belongs_to() {
+    TEST_ASSERT_TRUE(band(Layout::HELD_TIME, "").held());
+    TEST_ASSERT_TRUE(band(Layout::HELD_TEXT, "").held());
+    TEST_ASSERT_TRUE(band(Layout::LOCKOUT_TIME, "").lockout());
+    TEST_ASSERT_TRUE(band(Layout::LOCKOUT_NOTICE, "").lockout());
+    for (Layout layout : {Layout::TIME, Layout::LONG_TIME, Layout::NOTICE}) {
+        TEST_ASSERT_FALSE(band(layout, "").held());
+        TEST_ASSERT_FALSE(band(layout, "").lockout());
     }
-}
-
-void test_the_same_pixels_elsewhere_are_drawn() {
-    memset(band, 0x55, sizeof(band));
-    const uint32_t onTimerPage =
-        countdownFrame::fingerprint(band, BYTES, 44, HEIGHT);
-    // The held page's band starts lower; the lockout page shows fewer rows.
-    TEST_ASSERT_NOT_EQUAL(onTimerPage,
-                          countdownFrame::fingerprint(band, BYTES, 96, HEIGHT));
-    TEST_ASSERT_NOT_EQUAL(
-        onTimerPage,
-        countdownFrame::fingerprint(
-            band, countdownFrame::rowBytes(Display::WIDTH, 24), 44, 24));
-    TEST_ASSERT_NOT_EQUAL(
-        countdownFrame::fingerprint(band, 0, 44, 24),
-        countdownFrame::fingerprint(band, 0, 44, 48));
-}
-
-void test_a_canvas_without_memory_has_a_fingerprint() {
-    // The canvas could not get its buffer: nothing is drawn, nothing crashes.
-    TEST_ASSERT_EQUAL_UINT32(countdownFrame::fingerprint(nullptr, BYTES, 44, HEIGHT),
-                             countdownFrame::fingerprint(nullptr, BYTES, 44, HEIGHT));
 }
 
 }  // namespace
 
 int main() {
     UNITY_BEGIN();
-    RUN_TEST(test_a_band_covers_the_canvas_rows);
-    RUN_TEST(test_the_same_band_is_not_drawn_twice);
-    RUN_TEST(test_one_changed_pixel_is_drawn);
-    RUN_TEST(test_the_same_pixels_elsewhere_are_drawn);
-    RUN_TEST(test_a_canvas_without_memory_has_a_fingerprint);
+    RUN_TEST(test_the_same_line_is_not_written_twice);
+    RUN_TEST(test_the_next_second_is_written);
+    RUN_TEST(test_the_same_words_in_another_layout_are_written);
+    RUN_TEST(test_a_new_reason_is_written);
+    RUN_TEST(test_what_was_written_before_does_not_linger);
+    RUN_TEST(test_long_text_is_cut_not_overrun);
+    RUN_TEST(test_which_page_a_band_belongs_to);
     return UNITY_END();
 }

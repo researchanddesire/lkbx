@@ -34,9 +34,10 @@ With `LKBX_MEM_DIAG` the activity log task logs every ten seconds
 ```
 Diag M up=<ms> free=<n> largest=<n> lowest=<n> failed=<n> ext=<n> tasks=<n> run=<n>
 Diag T <name>,<core>,<priority>,<least stack left>,<run time>;<name>,...
+Diag F <part>,<pictures>,<draw us>,<send us>,<longest us>,<intervals>,<moving ms>,<busy>;...
 ```
 
-for every task in the system, the SDK's own included (Wi-Fi, lwIP, the
+`T` is for every task in the system, the SDK's own included (Wi-Fi, lwIP, the
 Bluetooth controller and host, the MQTT client). `free`, `largest` and
 `lowest` are internal RAM; a core of `-` is a task that may run on either;
 the run time is in microseconds and wraps after 71 minutes. For internal bytes
@@ -44,6 +45,16 @@ per task (`Diag H`), add `CONFIG_HEAP_POISONING_LIGHT=y` and
 `CONFIG_HEAP_TASK_TRACKING=y` to a copy of the overlay: the heap then records
 who allocated each block, at a cost of about 12 bytes per block, so take the
 RAM figures from a build without it.
+
+`F` is what was drawn in the last ten seconds, by part of the screen
+(`src/services/frameDiag.h`): the pictures sent, the time to make them and to
+send them, the longest one, and `intervals` pictures over `moving ms`, which is
+the frame rate while the page moved (a gap of more than a second is a page at
+rest and is not counted). `busy` counts pictures that were not sent because
+another task held the display. `press` is the time from a button press to the
+end of the first page, menu or dial drawn after it. A `DisplayFrame`
+(`src/services/display.h`) names its part and times itself; in every other
+build that costs nothing.
 
 ## A session on the Test Rig
 
@@ -96,7 +107,8 @@ settle steps run only when the session ends early (a step failed or the time
 limit passed), for 90 s at most, before the backups are written back (a wait
 for a one-minute timer lock to end). A run that wants the Lockbox leaves no
 time for them, so keep any lock in the steps to a minute: the box opens by
-itself when its timer runs out.
+itself when its timer runs out. A session ends after 25 minutes;
+`--limit-minutes` gives a soak more.
 
 ## Reading a session
 

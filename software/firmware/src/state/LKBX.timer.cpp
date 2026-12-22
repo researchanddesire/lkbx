@@ -1,16 +1,28 @@
 #include "LKBX.h"
 
-#include <esp_heap_caps.h>
-#include <new>
-
 #include "LockboxDuration.h"
 
 #include "Fonts/FreeSans9pt7b.h"
-#include "ui/Animation.h"
-#include "utils/memory.h"
 #include "utils/timerDialLabel.h"
 
-void drawArc(GFXcanvas16 *canvas, int rawSteps, int value, int min, int max) {
+namespace {
+
+// The dial with its label, in the middle of the page.
+constexpr int kDialSize = 128;
+constexpr int kDialLeft = Display::WIDTH / 2 - kDialSize / 2;
+constexpr int kDialTop =
+    Display::HEIGHT / 2 - kDialSize / 2 + Display::StatusbarHeight;
+
+// How often the dial is looked at. A turn is on the screen about this long
+// after the hand made it, and what is on the screen is what a press locks for.
+constexpr uint32_t kDialPollMs = 15;
+// The pause after a picture (LKBX.menu.cpp).
+constexpr uint32_t kAfterPictureMs = 5;
+
+}  // namespace
+
+static void drawArc(Adafruit_GFX &gfx, int rawSteps, int value, int min,
+                    int max) {
     const int RADIUS = 64;
     const int INNER_RADIUS = 54;
     const int CENTER_X = 64;
@@ -32,7 +44,8 @@ void drawArc(GFXcanvas16 *canvas, int rawSteps, int value, int min, int max) {
         int y2 = CENTER_Y - sin(angle) * RADIUS;
 
         uint16_t color = (i <= activeSteps) ? ST77XX_GREEN : Colors::bgGray900;
-        canvas->drawLine(x1, y1, x2, y2, color);
+        gfx.drawLine(kDialLeft + x1, kDialTop + y1, kDialLeft + x2,
+                     kDialTop + y2, color);
     }
 }
 
@@ -50,15 +63,13 @@ const int maxDays = maxHours + 30 - offsetDays;
 const int maxWeeks = maxDays + 8 - offsetWeeks;
 const int maxMonths = maxWeeks + 12 - offsetMonths;
 const int maxYears = maxMonths + 1000 - offsetYears;
-GFXcanvas16 *timerCanvas = nullptr;
 
-void drawTimerConfigTask(void *pvParameters) {
-    auto *lkbx = static_cast<LKBX *>(pvParameters);
-
-    // The title and hints at once, the dial once its canvas is there. The
-    // page this visit asked for (TimerPage::REDRAW) is then up, and the loop
-    // below only adds the dial to it. If the display was busy, the loop
-    // draws the whole page instead.
+// The timer page's work, until the page is left.
+static void runTimerConfig(LKBX *lkbx) {
+    // The title and hints at once, then the dial. The page this visit asked
+    // for (TimerPage::REDRAW) is then up, and the loop below only adds the
+    // dial to it. If the display was busy, the loop draws the whole page
+    // instead.
     if (lkbx->drawTimerFrame()) {
         LKBX::TimerPage expected = LKBX::TimerPage::REDRAW;
         lkbx->timerPage.compare_exchange_strong(expected,
@@ -75,35 +86,11 @@ void drawTimerConfigTask(void *pvParameters) {
     char durationString[24];
     strncpy(durationString, Str::Screen::TIMER_DEFAULT, sizeof(durationString));
 
-    // Wait for a contiguous block large enough for the 128x128 canvas buffer
-    // (128 * 128 * 2 = 32768 bytes) plus object overhead.
-    constexpr size_t canvasBytes = 128 * 128 * sizeof(uint16_t) + 256;
-    while (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < canvasBytes &&
-           isInCorrectState(lkbx)) {
-        printMemoryDiagnostics("drawTimerConfigTask");
-        vTaskDelay(100 / portTICK_PERIOD_MS);
-    }
-
-    if (isInCorrectState(lkbx)) {
-        timerCanvas = new (std::nothrow) GFXcanvas16(128, 128);
-    }
-
-    if (timerCanvas == nullptr || timerCanvas->getBuffer() == nullptr) {
-        ESP_LOGE(TIMER_TAG, "Failed to allocate timer canvas");
-        delete timerCanvas;
-        timerCanvas = nullptr;
-        // Say so instead of leaving a blank page. No duration was shown, so
-        // Lock is refused (LocalTimerTransitions.inc).
-        if (isInCorrectState(lkbx)) lkbx->drawTimerUnavailable();
-        TaskHandles::timerConfig = nullptr;
-        vTaskDelete(nullptr);
-        return;
-    }
-
     while (isInCorrectState(lkbx)) {
-        // If we're sleeping, don't draw anything (poll often for encoder wake).
+        // If we're sleeping, don't draw anything. The idle task watches the
+        // dial then, and turns the screen on again.
         if (idleState != IdleState::NOT_IDLE) {
-            vTaskDelay(100 / portTICK_PERIOD_MS);
+            vTaskDelay(pdMS_TO_TICKS(kDialPollMs));
             continue;
         }
 
@@ -121,7 +108,7 @@ void drawTimerConfigTask(void *pvParameters) {
             if (!lkbx->drawTimerFrame()) {
                 // The display was busy: try again rather than leave the
                 // page without its title and hints.
-                vTaskDelay(100 / portTICK_PERIOD_MS);
+                vTaskDelay(pdMS_TO_TICKS(kDialPollMs));
                 continue;
             }
             lkbx->timerPage.store(LKBX::TimerPage::DIAL);
@@ -129,11 +116,9 @@ void drawTimerConfigTask(void *pvParameters) {
         }
 
         if (!isFirstRun && !turned) {
-            vTaskDelay(250 / portTICK_PERIOD_MS);
+            vTaskDelay(pdMS_TO_TICKS(kDialPollMs));
             continue;
         }
-
-        timerCanvas->fillScreen(ST77XX_BLACK);
 
         // the first 120 ticks are in units of seconds,
         // the next 120 ticks are in units of minutes,
@@ -146,40 +131,43 @@ void drawTimerConfigTask(void *pvParameters) {
         using lockbox::security::durationMilliseconds;
         int count = 0;
         DurationUnit unit = DurationUnit::Seconds;
+        // The first and last tick of the unit the dial is in.
+        int first = 0;
+        int last = maxSeconds;
+        // The arc starts at 30 seconds, the shortest lock.
+        int arcFrom = 30;
         if (encoderValue < maxSeconds) {
             count = encoderValue;
-            unit = DurationUnit::Seconds;
-            drawArc(timerCanvas, maxSeconds, encoderValue, 30, maxSeconds);
         } else if (encoderValue < maxMinutes) {
             count = encoderValue - maxSeconds + offsetMinutes;
             unit = DurationUnit::Minutes;
-            drawArc(timerCanvas, maxMinutes - maxSeconds, encoderValue,
-                    maxSeconds, maxMinutes);
+            arcFrom = first = maxSeconds;
+            last = maxMinutes;
         } else if (encoderValue < maxHours) {
             count = encoderValue - maxMinutes + offsetHours;
             unit = DurationUnit::Hours;
-            drawArc(timerCanvas, maxHours - maxMinutes, encoderValue,
-                    maxMinutes, maxHours);
+            arcFrom = first = maxMinutes;
+            last = maxHours;
         } else if (encoderValue < maxDays) {
             count = encoderValue - maxHours + offsetDays;
             unit = DurationUnit::Days;
-            drawArc(timerCanvas, maxDays - maxHours, encoderValue, maxHours,
-                    maxDays);
+            arcFrom = first = maxHours;
+            last = maxDays;
         } else if (encoderValue < maxWeeks) {
             count = encoderValue - maxDays + offsetWeeks;
             unit = DurationUnit::Weeks;
-            drawArc(timerCanvas, maxWeeks - maxDays, encoderValue, maxDays,
-                    maxWeeks);
+            arcFrom = first = maxDays;
+            last = maxWeeks;
         } else if (encoderValue < maxMonths) {
             count = encoderValue - maxWeeks + offsetMonths;
             unit = DurationUnit::Months;
-            drawArc(timerCanvas, maxMonths - maxWeeks, encoderValue, maxWeeks,
-                    maxMonths);
+            arcFrom = first = maxWeeks;
+            last = maxMonths;
         } else {
             count = encoderValue - maxMonths + offsetYears;
             unit = DurationUnit::Years;
-            drawArc(timerCanvas, maxYears - maxMonths, encoderValue, maxMonths,
-                    maxYears);
+            arcFrom = first = maxMonths;
+            last = maxYears;
         }
         const bool validDuration = durationMilliseconds(count, unit, duration);
         timerDial::formatLabel(durationString, sizeof(durationString), count, unit);
@@ -190,23 +178,30 @@ void drawTimerConfigTask(void *pvParameters) {
             continue;
         }
 
-        int16_t x1, y1;
-        uint16_t w, h;
+        {
+            DisplayFrame frame(frameDiag::Part::DIAL);
+            if (!frame) {
+                // The display was busy. The page still holds the duration it
+                // shows; the turn is drawn, and counts, on the next pass.
+                vTaskDelay(pdMS_TO_TICKS(kDialPollMs));
+                continue;
+            }
+            // Looked at again with the display held: a dial must not land on
+            // the page that has replaced this one meanwhile.
+            if (!isInCorrectState(lkbx)) break;
 
-        timerCanvas->setFont(&FreeSans9pt7b);
-        timerCanvas->getTextBounds(durationString, 0, 0, &x1, &y1, &w, &h);
+            Adafruit_GFX &gfx = lkbx->display;
+            gfx.fillRect(kDialLeft, kDialTop, kDialSize, kDialSize,
+                         ST77XX_BLACK);
+            drawArc(gfx, last - first, encoderValue, arcFrom, last);
 
-        int x = (128 - w) / 2;
-
-        timerCanvas->setCursor(x, 110);
-        timerCanvas->setTextColor(ST77XX_WHITE);
-        timerCanvas->println(durationString);
-
-        if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            ui::fastBlit(lkbx->display, Display::WIDTH / 2 - 64,
-                         Display::HEIGHT / 2 - 64 + Display::StatusbarHeight,
-                         timerCanvas->getBuffer(), 128, 128);
-            xSemaphoreGive(displayMutex);
+            int16_t x1, y1;
+            uint16_t w, h;
+            gfx.setFont(&FreeSans9pt7b);
+            gfx.setTextColor(ST77XX_WHITE);
+            gfx.getTextBounds(durationString, 0, 0, &x1, &y1, &w, &h);
+            gfx.setCursor(kDialLeft + (kDialSize - w) / 2, kDialTop + 110);
+            gfx.print(durationString);
         }
 
         lkbx->duration = duration;
@@ -214,11 +209,12 @@ void drawTimerConfigTask(void *pvParameters) {
         lastEncoderValue = encoderValue;
         isFirstRun = false;
 
-        vTaskDelay(100 / portTICK_PERIOD_MS);
+        vTaskDelay(pdMS_TO_TICKS(kAfterPictureMs));
     }
+}
 
-    delete timerCanvas;
-    timerCanvas = nullptr;
+static void drawTimerConfigTask(void *pvParameters) {
+    runTimerConfig(static_cast<LKBX *>(pvParameters));
 
     TaskHandles::timerConfig = nullptr;
     vTaskDelete(nullptr);

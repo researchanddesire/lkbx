@@ -8,6 +8,7 @@
 //
 //   Diag M up=<ms> free=<n> largest=<n> lowest=<n> failed=<n> ext=<n> tasks=<n> run=<n>
 //   Diag T <name>,<core>,<priority>,<stack left>,<run time>;<name>,...
+//   Diag F <part>,<pictures>,...;<part>,...           (services/frameDiag.h)
 //   Diag H <name>,<internal bytes>,<blocks>;<name>,...
 //
 // A core of "-" is a task that may run on either. The run times (and `run`,

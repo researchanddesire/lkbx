@@ -15,11 +15,15 @@
 namespace {
 
     constexpr int kLockIconSize = Display::Icons::Big;
+    constexpr int kLockX = Display::WIDTH / 2 - kLockIconSize / 2;
+    constexpr int kLockY =
+        Display::HEIGHT / 2 - kLockIconSize / 2 + Display::StatusbarHeight;
+    // The first picture stands a little longer than the ones after it.
+    constexpr uint32_t kLockFirstFrameMs = 150;
+    constexpr uint32_t kLockFrameMs = 33;
+    constexpr uint32_t kLockHoldPollMs = 100;
 
-    // Draws the "LOCAL PLAY" caption straight onto the display. Used as the
-    // playback's PostBlitFn, so it runs while blitFrame already holds
-    // displayMutex — it must NOT take the mutex itself.
-    void drawLocalPlayPostBlit(Adafruit_ST7789& display, void* /*context*/) {
+    void drawLocalPlayCaption(BufferedDisplay& display) {
         const char* word = Str::Overlay::LOCAL_PLAY;
         display.setFont(&FreeSans9pt7b);
         int16_t x1 = 0;
@@ -32,82 +36,73 @@ namespace {
         display.print(word);
     }
 
-    bool isLockingState(void* context) {
-        return static_cast<LKBX*>(context)->sm->is("locking"_s);
-    }
+    void playLockAnimation(LKBX* lkbx) {
+        int hueShiftAmount = 0;
+        bool isLocalPlay = false;
 
-    bool shouldHoldLockFrame(void* context) {
-        auto* lkbx = static_cast<LKBX*>(context);
-        return lkbx->sm->is("locking"_s) || lkbx->sm->is("locking.preflight"_s);
+        if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) ==
+            pdTRUE) {
+            preferences.begin(Keys::base);
+            isLocalPlay = preferences.getBool(Keys::Base::isLocalPlay, false);
+            hueShiftAmount = preferences.getInt(Keys::Base::hueShift, 0);
+            preferences.end();
+            xSemaphoreGive(preferencesMutex);
+        }
+
+        ESP_LOGD(LKBX_TAG, "hueShiftAmount: %d", hueShiftAmount);
+
+        // The unlock at the end of a session's timer leaves the lock and the
+        // local flag stored until its paddle is seen open
+        // (utils/naturalUnlock.h). It is drawn as the unlock it is, as it was
+        // while both were cleared before the motor moved.
+        const bool endingSession =
+            naturalUnlock::tracker.isOpening(lkbx->motor.lockId);
+        if (endingSession) isLocalPlay = false;
+
+        // Lock animation plays the frames forwards; unlock plays them in
+        // reverse. Either way the last one drawn stays up.
+        const bool animateAsLock = isLocked() && !endingSession;
+
+        ui::TintedPicture tint;
+        bool pageDrawn = false;
+        auto show = [&](int index) {
+            const uint16_t* padlock = tint.turned(
+                lock_icons[index], kLockIconSize * kLockIconSize,
+                hueShiftAmount);
+            DisplayFrame frame(frameDiag::Part::LOCK_ANIMATION);
+            if (!frame) return;
+            if (!pageDrawn) clearScreen(lkbx->display);
+            pageDrawn = true;
+            lkbx->display.blit(kLockX, kLockY, padlock, kLockIconSize,
+                               kLockIconSize);
+            if (isLocalPlay) drawLocalPlayCaption(lkbx->display);
+        };
+        auto frameAt = [&](int step) {
+            return animateAsLock ? step : lock_icons_length - 1 - step;
+        };
+
+        TickType_t wakeTime = xTaskGetTickCount();
+        for (int step = 0;
+             step < lock_icons_length && lkbx->sm->is("locking"_s); step++) {
+            show(frameAt(step));
+            vTaskDelayUntil(&wakeTime, pdMS_TO_TICKS(step == 0
+                                                         ? kLockFirstFrameMs
+                                                         : kLockFrameMs));
+        }
+
+        auto holds = [lkbx]() {
+            return lkbx->sm->is("locking"_s) ||
+                   lkbx->sm->is("locking.preflight"_s);
+        };
+        // Whatever cut the animation short, its end is what stays up.
+        if (holds()) show(frameAt(lock_icons_length - 1));
+        while (holds()) vTaskDelay(pdMS_TO_TICKS(kLockHoldPollMs));
     }
 
 }  // namespace
 
 void drawLockAnimationTask(void* pvParameters) {
-    auto* lkbx = static_cast<LKBX*>(pvParameters);
-
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(lkbx->display);
-        xSemaphoreGive(displayMutex);
-    }
-
-    int hueShiftAmount = 0;
-    bool isLocalPlay = false;
-
-    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-        preferences.begin(Keys::base);
-        isLocalPlay = preferences.getBool(Keys::Base::isLocalPlay, false);
-        hueShiftAmount = preferences.getInt(Keys::Base::hueShift, 0);
-        preferences.end();
-        xSemaphoreGive(preferencesMutex);
-    }
-
-    ESP_LOGD(LKBX_TAG, "hueShiftAmount: %d", hueShiftAmount);
-
-    // The unlock at the end of a session's timer leaves the lock and the
-    // local flag stored until its paddle is seen open (utils/naturalUnlock.h).
-    // It is drawn as the unlock it is, as it was while both were cleared
-    // before the motor moved.
-    const bool endingSession =
-        naturalUnlock::tracker.isOpening(lkbx->motor.lockId);
-    if (endingSession) isLocalPlay = false;
-
-    // Lock animation plays the frames forwards; unlock plays them in reverse
-    // and therefore holds on the first frame instead of the last.
-    const bool animateAsLock = isLocked() && !endingSession;
-    const int lastIndex = lock_icons_length - 1;
-
-    const ui::FrameSequence sequence = {
-        lock_icons,
-        lock_icons_length,
-        kLockIconSize,
-        kLockIconSize,
-    };
-
-    ui::AnimationPlayback playback = {
-        .display = &lkbx->display,
-        .sequence = &sequence,
-        .timing = {.firstFrameDelayMs = 150,
-                   .frameDelayMs = 33,
-                   .holdDelayMs = 100},
-        .bitmapX = Display::WIDTH / 2 - kLockIconSize / 2,
-        .bitmapY =
-            Display::HEIGHT / 2 - kLockIconSize / 2 + Display::StatusbarHeight,
-        .hueShiftDegrees = hueShiftAmount,
-        .reverse = !animateAsLock,
-        .loop = false,
-        .holdFrameIndex = animateAsLock ? lastIndex : 0,
-        .overlayFirstFrame = nullptr,
-        .overlayContext = nullptr,
-        .afterBlit = isLocalPlay ? drawLocalPlayPostBlit : nullptr,
-        .afterBlitContext = nullptr,
-        .shouldPlayFrame = isLockingState,
-        .shouldHold = shouldHoldLockFrame,
-        .context = lkbx,
-    };
-
-    ui::runAnimationPlayback(playback);
-
+    playLockAnimation(static_cast<LKBX*>(pvParameters));
     TaskHandles::drawLockAnim = nullptr;
     vTaskDelete(nullptr);
 }
@@ -149,8 +144,8 @@ namespace {
     volatile bool sLoadingTextDirty = false;
     const char* sLoadingText = "";
 
-    // Caller must already hold displayMutex.
-    void drawLoadingCaption(Adafruit_ST7789& display, const char* text) {
+    // Call it inside a DisplayFrame.
+    void drawLoadingCaption(BufferedDisplay& display, const char* text) {
         display.fillRect(0, kLoadingCaptionY, Display::WIDTH, kLoadingCaptionH,
                          Colors::black);
         if (text == nullptr || text[0] == '\0') {
@@ -186,6 +181,7 @@ namespace {
 
         int frameIndex = 0;
         bool needFullRedraw = true;
+        TickType_t wakeTime = xTaskGetTickCount();
 
         while (sLoadingActive) {
             if (sLoadingPaused) {
@@ -194,35 +190,35 @@ namespace {
                 sLoadingPausedAck = true;
                 needFullRedraw = true;
                 vTaskDelay(50 / portTICK_PERIOD_MS);
+                wakeTime = xTaskGetTickCount();
                 continue;
             }
 
-            if (needFullRedraw) {
-                if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-                    clearScreen(lkbx->display);
-                    xSemaphoreGive(displayMutex);
-                }
-                needFullRedraw = false;
-                sLoadingTextDirty = true;
-            }
-
-            const uint8_t* frame = static_cast<const uint8_t*>(
+            const uint8_t* indices = static_cast<const uint8_t*>(
                 pgm_read_ptr(&loading_spinner_frames[frameIndex]));
-            ui::blitIndexedFrame(
-                lkbx->display, kLoadingSpinnerX, kLoadingSpinnerY, frame,
-                loading_spinner_palette, loading_spinner_pixels, scratch,
-                loading_spinner_width, loading_spinner_height);
-
-            if (sLoadingTextDirty) {
-                sLoadingTextDirty = false;
-                if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-                    drawLoadingCaption(lkbx->display, sLoadingText);
-                    xSemaphoreGive(displayMutex);
+            ui::expandIndexedFrame(indices, loading_spinner_palette,
+                                   loading_spinner_pixels, scratch);
+            {
+                // The page, the spinner and its caption are one picture.
+                DisplayFrame frame(frameDiag::Part::SPINNER);
+                if (frame) {
+                    if (needFullRedraw) {
+                        clearScreen(lkbx->display);
+                        needFullRedraw = false;
+                        sLoadingTextDirty = true;
+                    }
+                    lkbx->display.blit(kLoadingSpinnerX, kLoadingSpinnerY,
+                                       scratch, loading_spinner_width,
+                                       loading_spinner_height);
+                    if (sLoadingTextDirty) {
+                        sLoadingTextDirty = false;
+                        drawLoadingCaption(lkbx->display, sLoadingText);
+                    }
                 }
             }
 
             frameIndex = (frameIndex + 1) % loading_spinner_frame_count;
-            vTaskDelay(kLoadingFrameDelayMs / portTICK_PERIOD_MS);
+            vTaskDelayUntil(&wakeTime, pdMS_TO_TICKS(kLoadingFrameDelayMs));
         }
 
         heap_caps_free(scratch);
