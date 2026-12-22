@@ -42,8 +42,8 @@ work in a folder with a space in its path.
     ```
 
 The build finds out by itself which board is connected, R2 or R8. The first
-build downloads the compiler and takes about ten minutes. Later ones take one to
-three minutes.
+build downloads the compiler and takes ten to fifteen minutes. Later ones take
+one to three minutes.
 
 The Lockbox restarts when it is done, and its start page says
 **Community build** and the version. Your settings and the link to your account
