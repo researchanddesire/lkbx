@@ -11,6 +11,7 @@
 #include "machine.h"
 #include "state/Events.h"
 #include "tasks/TaskParams.h"
+#include "utils/pressPair.h"
 
 OneButton *buttonBack = nullptr;
 OneButton *buttonEnter = nullptr;
@@ -18,22 +19,23 @@ OneButton *buttonPowerDet = nullptr;
 
 static int hardResetRequestTimer = 0;
 
+// Read and written on the button task only.
+static PressPair enterPair;
+static PressPair backPair;
+
 void initButtons() {
     buttonBack = new OneButton(Pins::Buttons::buttonBack, true);
     buttonEnter = new OneButton(Pins::Buttons::buttonEnter, true);
     buttonPowerDet = new OneButton(Pins::Buttons::buttonPowerDet, true);
 
+    buttonEnter->attachPress([]() { enterPair.down(millis()); });
     buttonEnter->attachClick([]() {
+        // The second press of a quick pair (utils/pressPair.h). There is no
+        // double click handler, because with one the library holds every
+        // press back for 400 ms.
+        if (!enterPair.counts(millis())) return;
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
         setNotIdle(Str::Input::ENTER_CLICK);
-        if (wasAsleep) {
-            return;
-        }
-        lkbx->sm->process_event(ButtonPress{});
-    });
-    buttonEnter->attachDoubleClick([]() {
-        const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
-        setNotIdle(Str::Input::ENTER_DOUBLE);
         if (wasAsleep) {
             return;
         }
@@ -48,17 +50,14 @@ void initButtons() {
         lkbx->sm->process_event(LongPress{});
     });
 
+    buttonBack->attachPress([]() { backPair.down(millis()); });
     buttonBack->attachClick([]() {
+        // The second press of a quick pair (utils/pressPair.h). There is no
+        // double click handler, because with one the library holds every
+        // press back for 400 ms.
+        if (!backPair.counts(millis())) return;
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
         setNotIdle(Str::Input::BACK_CLICK);
-        if (wasAsleep) {
-            return;
-        }
-        lkbx->sm->process_event(BackPress{});
-    });
-    buttonBack->attachDoubleClick([]() {
-        const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
-        setNotIdle(Str::Input::BACK_DOUBLE);
         if (wasAsleep) {
             return;
         }

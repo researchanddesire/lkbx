@@ -21,6 +21,7 @@
 #include "sleep.h"
 #include "state/LKBX.h"
 #include "structs/Version.h"
+#include "ui/statusBar.h"
 #include "utils/psram.h"
 #include "wm.h"
 
@@ -113,4 +114,6 @@ void initBoard() {
     initINA();
     initServices();
     initButtonGPIO();
+    // The idle task goes on with it.
+    statusBar::update();
 }

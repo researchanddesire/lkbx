@@ -69,12 +69,18 @@ void loadingSpinnerTask(void* pvParameters) {
         for (int i = 0; isLoadingScreenState(&ctx) &&
                         i < loading_spinner_frame_count;
              i++) {
-            const uint8_t* frame = static_cast<const uint8_t*>(
+            const uint8_t* indices = static_cast<const uint8_t*>(
                 pgm_read_ptr(&loading_spinner_frames[i]));
-            ui::blitIndexedFrame(lkbx->display, bitmapX, bitmapY, frame,
-                                 loading_spinner_palette, loading_spinner_pixels,
-                                 scratch, loading_spinner_width,
-                                 loading_spinner_height);
+            ui::expandIndexedFrame(indices, loading_spinner_palette,
+                                   loading_spinner_pixels, scratch);
+            {
+                DisplayFrame frame(frameDiag::Part::SPINNER);
+                if (frame) {
+                    lkbx->display.blit(bitmapX, bitmapY, scratch,
+                                       loading_spinner_width,
+                                       loading_spinner_height);
+                }
+            }
             vTaskDelayUntil(&wakeTime, frameTicks);
         }
     }
@@ -162,6 +168,16 @@ static void drawButtons(Adafruit_GFX& gfx, const Action right,
         gfx.print(right.name);
     }
 }
+
+// A heading and its text, on a cleared page.
+static void layoutPage(Adafruit_GFX& gfx, const TextPage& page) {
+    clearScreen(gfx);
+    const int yOffset = drawHeading(gfx, page.header);
+    gfx.setFont(&FreeSans9pt7b);
+    gfx.setTextColor(ST77XX_WHITE);
+    wrapText(gfx, page.content, Display::Padding::P2, yOffset);
+}
+
 void LKBX::drawPairingCode(bool onboarding) {
     const String code = getPairingCode();
     if (code.isEmpty()) {
@@ -170,11 +186,10 @@ void LKBX::drawPairingCode(bool onboarding) {
                             .content = pairingCodeIsPaired()
                                 ? "Your lockbox is already paired. Press Back to return."
                                 : "Refreshing pairing code. Check Wi-Fi if this continues."};
-        drawPage(&page);
-        if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            drawButtons(display, onboarding ? Action{Str::Action::SKIP} : continueAction, backAction);
-            xSemaphoreGive(displayMutex);
-        }
+        DisplayFrame frame(frameDiag::Part::PAGE);
+        if (!frame) return;
+        layoutPage(display, page);
+        drawButtons(display, onboarding ? Action{Str::Action::SKIP} : continueAction, backAction);
         return;
     }
     drawQRCode(onboarding ? String(Str::Screen::INIT_PAIRING_TITLE) : String(Str::Screen::PAIRING_PREFIX) + code,
@@ -190,99 +205,94 @@ void LKBX::drawQRCode(const String& title, const String& description,
     String stateName = "";
     sm->visit_current_states([&](auto state) { stateName = state.c_str(); });
 
-    int qrWidth = 0;
-    int qrHeight = 0;
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        if (descriptionOnly) {
-            // Match the version-7 QR and heading layout below. Redraw only
-            // the description so each countdown tick leaves the page steady.
-            constexpr int qrSize = (17 + 4 * 7) * 2;
-            const int width = Display::WIDTH - qrSize - Display::Padding::P4;
-            const int top = Display::StatusbarHeight + Display::Padding::P4 +
-                            Display::Padding::P2 + Display::Padding::P4;
-            GFXcanvas1 canvas(width, Display::HEIGHT - 24 - top);
-            if (canvas.getBuffer()) {
-                canvas.fillScreen(0);
-                canvas.setFont(&FreeSans9pt7b);
-                canvas.setTextColor(1);
-                wrapText(canvas, description.c_str(), Display::Padding::P2, 14, width);
-                display.drawBitmap(0, top, canvas.getBuffer(), canvas.width(),
-                                   canvas.height(), Colors::white, Colors::black);
-            }
-            xSemaphoreGive(displayMutex);
-            return;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
+    if (descriptionOnly) {
+        // Match the version-7 QR and heading layout below. Redraw only
+        // the description so each countdown tick leaves the page steady.
+        constexpr int qrSize = (17 + 4 * 7) * 2;
+        const int width = Display::WIDTH - qrSize - Display::Padding::P4;
+        const int top = Display::StatusbarHeight + Display::Padding::P4 +
+                        Display::Padding::P2 + Display::Padding::P4;
+        ui::TextCanvas canvas(width, Display::HEIGHT - 24 - top);
+        if (canvas.ready()) {
+            canvas.fillScreen(0);
+            canvas.setFont(&FreeSans9pt7b);
+            canvas.setTextColor(1);
+            wrapText(canvas, description.c_str(), Display::Padding::P2, 14, width);
+            display.drawBitmap(0, top, canvas.getBuffer(), canvas.width(),
+                               canvas.height(), Colors::white, Colors::black);
         }
-        clearScreen(display);
-
-        QRCode qrcode;
-        const int scale = 2;
-
-        // NOLINTBEGIN(modernize-avoid-c-arrays)
-        uint8_t qrcodeData[qrcode_getBufferSize(7)];
-        // NOLINTEND(modernize-avoid-c-arrays)
-
-        qrcode_initText(&qrcode, qrcodeData, 7, 1, url.c_str());
-
-        int yOffset = constrain((Display::HEIGHT - qrcode.size * scale) / 2, 0,
-                                Display::HEIGHT) +
-                      Display::Padding::P2;
-        int xOffset = constrain((Display::WIDTH - qrcode.size * scale), 0,
-                                Display::WIDTH) -
-                      Display::Padding::P2;
-
-        // Draw the QR code
-        for (uint8_t y = 0; y < qrcode.size; y++) {
-            for (uint8_t x = 0; x < qrcode.size; x++) {
-                if (qrcode_getModule(&qrcode, x, y)) {
-                    display.fillRect(xOffset + x * scale, yOffset + y * scale,
-                                     scale, scale, ST77XX_WHITE);
-                }
-            }
-        }
-
-        qrWidth = qrcode.size * scale;
-        qrHeight = qrcode.size * scale;
-
-        yOffset = drawHeading(display, title);
-        // and finally the description in a smaller font
-
-        // Draw "INFO" text in the middle of QR code
-        display.setFont(&Tiny3x3a2pt7b);
-        display.setTextColor(
-            Colors::white);  // Light slate blue (R:22, G:45, B:46)
-        display.setTextSize(2);
-
-        // Calculate center position of QR code
-        uint16_t textWidth, textHeight;
-        int16_t x1, y1;
-        display.getTextBounds(label.c_str(), 0, 0, &x1, &y1, &textWidth,
-                              &textHeight);
-
-        int textX = xOffset + (qrWidth - textWidth) / 2;
-        int textY = yOffset + (qrHeight + textHeight) / 2;
-
-        // Draw black pill background
-        int pillPadding = 5;  // Reduced padding since default font is smaller
-        display.fillRoundRect(
-            textX - pillPadding + 1, textY - textHeight - pillPadding + 2,
-            textWidth + (pillPadding * 2), textHeight + (pillPadding * 2),
-            textHeight + pillPadding, Colors::bgGray600);
-
-        display.setCursor(textX, textY);
-        display.print(label.c_str());
-
-        // reset text size after use.
-        display.setTextSize(1);
-
-        display.setFont(&FreeSans9pt7b);
-        display.setTextColor(Colors::white);
-        wrapText(display, description.c_str(), Display::Padding::P2, yOffset + 14,
-                 xOffset - Display::Padding::P2);
-
-        drawButtons(display, right, left);
-
-        xSemaphoreGive(displayMutex);
+        return;
     }
+    clearScreen(display);
+
+    QRCode qrcode;
+    const int scale = 2;
+
+    // NOLINTBEGIN(modernize-avoid-c-arrays)
+    uint8_t qrcodeData[qrcode_getBufferSize(7)];
+    // NOLINTEND(modernize-avoid-c-arrays)
+
+    qrcode_initText(&qrcode, qrcodeData, 7, 1, url.c_str());
+
+    int yOffset = constrain((Display::HEIGHT - qrcode.size * scale) / 2, 0,
+                            Display::HEIGHT) +
+                  Display::Padding::P2;
+    int xOffset = constrain((Display::WIDTH - qrcode.size * scale), 0,
+                            Display::WIDTH) -
+                  Display::Padding::P2;
+
+    // Draw the QR code
+    for (uint8_t y = 0; y < qrcode.size; y++) {
+        for (uint8_t x = 0; x < qrcode.size; x++) {
+            if (qrcode_getModule(&qrcode, x, y)) {
+                display.fillRect(xOffset + x * scale, yOffset + y * scale,
+                                 scale, scale, ST77XX_WHITE);
+            }
+        }
+    }
+
+    const int qrWidth = qrcode.size * scale;
+    const int qrHeight = qrcode.size * scale;
+
+    yOffset = drawHeading(display, title);
+    // and finally the description in a smaller font
+
+    // Draw "INFO" text in the middle of QR code
+    display.setFont(&Tiny3x3a2pt7b);
+    display.setTextColor(
+        Colors::white);  // Light slate blue (R:22, G:45, B:46)
+    display.setTextSize(2);
+
+    // Calculate center position of QR code
+    uint16_t textWidth, textHeight;
+    int16_t x1, y1;
+    display.getTextBounds(label.c_str(), 0, 0, &x1, &y1, &textWidth,
+                          &textHeight);
+
+    int textX = xOffset + (qrWidth - textWidth) / 2;
+    int textY = yOffset + (qrHeight + textHeight) / 2;
+
+    // Draw black pill background
+    int pillPadding = 5;  // Reduced padding since default font is smaller
+    display.fillRoundRect(
+        textX - pillPadding + 1, textY - textHeight - pillPadding + 2,
+        textWidth + (pillPadding * 2), textHeight + (pillPadding * 2),
+        textHeight + pillPadding, Colors::bgGray600);
+
+    display.setCursor(textX, textY);
+    display.print(label.c_str());
+
+    // reset text size after use.
+    display.setTextSize(1);
+
+    display.setFont(&FreeSans9pt7b);
+    display.setTextColor(Colors::white);
+    wrapText(display, description.c_str(), Display::Padding::P2, yOffset + 14,
+             xOffset - Display::Padding::P2);
+
+    drawButtons(display, right, left);
 }
 
 // The update check got no answer, refused the offer or could not start the
@@ -312,7 +322,8 @@ void LKBX::drawUpdateCheckFailed() {
 void LKBX::drawBreakEndRequest(const String& requestedBy) {
     const std::string description =
         breakEndText::describe(freeSans9Glyph, requestedBy.c_str());
-    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
     clearScreen(display);
     const int top = drawHeading(display, Str::Screen::BREAK_END_REQUEST_TITLE);
     display.setFont(&FreeSans9pt7b);
@@ -320,7 +331,6 @@ void LKBX::drawBreakEndRequest(const String& requestedBy) {
     wrapText(display, description.c_str(), breakEndText::LEFT, top + 14,
              breakEndText::RIGHT);
     drawButtons(display, {Str::Action::ACCEPT}, Action{.visible = false});
-    xSemaphoreGive(displayMutex);
 }
 
 // The New Lock Session page: the dashboard offered a session and the box
@@ -350,11 +360,10 @@ void LKBX::drawVoteQR() {
         // The link went away after the menu was drawn.
         const TextPage page{.header = Str::Screen::VOTE_TITLE,
                             .content = "This lock has no voting link right now. Press Back to return."};
-        drawPage(&page);
-        if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            drawButtons(display, Action{.visible = false}, backAction);
-            xSemaphoreGive(displayMutex);
-        }
+        DisplayFrame frame(frameDiag::Part::PAGE);
+        if (!frame) return;
+        layoutPage(display, page);
+        drawButtons(display, Action{.visible = false}, backAction);
         return;
     }
     drawQRCode(Str::Screen::VOTE_TITLE, Str::Screen::VOTE_DESC, url,
@@ -399,17 +408,15 @@ bool LKBX::paintLockedPage(bool repaint) {
     // countdown task tries again on its next pass.
     if (repaint && !settingsRead) return false;
 
-    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return false;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return false;
     // The state is read with the display held: a task that moves the box to
     // another page draws that page after this one, never under it.
     const bool inFrozenState = sm->is("locked.frozen"_s);
     const lockedPage::Paint paint = lockedPage::paint(
         repaint, sm->is("locked.timer"_s), inFrozenState, waitingForChaster,
         lockedPageOnScreen.load());
-    if (!paint.draw) {
-        xSemaphoreGive(displayMutex);
-        return false;
-    }
+    if (!paint.draw) return false;
     // Recorded before the display is given back, so the countdown task never
     // sees the page drawn and still missing.
     auto finish = [&]() {
@@ -417,7 +424,6 @@ bool LKBX::paintLockedPage(bool repaint) {
         // A new page clears the timer band even when its value is
         // unchanged: the countdown draws it again.
         bumpFreezeDisplayVersion();
-        xSemaphoreGive(displayMutex);
         return true;
     };
     clearScreen(display);
@@ -483,16 +489,11 @@ bool LKBX::paintLockedPage(bool repaint) {
     const int lockY =
         Display::HEIGHT / 2 - lockIconSize / 2 + Display::StatusbarHeight;
     const uint16_t* lockFrame = lock_icons[lock_icons_length - 1];
-    ui::RGB565Canvas tinted;
-    if (hueShiftAmount != 0 &&
-        tinted.allocate(lockIconSize, lockIconSize)) {
-        memcpy(tinted.buffer(), lockFrame, tinted.byteSize());
-        ui::applyHueShift(tinted.buffer(), lockIconSize * lockIconSize,
-                          hueShiftAmount);
-        lockFrame = tinted.buffer();
-    }
-    ui::fastBlit(display, lockX, lockY, lockFrame, lockIconSize,
-                 lockIconSize);
+    ui::TintedPicture tint;
+    display.blit(lockX, lockY,
+                 tint.turned(lockFrame, lockIconSize * lockIconSize,
+                             hueShiftAmount),
+                 lockIconSize, lockIconSize);
     drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
     return finish();
 }
@@ -502,7 +503,8 @@ bool LKBX::paintLockedPage(bool repaint) {
 // left for the text, and it is drawn here and now, without a task.
 void LKBX::drawNotice(const char* title, const String& body,
                       const Action& right, const Action& left) {
-    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
     clearScreen(display);
     const int top = drawHeading(display, title);
     display.setFont(&FreeSans9pt7b);
@@ -510,7 +512,6 @@ void LKBX::drawNotice(const char* title, const String& body,
     wrapText(display, body.c_str(), Display::Padding::P2, top + 14,
              Display::WIDTH - Display::Padding::P4);
     drawButtons(display, right, left);
-    xSemaphoreGive(displayMutex);
 }
 
 // The Lock Timer page (home > Lock) around its dial: the title, and the hints
@@ -520,11 +521,11 @@ void LKBX::drawNotice(const char* title, const String& body,
 // that sits below the title's rule and above the hints, whatever the
 // duration's length.
 bool LKBX::drawTimerFrame() {
-    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return false;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return false;
     clearScreen(display);
     drawHeading(display, Str::Screen::TIMER_TITLE);
     drawButtons(display, {Str::Action::LOCK}, backAction);
-    xSemaphoreGive(displayMutex);
     return true;
 }
 
@@ -534,7 +535,8 @@ void LKBX::drawBlePairingCode(uint32_t code, const Action& right,
                               const Action& left) {
     char text[blePairing::kCodeTextBytes];
     blePairing::formatCode(code, text);
-    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
     clearScreen(display);
     const int top = drawHeading(display, Str::Screen::BLE_PAIRING_TITLE);
     display.setFont(&FreeSans9pt7b);
@@ -549,7 +551,6 @@ void LKBX::drawBlePairingCode(uint32_t code, const Action& right,
                       (Display::HEIGHT - 24 + top + 30) / 2 + h / 2);
     display.print(text);
     drawButtons(display, right, left);
-    xSemaphoreGive(displayMutex);
 }
 
 // The Wi-Fi setup page without its setup network: the portal could not be
@@ -617,7 +618,8 @@ void LKBX::drawAskAnswer() {
 }
 
 void LKBX::drawReadyToUnlock() {
-    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
     clearScreen(display);
     const int top = drawHeading(display, "Ready to unlock");
     display.setFont(&FreeSans9pt7b);
@@ -625,7 +627,6 @@ void LKBX::drawReadyToUnlock() {
     wrapText(display, "Your time is complete. The box stays locked until you unlock now or add more time.",
              Display::Padding::P2, top + 14, Display::WIDTH - Display::Padding::P4);
     drawButtons(display, {"Unlock now"}, {"Add time"});
-    xSemaphoreGive(displayMutex);
 }
 
 const uint16_t grayScaleColors[8] = {
@@ -640,35 +641,32 @@ const uint16_t grayScaleColors[8] = {
 };
 
 void LKBX::drawPage(const TextPage* page) {
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(display);
-        int yOffset = drawHeading(display, page->header);
-        display.setFont(&FreeSans9pt7b);
-        display.setTextColor(ST77XX_WHITE);
-
-        wrapText(display, page->content, Display::Padding::P2, yOffset);
-        xSemaphoreGive(displayMutex);
-    }
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (frame) layoutPage(display, *page);
 }
 
 // dark Loading Screen
 void LKBX::drawLoadingScreen(const String& title, const String& description) {
-    GFXcanvas1 canvas(Display::WIDTH - Display::Padding::P4,
-                      Display::HEIGHT / 3);
+    ui::TextCanvas canvas(Display::WIDTH - Display::Padding::P4,
+                          Display::HEIGHT / 3);
     canvas.fillScreen(0);
     canvas.setCursor(0, 12);
     canvas.setFont(&FreeSans9pt7b);
     canvas.setTextColor(ST77XX_WHITE);
     wrapText(canvas, description.c_str());
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(display);
-        drawHeading(display, title);
-        display.drawBitmap(
-            Display::Padding::P2, Display::HEIGHT - Display::HEIGHT / 3,
-            canvas.getBuffer(), Display::WIDTH - Display::Padding::P4,
-            Display::HEIGHT / 3, Colors::white, Colors::black);
-        xSemaphoreGive(displayMutex);
+    {
+        DisplayFrame frame(frameDiag::Part::PAGE);
+        if (frame) {
+            clearScreen(display);
+            drawHeading(display, title);
+            if (canvas.ready()) {
+                display.drawBitmap(
+                    Display::Padding::P2, Display::HEIGHT - Display::HEIGHT / 3,
+                    canvas.getBuffer(), Display::WIDTH - Display::Padding::P4,
+                    Display::HEIGHT / 3, Colors::white, Colors::black);
+            }
+        }
     }
 
     if (TaskHandles::loader != nullptr) {

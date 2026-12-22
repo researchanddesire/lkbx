@@ -62,6 +62,13 @@ class Parsing(unittest.TestCase):
         _, tasks = memdiag.parse_diag('Diag T httpWorker,0,1,39yDiagnostics: Diag T tiT,-,18,2740,5;ok,7,1,5,5;fine,1,1,5,5')
         self.assertEqual([task['name'] for task in tasks], ['fine'])
 
+    def test_the_pictures_drawn(self):
+        kind, parts = memdiag.parse_diag('Diag F menu,12,9000,60000,7100,11,1320,1;press,3,0,240000,90000,0,0,0;cut,1,2')
+        self.assertEqual(kind, 'F')
+        self.assertEqual([part['name'] for part in parts], ['menu', 'press'])
+        self.assertEqual(parts[0], {'name': 'menu', 'pictures': 12, 'compose_us': 9000, 'flush_us': 60000,
+                                    'longest_us': 7100, 'intervals': 11, 'moving_ms': 1320, 'busy': 1})
+
     def test_a_cut_entry_is_left_out(self):
         self.assertEqual(len(memdiag.parse_diag(PREFIX + 'Diag T a,0,1,100,5;b,1,2')[1]), 1)
 
@@ -106,10 +113,50 @@ class Summary(unittest.TestCase):
         self.assertEqual(usage['tasks']['drawMenu@1'], 0.02)
         self.assertEqual(usage['load'], {'1': 0.5})
 
+    def test_a_core_that_idles_all_the_time_is_not_a_busy_one(self):
+        # The idle task is read some microseconds after the clock, so it can have run for
+        # longer than the time that passed. It read as a core at 100 %.
+        first = {'m': {'up': 0}, 'tasks': {'IDLE@0': {'run': 1_000_000}, 'wifi@0': {'run': 0}}}
+        last = {'m': {'up': 10}, 'tasks': {'IDLE@0': {'run': 1_010_020}, 'wifi@0': {'run': 10}}}
+        self.assertEqual(memdiag.cpu(first, last)['load'], {'0': 0.0})
+
+    def test_a_sample_without_its_first_line_is_left_out(self):
+        # Its tasks were counted to the sample before, so ten seconds of idling fitted in none.
+        records = [{'t': 1, 'line': m(10000, 40000, 18000)},
+                   {'t': 1, 'line': PREFIX + 'Diag T IDLE,0,0,690,1000000;wifi,0,23,3860,500'},
+                   {'t': 2, 'line': PREFIX + 'Diag T IDLE,0,0,690,11000000;wifi,0,23,3860,900'},
+                   {'t': 2, 'line': PREFIX + 'Diag F menu,10,20000,300000,40000,9,900,0'},
+                   {'t': 3, 'line': m(30000, 40000, 18000)},
+                   {'t': 3, 'line': PREFIX + 'Diag T IDLE,0,0,690,11000000;wifi,0,23,3860,1500'}]
+        samples, _ = memdiag.read_samples(records)
+        self.assertEqual([sample['tasks']['IDLE@0']['run'] for sample in samples], [1000000, 11000000])
+        self.assertEqual(samples[0]['frames'], {})
+        self.assertEqual(memdiag.cpu(*samples)['load'], {'0': 0.5})
+
     def test_a_restart_starts_a_new_run(self):
         samples, _ = memdiag.read_samples(
             [{'t': 1, 'line': m(50000, 1, 1)}, {'t': 2, 'line': m(9000, 1, 1)}])
         self.assertEqual(len(memdiag.boots(samples)), 2)
+
+    def test_drawing_adds_up_over_a_step(self):
+        records = [{'t': 0, 'mark': 'menu'},
+                   {'t': 1, 'line': m(10000, 40000, 18000)},
+                   {'t': 1, 'line': PREFIX + 'Diag F menu,10,20000,300000,40000,9,900,0'},
+                   {'t': 11, 'line': m(20000, 40000, 18000)},
+                   {'t': 11, 'line': PREFIX + 'Diag F menu,10,40000,100000,35000,9,900,2'}]
+        summary = memdiag.summarise(*memdiag.read_samples(records))
+        self.assertEqual(summary['phases'][0]['frames'], {'menu': {
+            'pictures': 20, 'busy': 2, 'draw_ms': 3.0, 'send_ms': 20.0, 'longest_ms': 40.0, 'fps': 10.0}})
+        self.assertEqual(summary['frames'], summary['phases'][0]['frames'])
+        self.assertIn('menu: 20 drawn, 3.0 ms to draw + 20.0 ms to send, longest 40.0 ms, 10.0 a second while moving, '
+                      '2 not drawn (display busy)', memdiag.render(summary))
+        self.assertIn('  menu: draw 3.0 -> 3.0 ms, send 20.0 -> 20.0 ms, 10.0 -> 10.0 a second',
+                      memdiag.compare(summary, summary))
+
+    def test_a_build_without_picture_counts_has_none(self):
+        summary = memdiag.summarise(*memdiag.read_samples(self.records()))
+        self.assertNotIn('frames', summary)
+        self.assertNotIn('frames', summary['phases'][0])
 
     def test_compare(self):
         before = memdiag.summarise(*memdiag.read_samples(self.records()))
@@ -157,6 +204,12 @@ class Session(unittest.TestCase):
         self.assertEqual(console.sent, ['bench-state', 'bench-press enter'])
         self.assertEqual(console.records[0], {'mark': 'a'})
         self.assertEqual(run_steps(Console(), steps, lambda: True, lambda text: None)[:7], 'stopped')
+
+    def test_a_short_sleep_is_not_rounded_up(self):
+        import time
+        started = time.monotonic()
+        self.assertIsNone(run_steps(None, [{'sleep': 0.05}] * 4, lambda: False, lambda text: None))
+        self.assertLess(time.monotonic() - started, 1)
 
     def test_a_send_is_repeated_until_it_is_answered(self):
         class Console:

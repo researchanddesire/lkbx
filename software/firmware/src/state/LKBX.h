@@ -158,7 +158,16 @@ class LKBX {
     // utils/missingTask.h).
     void restoreMenu();
     std::mutex menuTaskStart;
+    // Counts the menus put up. The menu task sees by it that it is to follow
+    // another menu, and that a page it is about to draw is no longer up.
+    std::atomic<uint32_t> menuVisit{0};
     MissingTask menuWatch;
+    // The worker of the two pairing pages, only while one of them is up
+    // (LKBX.wifi.cpp).
+    void startPairingPoll();
+    void restorePairingPoll();
+    std::mutex pairingPollStart;
+    MissingTask pairingWatch;
     void checkOfferedLock();
     void repeatDecisionReport(const char *state, const String &sessionId);
     uint32_t offerStartedMs = 0;
@@ -253,15 +262,9 @@ class LKBX {
             auto logOpen = [](LKBX &) { eventLog::observeOpenPaddle(); };
             auto logBreakStarted = [](LKBX &) { eventLog::observeBreak(); };
 
-            auto drawMenu = [](LKBX &o) {
-                o.activeMenu = mainMenu;
-                o.menuSize = numMainMenu;
-                o.drawMenu();
-            };
+            auto drawMenu = [](LKBX &o) { o.drawMenu(mainMenu, numMainMenu); };
             auto drawSettingsMenu = [](LKBX &o) {
-                o.activeMenu = settingsMenu;
-                o.menuSize = numSettingsMenu;
-                o.drawMenu();
+                o.drawMenu(settingsMenu, numSettingsMenu);
             };
             auto drawEmergencyMenu = [](LKBX &o) { o.drawEmergencyMenu(); };
             auto drawTimerConfig = [](LKBX &o) { o.drawTimerConfig(); };
@@ -755,10 +758,7 @@ class LKBX {
 
             // Phase-2 pairing poll: only runs while the pairing QR is shown.
             auto startPairingPoll = [](LKBX &o) {
-                if (TaskHandles::pairingPoll != nullptr) return;
-                ESP_LOGD(TASKDEBUG_TAG, "Creating pairing poll task");
-                startTaskWithRetry(o.pollPairingTask, Tasks::pairingPoll, &o,
-                                   &TaskHandles::pairingPoll);
+                o.startPairingPoll();
             };
 
             auto needsPairing = [](LKBX &o) { return o.initNeedsPairing; };
@@ -1206,7 +1206,9 @@ class LKBX {
     bool drawLockedActions();
     bool paintLockedPage(bool repaint);
     void drawReadyToUnlock();
-    void drawMenu();
+    void drawMenu(const MenuItem *items, int size);
+    void showMenu(const MenuItem *items, int size);
+    bool onMenuPage() const;
     void drawEmergencyMenu();
 
     /**
@@ -1222,6 +1224,8 @@ class LKBX {
     // run* function and only calls that function and vTaskDelete itself.
     static void drawHelloTask(void *pvParameters);
     static void runHello(LKBX *plkbx);
+    static void drawMenuTask(void *pvParameters);
+    void runMenu();
     static void startUnlockTimerTask(void *pvParameters);
     static void runUnlockTimer(LKBX *plkbx);
     static void startWifiConnectionTask(void *pvParameters);
@@ -1230,12 +1234,13 @@ class LKBX {
     static void checkForUpdatesTask(void *pvParameters);
     static void startPairingCheckTask(void *pvParameters);
     static void pollPairingTask(void *pvParameters);
+    static void runPairingPoll(LKBX *plkbx);
     static void syncLockStateOnBootTask(void *pvParameters);
     static void syncClockOnBootTask(void *pvParameters);
     static void retryClockSyncTask(void *pvParameters);
 
   public:
-    LKBX(Adafruit_ST7789 &display, AiEsp32RotaryEncoder &encoder, Motor &motor,
+    LKBX(BufferedDisplay &display, AiEsp32RotaryEncoder &encoder, Motor &motor,
          esp_mqtt_client_handle_t &client);
 
     void initDelayTask();
@@ -1248,7 +1253,7 @@ class LKBX {
     // so the page does not offer a network that is not there.
     void drawWifiSetupUnavailable();
 
-    Adafruit_ST7789 &display;
+    BufferedDisplay &display;
     AiEsp32RotaryEncoder &encoder;
     Motor &motor;
     esp_mqtt_client_handle_t &client;
@@ -1575,6 +1580,7 @@ class LKBX {
         checkBreakCooldown();
         restoreUnlockTimer();
         restoreMenu();
+        restorePairingPoll();
         serviceEmergencyReport();
         if (logger.stateChangeMessagePending) {
             logger.stateChangeMessagePending = false;
