@@ -117,6 +117,8 @@ class BuiltInScenarios(unittest.TestCase):
     def test_a_box_that_goes_home_after_a_failed_unlock_never_finishes_the_restart_scenario(self):
         _, p = play(load("failed-unlock-restart"), {2000: "hello", 5250: "wifi setup", 9000: "menu"}, until=60000)
         self.assertFalse(p.finished)
+        # What such a box does with the repeated Enter: it opens the timer page and could lock anew.
+        self.assertIn("timer page", load("failed-unlock-restart")["expect"]["never"])
         _, p = play(load("failed-unlock-restart"), {2000: "hello", 5250: "wifi setup", 9000: "motor lock",
                                                     9050: "locking", 11000: "locked", 48000: "motor unlock",
                                                     50500: "menu"})
