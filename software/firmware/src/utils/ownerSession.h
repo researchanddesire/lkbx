@@ -121,16 +121,21 @@ struct Stored {
 enum class Holder : std::uint8_t { NOBODY, OWNER, WEARER, DASHBOARD };
 
 inline Holder holderOf(const Stored &box) {
-    if (box.locked && box.localPlay) return Holder::WEARER;
-    const bool open =
-        box.phase == Phase::OFFERED || box.phase == Phase::RUNNING;
+    // The wearer can press Lock while the offer is being stored. The box
+    // shows the offer then, and goes on with the wearer's lock when it is
+    // declined.
+    if (box.byOwner && box.phase == Phase::OFFERED) return Holder::OWNER;
+    // Set when the wearer starts a lock, a moment before the box is locked.
+    if (box.localPlay) return Holder::WEARER;
     // A box that is still locked for the owner is the owner's to open,
     // whatever else is stored.
     if (box.byOwner) {
-        return box.locked || open ? Holder::OWNER : Holder::NOBODY;
+        return box.locked || box.phase == Phase::RUNNING ? Holder::OWNER
+                                                         : Holder::NOBODY;
     }
     if (box.locked) return Holder::DASHBOARD;
-    return open && box.id[0] != '\0' && !box.endedByEmergency
+    return (box.phase == Phase::OFFERED || box.phase == Phase::RUNNING) &&
+                   box.id[0] != '\0' && !box.endedByEmergency
                ? Holder::DASHBOARD
                : Holder::NOBODY;
 }
@@ -335,10 +340,9 @@ inline std::size_t writeStatus(const Stored &box, std::uint64_t nowMs,
     }
     // The wearer can always open a lock of their own, and a box that holds
     // nothing.
-    const bool emergency =
-        held || (state == State::IN_USE && !(box.locked && box.localPlay))
-            ? box.emergencyUnlock
-            : true;
+    const bool emergency = held || (state == State::IN_USE && !box.localPlay)
+                               ? box.emergencyUnlock
+                               : true;
 
     const int length = std::snprintf(
         output, capacity,

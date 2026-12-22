@@ -41,6 +41,17 @@ bool saveLocalLockTimerDuration(uint64_t durationMs);
 bool processPendingLocalTimerClockCorrections();
 uint32_t localTimerCorrectionVersion();
 
+// An owner's session goes by the box's own clock too (services/ownerSession),
+// so its end moves like that of a local timer. Whoever takes a new end from
+// the clock marks the moment before it reads the clock, and adopts the mark
+// once the end is stored, without giving preferencesMutex back in between.
+struct ClockMark {
+    int64_t monotonicMs = 0;
+    uint32_t latestCorrection = 0;
+};
+ClockMark markClock();
+void adoptClockMark(const ClockMark& mark);
+
 void resetClockCorrectionForTest();
 
 #endif  // LOCKBOX_CLOCK_CORRECTION_H

@@ -11,6 +11,7 @@
 
 #include "constants/LogTags.h"
 #include "constants/PerferenceKeys.h"
+#include "services/ownerSession.h"
 #include "services/settings.h"
 
 namespace {
@@ -118,6 +119,18 @@ bool storeCorrectionEvent(const ClockSnapshot& snapshot, const char* source,
     return true;
 }
 
+// The pending corrections up to `latestSeen` have been dealt with.
+void finishCorrections(uint32_t latestSeen, bool moved) {
+    portENTER_CRITICAL(&correctionMux);
+    if (latestSeen > localTimerAppliedThrough) {
+        localTimerAppliedThrough = latestSeen;
+    }
+    if (moved) {
+        localTimerApplyVersion++;
+    }
+    portEXIT_CRITICAL(&correctionMux);
+}
+
 }  // namespace
 
 int64_t currentWallClockMs() {
@@ -206,6 +219,10 @@ bool saveLocalLockTimerDuration(uint64_t durationMs) {
         return false;
     }
 
+    if (lockbox::security::kOwnerControlEnabled) {
+        ownerSession::dropEndedLocked();
+    }
+
     // The deadline goes in first and is read back. The flags that make this a
     // local timed lock follow only once it is stored, so a failed write can
     // never leave a timed lock without an end.
@@ -286,6 +303,25 @@ bool processPendingLocalTimerClockCorrections() {
     bool isLockTimer = preferences.getBool(Keys::Base::isLockTimer, false);
     preferences.end();
 
+    if (!isLocalPlay && isLockTimer && ownerSession::holdsLocked()) {
+        // The end of the owner's session is not the only time that moves, and
+        // not every time moves by the same rule (utils/ownerSession.h
+        // correctTimes).
+        bool moved = false;
+        for (uint8_t i = 0; i < pendingCount; i++) {
+            const bool madeInThisRun = createdMonotonicMs != 0;
+            if (madeInThisRun &&
+                createdMonotonicMs > pending[i].eventMonotonicMs) {
+                continue;
+            }
+            moved |= ownerSession::moveTimesLocked(pending[i].jumpMs,
+                                                   madeInThisRun);
+        }
+        xSemaphoreGive(preferencesMutex);
+        finishCorrections(latestSeen, moved);
+        return moved;
+    }
+
     if (!isLocalPlay || !isLockTimer) {
         xSemaphoreGive(preferencesMutex);
         return false;
@@ -322,14 +358,7 @@ bool processPendingLocalTimerClockCorrections() {
     preferences.end();
     xSemaphoreGive(preferencesMutex);
 
-    portENTER_CRITICAL(&correctionMux);
-    if (latestSeen > localTimerAppliedThrough) {
-        localTimerAppliedThrough = latestSeen;
-    }
-    if (totalDeltaMs != 0) {
-        localTimerApplyVersion++;
-    }
-    portEXIT_CRITICAL(&correctionMux);
+    finishCorrections(latestSeen, totalDeltaMs != 0);
 
     if (totalDeltaMs != 0) {
         ESP_LOGI(CLOCK_CORRECTION_TAG,
@@ -339,6 +368,22 @@ bool processPendingLocalTimerClockCorrections() {
     }
 
     return totalDeltaMs != 0;
+}
+
+ClockMark markClock() {
+    ClockMark mark;
+    portENTER_CRITICAL(&correctionMux);
+    mark.latestCorrection = latestCorrectionIdLocked();
+    portEXIT_CRITICAL(&correctionMux);
+    mark.monotonicMs = currentMonotonicMs();
+    return mark;
+}
+
+void adoptClockMark(const ClockMark& mark) {
+    portENTER_CRITICAL(&correctionMux);
+    localTimerCreatedMonotonicMs = mark.monotonicMs;
+    localTimerAppliedThrough = mark.latestCorrection;
+    portEXIT_CRITICAL(&correctionMux);
 }
 
 uint32_t localTimerCorrectionVersion() {

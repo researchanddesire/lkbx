@@ -450,6 +450,40 @@ void test_a_locked_box_always_has_a_holder() {
     TEST_ASSERT_TRUE(holderOf(box) == Holder::WEARER);
 }
 
+// The box is stored as the wearer's a moment before it is stored as locked.
+void test_the_wearers_lock_is_theirs_from_the_press() {
+    Stored box = wearersBox();
+    box.locked = false;
+    TEST_ASSERT_TRUE(holderOf(box) == Holder::WEARER);
+    assertVerdict(Verdict::HELD_BY_OTHER, requestFor(Action::OFFER), box);
+    TEST_ASSERT_EQUAL_STRING("in_use", readStatus(box)["state"]);
+}
+
+// The wearer pressed Lock while the offer was being stored. The box shows the
+// offer, so the owner may take it back, and the answer to it counts.
+void test_an_offer_can_meet_the_wearers_own_lock() {
+    Stored box = offeredBox();
+    box.localPlay = true;
+    for (bool locked : {false, true}) {
+        box.locked = locked;
+        TEST_ASSERT_TRUE(holderOf(box) == Holder::OWNER);
+        assertVerdict(Verdict::GO, requestFor(Action::UNLOCK), box);
+        assertVerdict(Verdict::DONE, requestFor(Action::OFFER), box);
+        TEST_ASSERT_EQUAL_STRING("offered", readStatus(box)["state"]);
+    }
+    // Declined, the box goes on with the wearer's lock. How the offer ended
+    // is told beside it.
+    box.byOwner = false;
+    box.phase = Phase::NONE;
+    box.id[0] = '\0';
+    std::strcpy(box.lastId, kId);
+    box.lastEnd = End::DECLINED;
+    TEST_ASSERT_TRUE(holderOf(box) == Holder::WEARER);
+    const JsonDocument status = readStatus(box);
+    TEST_ASSERT_EQUAL_STRING("in_use", status["state"]);
+    TEST_ASSERT_EQUAL_STRING("declined", status["end"]);
+}
+
 void test_a_session_ended_by_emergency_unlock_holds_nothing() {
     Stored box = dashboardBox();
     box.locked = false;
@@ -939,6 +973,8 @@ int main() {
     RUN_TEST(test_a_stored_state_has_a_phase);
     RUN_TEST(test_the_holder_is_who_started_the_session);
     RUN_TEST(test_a_locked_box_always_has_a_holder);
+    RUN_TEST(test_the_wearers_lock_is_theirs_from_the_press);
+    RUN_TEST(test_an_offer_can_meet_the_wearers_own_lock);
     RUN_TEST(test_a_session_ended_by_emergency_unlock_holds_nothing);
     RUN_TEST(test_nothing_is_done_when_the_lock_state_cannot_be_read);
     RUN_TEST(test_the_first_session_wins);

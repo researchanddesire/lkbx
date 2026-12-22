@@ -1,6 +1,7 @@
 
 #include "settings.h"
 
+#include "BleControlPolicy.h"
 #include "constants/PerferenceKeys.h"
 #include "utils/storedString.h"
 
@@ -56,7 +57,8 @@ size_t LockboxPreferences::putULong64(const char* key, uint64_t value) {
     return Preferences::putULong64(key, value);
 }
 
-bool LockboxPreferences::getSessionIdentity(String& id, String& state) {
+bool LockboxPreferences::getSessionIdentity(String& id, String& state,
+                                            String* ownerApp) {
     // Activity polling must not reopen/read NVS until a write invalidates it.
     if (!sessionIdentityCached) {
         if (!begin(Keys::session)) return false;
@@ -64,11 +66,15 @@ bool LockboxPreferences::getSessionIdentity(String& id, String& state) {
             ? getString(Keys::Session::sessionId, "") : String();
         cachedLockState = isKey(Keys::Session::lockState)
             ? getString(Keys::Session::lockState, "") : String();
+        if (lockbox::security::kOwnerControlEnabled) {
+            cachedOwnerApp = getStoredString(Keys::Session::ownerApp);
+        }
         end();
         sessionIdentityCached = true;
     }
     id = cachedSessionId;
     state = cachedLockState;
+    if (ownerApp != nullptr) *ownerApp = cachedOwnerApp;
     return true;
 }
 

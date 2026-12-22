@@ -1,0 +1,433 @@
+#include "services/ownerSession.h"
+
+#include <esp_log.h>
+
+#include <cstdio>
+#include <string>
+
+#include "LockboxDuration.h"
+#include "constants/LogTags.h"
+#include "constants/PerferenceKeys.h"
+#include "constants/strings.h"
+#include "services/settings.h"
+#include "ui/offerText.h"
+#include "utils/clockCorrection.h"
+#include "utils/heldLock.h"
+
+namespace ownerSession {
+namespace {
+
+// session/ownerApp when the owner's name could not be read. Never empty: the
+// key marks the session.
+constexpr char kUnnamedApp[] = "The app";
+
+bool takePreferences() {
+    return xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(1000)) == pdTRUE;
+}
+
+// How a session of the owner ended goes in one text with its id, because
+// flash takes each write as a whole or not at all: "4b7c1..." is End::OWNER of
+// the session "b7c1...".
+void noteLocked(const char *id, End end) {
+    char text[1 + kIdChars + 1];
+    std::snprintf(text, sizeof(text), "%c%s",
+                  static_cast<char>('0' + static_cast<unsigned>(end)), id);
+    preferences.begin(Keys::owner, false);
+    const bool stored =
+        preferences.putString(Keys::Owner::lastSession, text) > 0;
+    preferences.end();
+    // Only the status misses it. The session ends all the same.
+    if (!stored) {
+        ESP_LOGE(OWNER_SESSION_TAG, "Could not note how the session ended");
+    }
+}
+
+void readNote(const String &text, Stored &box) {
+    if (text.length() < 2) return;
+    const unsigned end = static_cast<unsigned>(text[0] - '0');
+    if (end > static_cast<unsigned>(End::EMERGENCY)) return;
+    box.lastEnd = static_cast<End>(end);
+    std::snprintf(box.lastId, sizeof(box.lastId), "%s", text.c_str() + 1);
+}
+
+Stored readLocked() {
+    Stored box;
+    if (!preferences.begin(Keys::base)) return box;
+    box.locked = preferences.getBool(Keys::Base::isLocked, false);
+    box.localPlay = preferences.getBool(Keys::Base::isLocalPlay, false);
+    box.lockout = preferences.getBool(Keys::Base::isEBlocked, false);
+    const bool lockHeld = preferences.getBool(Keys::Base::lockHeld, false);
+    const String emergencyEnded =
+        preferences.getStoredString(Keys::Base::emergencySession);
+    preferences.end();
+
+    if (!preferences.begin(Keys::session)) return box;
+    const String id = preferences.getStoredString(Keys::Session::sessionId);
+    const String state = preferences.getStoredString(Keys::Session::lockState);
+    std::snprintf(box.id, sizeof(box.id), "%s", id.c_str());
+    box.byOwner = preferences.isKey(Keys::Session::ownerApp);
+    box.phase = phaseOf(state.c_str());
+    box.breakEnding = state == Str::Protocol::BREAK_ENDING;
+    box.onBreak = breakRecordStands(
+        preferences.getBool(Keys::Session::isActiveBreak, false), box.locked,
+        lockHeld);
+    box.duration = preferences.getULong64(Keys::Session::duration, 0);
+    box.lockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
+    box.emergencyUnlock = preferences.getBool(Keys::Session::isEUnlock, true);
+    box.timeDisplay = preferences.getBool(Keys::Session::isTimeDisp, true);
+    box.clockLost = preferences.getBool(Keys::Session::clockLost, false);
+    preferences.end();
+    box.endedByEmergency = id.length() > 0 && id == emergencyEnded;
+
+    if (!preferences.begin(Keys::owner)) return box;
+    readNote(preferences.getStoredString(Keys::Owner::lastSession), box);
+    preferences.end();
+    box.read = true;
+    return box;
+}
+
+// Flash drops the keys one by one. An offer that loses its mark first would
+// pass for one of the dashboard's, so it stops being an offer before that.
+void clearSessionLocked() {
+    preferences.begin(Keys::session, false);
+    if (preferences.isKey(Keys::Session::lockState)) {
+        preferences.putString(Keys::Session::lockState,
+                              Str::Protocol::ABANDONED);
+    }
+    preferences.clear();
+    preferences.end();
+}
+
+// --- The session's times, with its namespace open ---
+
+Times readTimes() {
+    Times times;
+    times.lockStart = preferences.getULong64(Keys::Session::lockStart, 0);
+    times.lockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
+    times.breakStart = preferences.getULong64(Keys::Session::breakStart, 0);
+    times.breakLast = preferences.getULong64(Keys::Session::breakLast, 0);
+    times.keptStart = preferences.getULong64(Keys::Session::keptStart, 0);
+    times.keptEnd = preferences.getULong64(Keys::Session::keptEnd, 0);
+    times.clockLost = preferences.getBool(Keys::Session::clockLost, false);
+    return times;
+}
+
+// Writes what changed. Power can go in between, so the kept end is written
+// before the end that replaces it, and removed after the end is back.
+bool storeTimes(const Times &before, const Times &times) {
+    const auto put = [](const char *key, std::uint64_t from,
+                        std::uint64_t to) {
+        return from == to || preferences.putULong64(key, to) > 0;
+    };
+    bool stored = true;
+    if (times.keptEnd != 0) {
+        stored = put(Keys::Session::keptStart, before.keptStart,
+                     times.keptStart) &&
+                 put(Keys::Session::keptEnd, before.keptEnd, times.keptEnd);
+    }
+    stored = stored &&
+             put(Keys::Session::lockStart, before.lockStart,
+                 times.lockStart) &&
+             put(Keys::Session::lockEnd, before.lockEnd, times.lockEnd) &&
+             put(Keys::Session::breakStart, before.breakStart,
+                 times.breakStart) &&
+             put(Keys::Session::breakLast, before.breakLast,
+                 times.breakLast) &&
+             (before.clockLost == times.clockLost ||
+              preferences.putBool(Keys::Session::clockLost,
+                                  times.clockLost) > 0);
+    if (stored && times.keptEnd == 0 && before.keptEnd != 0) {
+        preferences.remove(Keys::Session::keptEnd);
+        preferences.remove(Keys::Session::keptStart);
+    }
+    return stored;
+}
+
+// --- What a command changes ---
+
+bool storeOfferLocked(const Request &offer) {
+    preferences.begin(Keys::owner);
+    String app = preferences.getStoredString(Keys::Owner::name);
+    preferences.end();
+    if (app.length() == 0) app = kUnnamedApp;
+    // Who the box says it is from. A name with nothing the screen can draw
+    // counts as none.
+    const std::string requestedBy =
+        offerText::clean(std::string(offer.requestedBy));
+
+    preferences.begin(Keys::session, false);
+    preferences.clear();
+    bool stored =
+        preferences.putString(Keys::Session::ownerApp, app) > 0 &&
+        preferences.putString(Keys::Session::sessionId, offer.id) > 0 &&
+        preferences.putString(Keys::Session::requestedBy,
+                              requestedBy.empty() ? app.c_str()
+                                                  : requestedBy.c_str()) > 0 &&
+        (offer.lockName[0] == '\0' ||
+         preferences.putString(Keys::Session::lockName, offer.lockName) > 0) &&
+        preferences.putULong64(Keys::Session::duration, offer.duration) > 0 &&
+        preferences.putBool(Keys::Session::isEUnlock, offer.emergencyUnlock) >
+            0 &&
+        preferences.putBool(Keys::Session::isBreak, offer.breakEnabled) > 0 &&
+        preferences.putULong64(Keys::Session::breakMax, offer.breakMax) > 0 &&
+        preferences.putULong64(Keys::Session::breakReg,
+                               offer.breakRegularity) > 0 &&
+        preferences.putBool(Keys::Session::breakKeyholderOnly,
+                            offer.breakKeyholderOnly) > 0 &&
+        preferences.putBool(Keys::Session::isTimeDisp, offer.timeDisplay) >
+            0 &&
+        preferences.putBool(Keys::Session::displayElapsedTime,
+                            offer.displayElapsedTime) > 0;
+    // Last: this is what makes it an offer.
+    stored = stored && preferences.putString(Keys::Session::lockState,
+                                             Str::Protocol::PENDING) > 0;
+    if (!stored) preferences.clear();
+    preferences.end();
+    return stored;
+}
+
+bool storeTimeLocked(const Request &request, std::uint64_t nowMs) {
+    preferences.begin(Keys::session, false);
+    const Times before = readTimes();
+    Times times = before;
+    setTimeLeft(times, request.duration, nowMs);
+    // The duration goes before the end: an end further away than the duration
+    // means that the clock went back (restartAfterClockLoss).
+    const bool stored =
+        (!request.emergencyUnlock ||
+         preferences.putBool(Keys::Session::isEUnlock, true) > 0) &&
+        preferences.putULong64(Keys::Session::duration, request.duration) >
+            0 &&
+        storeTimes(before, times);
+    preferences.end();
+    return stored;
+}
+
+bool storeStateLocked(const char *state) {
+    preferences.begin(Keys::session, false);
+    const bool stored =
+        preferences.putString(Keys::Session::lockState, state) > 0;
+    preferences.end();
+    return stored;
+}
+
+bool storeLocked(const Request &request, const Stored &box,
+                 std::uint64_t nowMs) {
+    switch (request.action) {
+        case Action::OFFER: return storeOfferLocked(request);
+        case Action::SET_TIME: return storeTimeLocked(request, nowMs);
+        // The break page stores the break.
+        case Action::BREAK: return true;
+        // The break page looks at it, and asks the wearer.
+        case Action::BREAK_END:
+            return storeStateLocked(Str::Protocol::BREAK_ENDING);
+        case Action::UNLOCK: break;
+    }
+    if (holderOf(box) != Holder::OWNER) return true;
+    noteLocked(box.id, End::OWNER);
+    // A running session is over when its paddle has opened (paddleOpened).
+    return box.phase != Phase::OFFERED ||
+           storeStateLocked(Str::Protocol::ABANDONED);
+}
+
+}  // namespace
+
+Verdict apply(const Request &request, bool connected, bool paddleLocked) {
+    if (!takePreferences()) return Verdict::STORAGE_BUSY;
+    const ClockMark mark = markClock();
+    const auto nowMs = static_cast<std::uint64_t>(currentWallClockMs());
+    const Stored box = readLocked();
+    Verdict verdict = decide(request, box, {nowMs, connected, paddleLocked});
+    if (verdict == Verdict::GO) {
+        if (!storeLocked(request, box, nowMs)) {
+            verdict = Verdict::NOT_STORED;
+        } else if (request.action == Action::SET_TIME) {
+            adoptClockMark(mark);
+        }
+    }
+    xSemaphoreGive(preferencesMutex);
+    return verdict;
+}
+
+Stored read() {
+    if (!takePreferences()) return Stored{};
+    const Stored box = readLocked();
+    xSemaphoreGive(preferencesMutex);
+    return box;
+}
+
+bool heldLocked() {
+    // Both are cached, so that asking costs no read of flash.
+    String id;
+    String state;
+    String app;
+    if (!preferences.getSessionIdentity(id, state, &app) || app.length() == 0)
+        return false;
+    const Phase phase = phaseOf(state.c_str());
+    return phase == Phase::OFFERED || phase == Phase::RUNNING ||
+           preferences.getLockedState();
+}
+
+bool held() {
+    if (!takePreferences()) return false;
+    const bool result = heldLocked();
+    xSemaphoreGive(preferencesMutex);
+    return result;
+}
+
+Report readReportLocked() {
+    Report report;
+    String id;
+    String state;
+    String app;
+    if (!preferences.getSessionIdentity(id, state, &app)) return report;
+    report.owners = app.length() > 0;
+    if (heldLocked()) report.inUseBy = app;
+    return report;
+}
+
+bool accept() {
+    if (!takePreferences()) return false;
+    const ClockMark mark = markClock();
+    const std::int64_t nowMs = currentWallClockMs();
+    const Stored box = readLocked();
+    std::uint64_t end = 0;
+    bool accepted =
+        box.read && box.byOwner && box.phase == Phase::OFFERED &&
+        lockbox::security::localTimerDeadline(nowMs, box.duration, end);
+    if (accepted) {
+        // The end goes in first and is read back, as for a local timer: this
+        // lock must have one.
+        preferences.begin(Keys::session, false);
+        accepted =
+            preferences.putULong64(Keys::Session::lockEnd, end) > 0 &&
+            preferences.getULong64(Keys::Session::lockEnd, 0) == end &&
+            preferences.putULong64(Keys::Session::lockStart,
+                                   static_cast<std::uint64_t>(nowMs)) > 0 &&
+            preferences.putString(Keys::Session::lockState,
+                                  Str::Protocol::LOCKED) > 0;
+        preferences.end();
+    }
+    if (accepted) {
+        preferences.begin(Keys::base, false);
+        preferences.putBool(Keys::Base::isLocalPlay, false);
+        preferences.putBool(Keys::Base::isLocked, true);
+        preferences.putBool(Keys::Base::isLockTimer, true);
+        preferences.end();
+        adoptClockMark(mark);
+    }
+    xSemaphoreGive(preferencesMutex);
+    if (!accepted) {
+        ESP_LOGW(OWNER_SESSION_TAG, "The offer could not be accepted");
+    }
+    return accepted;
+}
+
+bool endLocked(End end) {
+    const Stored box = readLocked();
+    if (!box.read || holderOf(box) != Holder::OWNER) return false;
+    noteLocked(box.id, end);
+    if (box.phase == Phase::OFFERED && box.localPlay) {
+        // The wearer's own lock goes on (holderOf). Of the offer, everything
+        // goes that would change how that lock looks; its end stays.
+        preferences.begin(Keys::session, false);
+        for (const char *key :
+             {Keys::Session::ownerApp, Keys::Session::sessionId,
+              Keys::Session::lockState, Keys::Session::requestedBy,
+              Keys::Session::lockName, Keys::Session::isTimeDisp,
+              Keys::Session::displayElapsedTime}) {
+            if (preferences.isKey(key)) preferences.remove(key);
+        }
+        preferences.end();
+        return true;
+    }
+    storeStateLocked(box.phase == Phase::OFFERED ? Str::Protocol::ABANDONED
+                                                 : Str::Protocol::COMPLETED);
+    ESP_LOGI(OWNER_SESSION_TAG, "The owner's session ended: %s", endText(end));
+    return true;
+}
+
+void paddleOpened() {
+    // The paddle is open, and that must be on record.
+    if (xSemaphoreTake(preferencesMutex, portMAX_DELAY) != pdTRUE) return;
+    if (heldLocked() && !preferences.getLockedState()) {
+        const Stored box = readLocked();
+        // An offer stands for an open box.
+        if (box.phase == Phase::RUNNING) {
+            endLocked(same(box.id, box.lastId) ? box.lastEnd : End::OWNER);
+        }
+    }
+    xSemaphoreGive(preferencesMutex);
+}
+
+bool tidy() {
+    if (!takePreferences()) return false;
+    const Stored box = readLocked();
+    const bool over = box.read && box.byOwner && !box.locked &&
+                      box.phase != Phase::OFFERED;
+    if (over) clearSessionLocked();
+    xSemaphoreGive(preferencesMutex);
+    return over;
+}
+
+void dropEndedLocked() {
+    const Stored box = readLocked();
+    if (box.read && box.byOwner && !box.locked &&
+        box.phase != Phase::OFFERED) {
+        clearSessionLocked();
+    }
+}
+
+bool dropLocked() {
+    const Stored box = readLocked();
+    if (!box.read) return false;
+    if (!box.byOwner) return true;
+    if (box.locked) return false;
+    clearSessionLocked();
+    return true;
+}
+
+void checkAtStart() {
+    xSemaphoreTake(preferencesMutex, portMAX_DELAY);
+    const Stored box = readLocked();
+    if (box.read && box.byOwner) {
+        if (box.locked) {
+            preferences.begin(Keys::session, false);
+            const Times before = readTimes();
+            Times times = before;
+            if (restartAfterClockLoss(
+                    times, box.duration,
+                    static_cast<std::uint64_t>(currentWallClockMs()))) {
+                storeTimes(before, times);
+                ESP_LOGW(OWNER_SESSION_TAG,
+                         "The clock went back: the owner's session starts its "
+                         "stored duration again");
+            }
+            preferences.end();
+        } else if (box.phase != Phase::OFFERED) {
+            // It ended, or was accepted without getting as far as the lock.
+            if (box.phase == Phase::RUNNING && !same(box.id, box.lastId)) {
+                noteLocked(box.id, End::DECLINED);
+            }
+            clearSessionLocked();
+        }
+    }
+    xSemaphoreGive(preferencesMutex);
+}
+
+bool moveTimesLocked(std::int64_t jumpMs, bool madeInThisRun) {
+    preferences.begin(Keys::session, false);
+    const Times before = readTimes();
+    Times times = before;
+    const bool changed = correctTimes(times, jumpMs, madeInThisRun);
+    if (changed) storeTimes(before, times);
+    preferences.end();
+    if (changed) {
+        ESP_LOGI(OWNER_SESSION_TAG, "Moved the end of the session: %llu -> %llu",
+                 static_cast<unsigned long long>(before.lockEnd),
+                 static_cast<unsigned long long>(times.lockEnd));
+    }
+    return changed;
+}
+
+}  // namespace ownerSession

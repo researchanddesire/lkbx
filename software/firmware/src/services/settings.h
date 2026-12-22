@@ -23,7 +23,10 @@ struct SessionTiming {
 // All access, including the session cache, is protected by preferencesMutex.
 class LockboxPreferences : public Preferences {
    public:
-    bool getSessionIdentity(String& id, String& state);
+    // `ownerApp` also gets the app that started the session as the owner of
+    // the box, empty for every other session (services/ownerSession).
+    bool getSessionIdentity(String& id, String& state,
+                            String* ownerApp = nullptr);
     bool getLockedState();
     bool getSessionTiming(SessionTiming& timing);
     // A string that may not be stored, such as the freeze reason: empty when
@@ -41,6 +44,7 @@ class LockboxPreferences : public Preferences {
     bool sessionIdentityCached = false;
     String cachedSessionId;
     String cachedLockState;
+    String cachedOwnerApp;
     bool lockedStateCached = false;
     bool cachedLocked = false;
     bool sessionTimingCached = false;

@@ -21,6 +21,10 @@ namespace Keys {
         constexpr char key[] = "key";
         // The app's name, as the wearer allowed it.
         constexpr char name[] = "name";
+        // The owner's last session that ended, for owner.status: how it ended
+        // and its id in one text (services/ownerSession), so that the two
+        // always belong together.
+        constexpr char lastSession[] = "lastSession";
     }
 
     namespace Identity {
@@ -112,6 +116,16 @@ namespace Keys {
         // Page where others vote on the session (Chaster's Share links page),
         // shown as a QR code from the lock menu. Empty when there is none.
         constexpr char voteUrl[] = "voteUrl";
+
+        // The name of the app that started this session as the box's owner
+        // (services/ownerSession). Every other session has no such key.
+        constexpr char ownerApp[] = "ownerApp";
+        // An owner's session goes on without the dashboard's time. After the
+        // box lost its clock: that it did, and the start and end from before
+        // (utils/ownerSession.h restartAfterClockLoss).
+        constexpr char clockLost[] = "clockLost";
+        constexpr char keptStart[] = "keptStart";
+        constexpr char keptEnd[] = "keptEnd";
     }
 }
 
