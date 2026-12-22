@@ -1,0 +1,17 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "held-lock-restart",
+  "name": "Restart of a locked box while the backplate reads open",
+  "description": "The next start of a box that lost its power while it held a confirmed lock (locked-box), with both hall sensors reporting that the backplate is off. The check at the end of the start fails; the box must press the paddle home, go to its locked page and never drive the motor towards open. The backplate reads right again five seconds later, which must change nothing.",
+  "boot": {"after": "locked-box"},
+  "world": {"paddle": "locked", "backplate": false},
+  "limits": {"firmware_ms": 90000, "wall_s": 2400},
+  "expect": {"restarts": 0, "never": ["motor unlock", "menu"], "milestones": ["hello", "locking", "motor lock", "locked"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "locking"}]},
+    {"after": "locking", "chapter": "Locking again"},
+    {"after": "locked", "once": true, "chapter": "Locked", "do": [
+      {"at": 5000, "backplate": true, "label": "the backplate reads closed again"},
+      {"at": 20000, "end": true}]}
+  ]
+}

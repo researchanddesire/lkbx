@@ -1,0 +1,20 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "failed-unlock",
+  "name": "The paddle sticks at the end of a timer",
+  "description": "The shortest local timer, with a paddle that sticks before the timer runs out. At the deadline the motor drives towards open and nothing moves; the box must press the paddle home again and show its error page. The run ends there, as if the power went, and leaves the flash of a box whose unlock failed. Scenarios with \"boot\": {\"after\": \"failed-unlock\"} start from it.",
+  "milestones": [{"symbol": "LKBX::drawQRCode", "label": "message page"}],
+  "limits": {"firmware_ms": 150000, "wall_s": 2400},
+  "expect": {"restarts": 0, "milestones": ["hello", "menu", "timer page", "locking", "motor lock", "locked", "motor unlock", "message page"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "once": true, "chapter": "Home", "do": [{"at": 3000, "press": 150, "label": "enter pressed: timer page", "retry_until": "timer page"}]},
+    {"after": "timer page", "chapter": "Timer page", "do": [
+      {"at": 1500, "encoder_ramp": {"steps": 48, "each": 12, "every_ms": 50}, "label": "dial turned down to the shortest timer"},
+      {"at": 5500, "press": 150, "label": "enter pressed: lock", "retry_until": "locking"}]},
+    {"after": "locked", "chapter": "Locked", "do": [{"at": 5000, "paddle": "stuck", "label": "the paddle sticks"}]},
+    {"after": "motor unlock", "chapter": "Unlock"},
+    {"after": "motor lock", "chapter": "Pressed home again"},
+    {"after": "message page", "chapter": "Error page", "do": [{"at": 5000, "end": true}]}
+  ]
+}
