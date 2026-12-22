@@ -1,19 +1,41 @@
 #include "display.h"
 
 #include "constants/LogTags.h"
-#include "ui/animatedIcons.h"
 
 long timeout = 0;
 
-#ifdef VERSIONDEV
-CapturedDisplay display(&SPI, Pins::Display::TFT_CS, Pins::Display::TFT_DC,
+BufferedDisplay display(&SPI, Pins::Display::TFT_CS, Pins::Display::TFT_DC,
                         Pins::Display::TFT_RESET);
-#else
-Adafruit_ST7789 display(&SPI, Pins::Display::TFT_CS, Pins::Display::TFT_DC,
-                       Pins::Display::TFT_RESET);
-#endif
 
 SemaphoreHandle_t displayMutex = nullptr;
+
+namespace {
+// The library asks for 32 MHz, which the ESP32-S3 can only round down to
+// 26.7 MHz (80 MHz / 3). 40 MHz is the next clock it can make; the ST7789
+// takes writes at up to 62.5 MHz.
+constexpr uint32_t kPanelClockHz = 40000000;
+}  // namespace
+
+DisplayFrame::DisplayFrame(frameDiag::Part part)
+    : held_(xSemaphoreTake(displayMutex, 100) == pdTRUE), picture_(part) {
+    // The status bar changes beside the pages: it is no frame of theirs.
+    if (!held_ || part == frameDiag::Part::STATUS_BAR) counted_.cancel();
+    if (held_) {
+        display.open();
+    } else {
+        picture_.missed();
+    }
+}
+
+DisplayFrame::~DisplayFrame() {
+    if (!held_) return;
+    picture_.composed();
+    if (!display.send()) {
+        picture_.none();
+        counted_.cancel();
+    }
+    xSemaphoreGive(displayMutex);
+}
 
 void initDisplay() {
     displayMutex = xSemaphoreCreateMutex();
@@ -23,10 +45,9 @@ void initDisplay() {
 
     SPI.begin(Pins::Display::TFT_SCLK, -1, Pins::Display::TFT_MOSI, -1);
     display.init(240, 320, SPI_MODE3);
+    display.setSPISpeed(kPanelClockHz);
     display.setRotation(3);
-#ifdef VERSIONDEV
-    display.initCapture();
-#endif
+    display.beginBuffer();
     display.fillScreen(ST77XX_BLACK);
 
     // set up backlight
@@ -40,7 +61,6 @@ void initDisplay() {
     display.fillRect(0, 0, Display::WIDTH, Display::StatusbarHeight,
                      Colors::bgGray900);
 
-    headerBarTask(display);
 #ifdef VERSIONDEV
     startScreenCaptureConsole();
 #endif

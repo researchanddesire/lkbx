@@ -6,5 +6,5 @@
 "lockMenu"_s + breakE = "locked.break"_s,
 "locked.breakPreflight"_s + breakE = "locked.break"_s,
 "locked.break"_s + on_entry<_> / (movePaddleToUnlock, startBreakTimer,
-                                clearLockedReport,
+                                logBreakStarted, clearLockedReport,
                                 sendMessage(Str::Protocol::BREAK)),

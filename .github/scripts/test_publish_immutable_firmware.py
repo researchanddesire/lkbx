@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -11,12 +12,15 @@ import publish_immutable_firmware as publisher
 
 from publish_immutable_firmware import (
     parse_artifact,
+    trusted_url,
     read_version,
     validate_artifacts,
     validate_bridge_reproducibility_report,
     validate_hardware_variant,
     validate_upload_namespace,
 )
+
+STAGING_STORAGE = "https://meuaxbjzqrszxdvmacug.supabase.co/storage/v1/object"
 
 
 class PublisherTests(unittest.TestCase):
@@ -289,9 +293,9 @@ class PublisherTests(unittest.TestCase):
                                     None
                                     if artifact["filename"]
                                     in {"web-installer.bin", "provenance.json"}
-                                    else f"https://upload.test/{artifact['filename']}"
+                                    else f"{STAGING_STORAGE}/upload/sign/{artifact['filename']}?token=t"
                                 ),
-                                "publicUrl": f"https://storage.test/{artifact['filename']}",
+                                "publicUrl": f"{STAGING_STORAGE}/public/{artifact['filename']}",
                                 "objectPath": f"{prefix}/{artifact['filename']}",
                                 "sha256": (
                                     canonical_provenance_sha256
@@ -395,11 +399,11 @@ class PublisherTests(unittest.TestCase):
                 provenance_verify.args[2], len(canonical_provenance_bytes)
             )
             self.assertNotIn(
-                "https://upload.test/web-installer.bin",
+                f"{STAGING_STORAGE}/upload/sign/web-installer.bin?token=t",
                 [call.args[0] for call in upload_file.call_args_list],
             )
             self.assertNotIn(
-                "https://upload.test/provenance.json",
+                f"{STAGING_STORAGE}/upload/sign/provenance.json?token=t",
                 [call.args[0] for call in upload_file.call_args_list],
             )
             self.assertEqual(
@@ -433,30 +437,295 @@ class PublisherTests(unittest.TestCase):
             ["application", "manifest", "provenance"],
         )
 
-    def test_legacy_envelope_is_limited_to_old_production_schema(self):
-        old_schema = publisher.ControlPlaneHttpError(
-            400,
-            '{"issues":[{"code":"invalid_value","values":'
-            '["application","manifest","release"],"path":'
-            '["artifacts",6,"role"]}]}',
-        )
-        self.assertTrue(
-            publisher.requires_legacy_production_envelope("main", old_schema)
-        )
-        self.assertFalse(
-            publisher.requires_legacy_production_envelope("staging", old_schema)
-        )
-        self.assertFalse(
-            publisher.requires_legacy_production_envelope(
-                "main",
-                publisher.ControlPlaneHttpError(
-                    400,
-                    '{"issues":[{"code":"invalid_value","values":'
-                    '["application","provenance"],"path":'
-                    '["artifacts",6,"role"]}]}',
+    def test_control_plane_hosts_are_fixed(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FIRMWARE_CONTROL_PLANE_BASE_URL": "https://attacker.test",
+                "FIRMWARE_UPLOAD_BASE_URL": "https://attacker.test",
+            },
+        ):
+            self.assertEqual(
+                publisher.control_plane_urls("main"),
+                (
+                    "https://dashboard.researchanddesire.com",
+                    "https://dashboard.researchanddesire.com",
                 ),
             )
+            self.assertEqual(
+                publisher.control_plane_urls("staging"),
+                (
+                    "https://dashboard.researchanddesire.com",
+                    "https://staging.researchanddesire.com",
+                ),
+            )
+
+    def test_publish_fails_when_the_control_plane_refuses_provenance(self):
+        """A release is never published without its signed provenance."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            version_file = root / "Version.h"
+            version_file.write_text('#define VERSION "1.2.3"\n', encoding="utf-8")
+            artifacts = []
+            for role, filename, order, installable in (
+                ("application", "firmware.bin", 1, True),
+                ("web-installer", "web-installer.bin", 4, False),
+            ):
+                path = root / filename
+                path.write_bytes(filename.encode())
+                artifacts.append(
+                    parse_artifact(f"{role}:{path}:{order}:{str(installable).lower()}")
+                )
+            requests = []
+
+            def create_provenance(_args, _version, _manifest, _application, path, order):
+                path.write_text('{"provenance":"test.token.value"}\n')
+                return publisher.Artifact("provenance", path, order, False), "test.token.value"
+
+            def request_json(url, _token, payload):
+                requests.append((url, payload))
+                raise publisher.ControlPlaneHttpError(
+                    400,
+                    '{"issues":[{"code":"invalid_value","values":'
+                    '["application","manifest","release"],"path":'
+                    '["artifacts",6,"role"]}]}',
+                )
+
+            args = argparse.Namespace(
+                device_type="lkbx",
+                hardware_variant="r8",
+                track="main",
+                build_sha="abcdef1",
+                version_file=version_file,
+                kind="firmware",
+                artifact=artifacts,
+            )
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "FIRMWARE_PUBLISH_TOKEN": "test-token",
+                        "RUNNER_TEMP": str(root / "runner"),
+                    },
+                ),
+                mock.patch.object(publisher, "request_json", side_effect=request_json),
+                mock.patch.object(publisher, "upload_file") as upload_file,
+                mock.patch.object(
+                    publisher, "create_provenance", side_effect=create_provenance
+                ),
+            ):
+                with self.assertRaises(publisher.ControlPlaneHttpError):
+                    publisher.publish(args)
+
+            self.assertEqual(len(requests), 1)
+            url, payload = requests[0]
+            self.assertEqual(
+                url,
+                "https://dashboard.researchanddesire.com/api/internal/firmware/v1/uploads",
+            )
+            self.assertEqual(payload["provenance"], "test.token.value")
+            self.assertIn("provenance", {item["role"] for item in payload["artifacts"]})
+            upload_file.assert_not_called()
+
+
+class TrustedHostTests(unittest.TestCase):
+    """The publisher talks only to the dashboards and their Storage hosts."""
+
+    def test_only_the_storage_hosts_are_trusted_for_artifacts(self):
+        for url in (
+            "https://acjajruwevyyatztbkdf.supabase.co/storage/v1/object/public/lkbx-firmware/a.bin",
+            f"{STAGING_STORAGE}/upload/sign/lkbx-firmware/a.bin?token=x",
+            "https://MEUAXBJZQRSZXDVMACUG.supabase.co:443/storage/v1/object/public/a.bin",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(
+                    trusted_url(url, publisher.ARTIFACT_HOSTS, "artifact"), url
+                )
+        for url in (
+            "http://acjajruwevyyatztbkdf.supabase.co/a.bin",
+            "https://example.com/a.bin",
+            "https://acjajruwevyyatztbkdf.supabase.co.example.com/a.bin",
+            "https://other.supabase.co/a.bin",
+            "https://user:secret@acjajruwevyyatztbkdf.supabase.co/a.bin",
+            "https://acjajruwevyyatztbkdf.supabase.co@example.com/a.bin",
+            "https://acjajruwevyyatztbkdf.supabase.co:8443/a.bin",
+            "https://acjajruwevyyatztbkdf.supabase.co:port/a.bin",
+            " https://acjajruwevyyatztbkdf.supabase.co/a.bin",
+            "https://dashboard.researchanddesire.com/a.bin",
+            "",
+            None,
+            42,
+        ):
+            with self.subTest(url=url), self.assertRaises(RuntimeError):
+                trusted_url(url, publisher.ARTIFACT_HOSTS, "artifact")
+
+    def test_refusals_never_repeat_the_address(self):
+        url = "https://example.com/upload/sign/a.bin?token=credential"
+        with self.assertRaises(RuntimeError) as refused:
+            trusted_url(url, publisher.ARTIFACT_HOSTS, "signed upload URL")
+        self.assertNotIn("credential", str(refused.exception))
+        self.assertNotIn("example.com", str(refused.exception))
+
+    def test_the_publish_token_goes_only_to_the_dashboards(self):
+        for host in ("dashboard.researchanddesire.com", "staging.researchanddesire.com"):
+            trusted_url(f"https://{host}/api", publisher.CONTROL_PLANE_HOSTS, "api")
+        with mock.patch.object(publisher.urllib.request, "build_opener") as opener:
+            for url in (
+                "https://acjajruwevyyatztbkdf.supabase.co/api/internal/firmware/v1/uploads",
+                "https://example.com/api/internal/firmware/v1/uploads",
+                "http://dashboard.researchanddesire.com/api/internal/firmware/v1/uploads",
+            ):
+                with self.subTest(url=url), self.assertRaisesRegex(
+                    RuntimeError, "trusted host"
+                ):
+                    publisher.request_json(url, "test-token", {})
+            opener.assert_not_called()
+
+    def test_uploads_and_reads_refuse_other_hosts_before_connecting(self):
+        with mock.patch.object(publisher.urllib.request, "build_opener") as opener:
+            with self.assertRaisesRegex(RuntimeError, "trusted host"):
+                publisher.upload_file(
+                    "https://example.com/a.bin", b"a", "application/octet-stream"
+                )
+            with self.assertRaisesRegex(RuntimeError, "trusted host"):
+                publisher.verify_public_object("https://example.com/a.bin", "0" * 64, 1)
+            opener.assert_not_called()
+
+    def test_redirects_stay_on_the_host_list(self):
+        handler = publisher.TrustedRedirects(publisher.ARTIFACT_HOSTS)
+        request = urllib.request.Request(f"{STAGING_STORAGE}/public/a.bin")
+        with self.assertRaisesRegex(RuntimeError, "trusted host"):
+            handler.redirect_request(
+                request, None, 302, "Found", {}, "https://example.com/a.bin"
+            )
+        followed = handler.redirect_request(
+            request,
+            None,
+            302,
+            "Found",
+            {},
+            "https://acjajruwevyyatztbkdf.supabase.co/storage/v1/object/public/a.bin",
         )
+        self.assertEqual(
+            followed.full_url,
+            "https://acjajruwevyyatztbkdf.supabase.co/storage/v1/object/public/a.bin",
+        )
+
+    def test_publish_refuses_upload_addresses_off_the_list(self):
+        for field, bad_url in (
+            ("signedUrl", "https://example.com/upload/sign/firmware.bin?token=t"),
+            ("publicUrl", "https://example.com/public/firmware.bin"),
+            ("publicUrl", None),
+        ):
+            with self.subTest(field=field, url=bad_url), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                version_file = root / "Version.h"
+                version_file.write_text('#define VERSION "1.2.3"\n', encoding="utf-8")
+                artifacts = []
+                for role, filename, order, installable in (
+                    ("application", "firmware.bin", 1, True),
+                    ("web-installer", "web-installer.bin", 2, False),
+                ):
+                    path = root / filename
+                    path.write_bytes(filename.encode())
+                    artifacts.append(
+                        parse_artifact(
+                            f"{role}:{path}:{order}:{str(installable).lower()}"
+                        )
+                    )
+
+                def create_provenance(_args, _version, _manifest, _application, path, order):
+                    path.write_text('{"provenance":"test.token.value"}\n')
+                    return (
+                        publisher.Artifact("provenance", path, order, False),
+                        "test.token.value",
+                    )
+
+                def request_json(url, _token, payload):
+                    uploads = []
+                    for artifact in payload["artifacts"]:
+                        upload = {
+                            "filename": artifact["filename"],
+                            "signedUrl": f"{STAGING_STORAGE}/upload/sign/{artifact['filename']}?token=t",
+                            "publicUrl": f"{STAGING_STORAGE}/public/{artifact['filename']}",
+                            "objectPath": f"releases/1.2.3/abcdef1/r8/{artifact['filename']}",
+                            "sha256": artifact["sha256"],
+                            "sizeBytes": artifact["sizeBytes"],
+                        }
+                        if artifact["filename"] == "web-installer.bin":
+                            upload[field] = bad_url
+                        uploads.append(upload)
+                    return {
+                        "objectPrefix": "releases/1.2.3/abcdef1/r8",
+                        "provenance": "test.token.value",
+                        "uploads": uploads,
+                    }
+
+                args = argparse.Namespace(
+                    device_type="lkbx",
+                    hardware_variant="r8",
+                    track="staging",
+                    build_sha="abcdef1",
+                    version_file=version_file,
+                    kind="firmware",
+                    artifact=artifacts,
+                )
+                with (
+                    mock.patch.dict(
+                        os.environ,
+                        {
+                            "FIRMWARE_PUBLISH_TOKEN": "test-token",
+                            "RUNNER_TEMP": str(root / "runner"),
+                        },
+                    ),
+                    mock.patch.object(publisher, "request_json", side_effect=request_json),
+                    mock.patch.object(publisher, "upload_file") as upload_file,
+                    mock.patch.object(publisher, "verify_public_object") as verify,
+                    mock.patch.object(
+                        publisher, "create_provenance", side_effect=create_provenance
+                    ),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "web-installer.bin"):
+                        publisher.publish(args)
+                # Nothing is uploaded or read until every address is checked.
+                upload_file.assert_not_called()
+                verify.assert_not_called()
+
+
+class ValidationLogLinkTests(unittest.TestCase):
+    def test_only_links_into_this_run_are_reported(self):
+        run = "https://github.com/researchanddesire/lkbx/actions/runs/42/job/7"
+        links = {
+            "build": f"{run}#step:9:1",
+            "unit": "https://example.com/researchanddesire/lkbx/actions/runs/42/job/7",
+            "integration": "https://github.com/researchanddesire/lkbx/actions/runs/41/job/7",
+        }
+        args = argparse.Namespace(device_type="lkbx", build_sha="abcdef1")
+        environment = {
+            "GITHUB_REPOSITORY": "researchanddesire/lkbx",
+            "GITHUB_RUN_ID": "42",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "FIRMWARE_VALIDATION_LOG_LINKS": json.dumps(links),
+        }
+        fallback = "https://github.com/researchanddesire/lkbx/actions/runs/42/attempts/1"
+        with mock.patch.dict(os.environ, environment):
+            self.assertEqual(
+                publisher.validation_payload("r", "build", "success", args)["workflowRunUrl"],
+                links["build"],
+            )
+            for layer in ("unit", "integration"):
+                self.assertEqual(
+                    publisher.validation_payload("r", layer, "success", args)["workflowRunUrl"],
+                    fallback,
+                )
+        for value in ("not json", "[]", ""):
+            with mock.patch.dict(
+                os.environ, {**environment, "FIRMWARE_VALIDATION_LOG_LINKS": value}
+            ):
+                self.assertEqual(
+                    publisher.validation_payload("r", "build", "success", args)["workflowRunUrl"],
+                    fallback,
+                )
 
 
 if __name__ == "__main__":

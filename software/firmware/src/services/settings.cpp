@@ -2,6 +2,7 @@
 #include "settings.h"
 
 #include "constants/PerferenceKeys.h"
+#include "utils/storedString.h"
 
 SemaphoreHandle_t preferencesMutex = xSemaphoreCreateMutex();
 
@@ -32,12 +33,17 @@ bool LockboxPreferences::getSessionTiming(SessionTiming& timing) {
         cachedTiming.breakActive = getBool(Keys::Session::isActiveBreak, false);
         cachedTiming.frozen = getBool(Keys::Session::isFrozen, false);
         cachedTiming.frozenAt = getULong64(Keys::Session::frozenAt, 0);
-        cachedTiming.freezeReason = getString(Keys::Session::freezeReason, "");
+        cachedTiming.freezeReason = getStoredString(Keys::Session::freezeReason);
+        cachedTiming.timeDisplayed = getBool(Keys::Session::isTimeDisp, true);
         end();
         sessionTimingCached = true;
     }
     timing = cachedTiming;
     return true;
+}
+
+String LockboxPreferences::getStoredString(const char* key) {
+    return storedStringOrEmpty(*this, key);
 }
 
 size_t LockboxPreferences::putBool(const char* key, bool value) {

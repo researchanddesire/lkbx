@@ -142,6 +142,49 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("publish_immutable_firmware.py", publish)
         self.assertNotIn("git push origin \"HEAD:", publish.split("Allocate and commit next version", 1)[0])
 
+    def test_the_release_build_stamps_the_version_commit(self):
+        workflow = (
+            Path(__file__).resolve().parents[1] / "workflows/publish_firmware.yml"
+        ).read_text()
+        build = workflow.split("\n  build:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        # firmware_build_metadata.py stamps RELEASE_BUILD_SHA into the image.
+        self.assertIn(
+            "RELEASE_BUILD_SHA: ${{ needs.version.outputs.release_build_sha }}", build
+        )
+        self.assertIn("ref: ${{ needs.version.outputs.release_build_sha }}", build)
+        publish = workflow.split("\n  publish:\n", 1)[1]
+        for variant in ("r2", "r8"):
+            for filename in ("firmware", "bootloader", "partitions", "web-installer"):
+                self.assertIn(f"release-firmware/{variant}/{filename}.bin", publish)
+
+    def test_every_workflow_installs_the_one_hash_pinned_platformio(self):
+        root = Path(__file__).resolve().parents[1]
+        requirements = (root / "requirements/platformio.txt").read_text()
+        # Every package, PlatformIO's own dependencies included, has an exact
+        # version and at least one SHA-256.
+        packages = re.split(r"^(?=[A-Za-z0-9])", requirements, flags=re.MULTILINE)[1:]
+        self.assertGreater(len(packages), 1)
+        self.assertTrue(any(p.startswith("platformio==6.2.0 ") for p in packages))
+        for package in packages:
+            with self.subTest(package=package.split(" ", 1)[0]):
+                self.assertRegex(package, r"^[A-Za-z0-9_.-]+==[^\s;]+ ")
+                self.assertRegex(package, r"--hash=sha256:[0-9a-f]{64}")
+        for workflow in sorted((root / "workflows").glob("*.yml")):
+            text = workflow.read_text()
+            with self.subTest(workflow=workflow.name):
+                self.assertNotIn("platformio==", text)
+                joined = re.sub(r"\\\n\s*", " ", text)
+                installs = re.findall(r"pip install[^\n]*", joined)
+                self.assertNotIn("platformio", " ".join(installs).replace(
+                    ".github/requirements/platformio.txt", ""
+                ))
+                for install in installs:
+                    if "platformio" in install:
+                        self.assertIn("--require-hashes", install)
+                        self.assertIn(".github/requirements/platformio.txt", install)
+                if re.search(r"\bpio (run|test)", text):
+                    self.assertIn(".github/requirements/platformio.txt", text)
+
 
 if __name__ == "__main__":
     unittest.main()

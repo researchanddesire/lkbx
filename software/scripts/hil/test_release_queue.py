@@ -16,7 +16,8 @@ from release_admission import require_admission
 from release_health import NO_HAT, OssmMonitor, PRODUCTION_MQTT, ReadinessNotReached, StartupTimeout, WITH_HAT
 import release_queue
 from release_queue import (Blocked, HatSwitchError, LeaseLost, ReleaseFamilies, RestoreObserver, Worker,
-                           allows_larger_flash, enrolled_devices, matching_board, switch_hat, verify_board)
+                           allows_larger_flash, default_runner, enrolled_devices, matching_board, switch_hat,
+                           verify_board)
 
 
 DIGEST = "a"*64
@@ -188,14 +189,23 @@ class QueueTests(unittest.TestCase):
                     self.assertEqual(recorded,[])
 
 
-OSSM_ID = "4CC3821011DC"
+class RunnerNameTests(unittest.TestCase):
+    def test_configured_name_wins(self):
+        self.assertEqual(default_runner({"FIRMWARE_VALIDATION_RIG_NAME": " bench-a ", "COMPUTERNAME": "HOST"}), "bench-a")
+
+    def test_computer_name_is_lowercased_with_the_runner_suffix(self):
+        self.assertEqual(default_runner({"COMPUTERNAME": "BENCH-HOST"}), "bench-host-lkbx-rig-01")
+
+    def test_unknown_host_has_no_name(self):
+        self.assertEqual(default_runner({}), "")
+OSSM_ID = "AABBCC000001"
 OSSM = dict(product="ossm", enrolled=True, chip="esp32", flash_bytes=16<<20, psram=None, device_id=OSSM_ID,
-            usb_vid=4292, usb_pid=60000, usb_location="1-4.3.4.2", allow_larger_flash=True)
-DTT_V1 = dict(product="dtt", enrolled=True, chip="esp32", flash_bytes=16<<20, psram=None, device_id="1CC3ABB1C44C",
-              usb_vid=4292, usb_pid=60000, usb_location="1-4.3.3", allow_larger_flash=True)
-DTT_V2 = dict(DTT_V1, device_id="142B2FF69F98", usb_location="1-4.4")
+            usb_vid=4292, usb_pid=60000, usb_location="9-9.3.4.2", allow_larger_flash=True)
+DTT_V1 = dict(product="dtt", enrolled=True, chip="esp32", flash_bytes=16<<20, psram=None, device_id="AABBCC000003",
+              usb_vid=4292, usb_pid=60000, usb_location="9-9.3.3", allow_larger_flash=True)
+DTT_V2 = dict(DTT_V1, device_id="AABBCC000004", usb_location="9-9.4")
 del DTT_V2["allow_larger_flash"]
-RADR_ID = "A4CB8FC2DCB8"
+RADR_ID = "AABBCC000002"
 RADR = dict(product="radr", enrolled=True, chip="esp32s3", flash_bytes=16<<20, psram="r8", device_id=RADR_ID,
             usb_vid=4292, usb_pid=60000, usb_serial="0001")
 
@@ -377,7 +387,7 @@ class OssmRelease(unittest.TestCase):
 
     def run_job(self, variant="v1", observe=None, guard_ready=None, image_events=(b"boot", b"heartbeat"), hat_switch=True,
                 radar=True, radar_lock_held=False, radar_mac=RADR_ID, radar_fails=None, flash_error=None,
-                park_error=None, ossm_monitored=False, clear_failures=(), contacts=("lower", "upper")):
+                park_error=None, ossm_monitored=False, clear_failures=(), contacts=("lower", "upper"), owed=None):
         image = bytearray(64)
         image[0] = 0xe9
         image.extend(b" ".join(b'OSSM_HEALTH {"event":"' + event + b'"' for event in image_events))
@@ -393,10 +403,10 @@ class OssmRelease(unittest.TestCase):
                                       f"releases/1.0.70/{SHA}/{variant}/firmware.bin")]}
         self.queue.job = job
         usb = dict(id="ossm-board", label="OSSM", connected=True, family="ossm", vid=4292, pid=60000,
-                   location="1-4.3.4.2:x.0", monitoring=ossm_monitored,
-                   identity=dict(macAddress="4C:C3:82:10:11:DC", flashSizeBytes=16<<20, chipFamily="ESP32"))
+                   location="9-9.3.4.2:x.0", monitoring=ossm_monitored,
+                   identity=dict(macAddress="AA:BB:CC:00:00:01", flashSizeBytes=16<<20, chipFamily="ESP32"))
         radar_board = dict(id="radar-board", label="RADR", connected=True, family="radr", vid=4292, pid=60000,
-                           serial="0001", location="1-4.2", monitoring=True)
+                           serial="0001", location="9-9.2", monitoring=True)
         self.commands, self.modes, self.observed, self.held = [], [], [], []
         # One timeline of every hardware step, to check the Radar hold brackets the OSSM.
         self.timeline, self.locks = [], []
@@ -447,7 +457,11 @@ class OssmRelease(unittest.TestCase):
             if flash_error and action == "firmware.flash":
                 raise flash_error
             return {"id": "local-job"}
+        if owed is not None:
+            self.worker.hat_owed.parent.mkdir(parents=True, exist_ok=True)
+            self.worker.hat_owed.write_text(json.dumps(owed), encoding="utf-8")
         with patch("release_queue.enrolled_devices", return_value=targets), \
+             patch("release_queue.unsafe_reason", return_value=None), \
              patch("release_queue.rig_lock", side_effect=lock), \
              patch("release_queue.radar_esptool", side_effect=esptool), \
              patch("release_queue.park", side_effect=parked), \
@@ -702,12 +716,107 @@ class OssmRelease(unittest.TestCase):
         restored = next(c for c in result["summary"]["checks"] if c["title"] == "HAT detection restored for the next run")
         self.assertEqual((restored["state"], restored["reason"]), ("blocked", unanswered))
 
+    def test_a_restore_the_release_could_not_do_is_owed(self):
+        def guard_ready(guard):
+            raise RuntimeError("RS-485 safety guard: the guard has latched the motor off")
+        result = self.run_job("v1", guard_ready=guard_ready)
+        self.assertEqual(result["status"], "blocked")
+        owed = json.loads(self.worker.hat_owed.read_text(encoding="utf-8"))
+        self.assertEqual(owed["source"], self.queue.job["releaseId"])
+        self.assertIn("ROM loader", owed["reason"])
+
+    def test_a_release_that_restores_hat_auto_owes_nothing(self):
+        result = self.run_job("v2")
+        self.assertEqual(result["status"], "success", result["summary"]["detail"])
+        self.assertFalse(self.worker.hat_owed.exists())
+
+    def test_an_owed_restore_runs_before_the_next_claim(self):
+        result = self.run_job("v2", owed={"since": 1.0, "reason": "latched", "attempts": 0, "retryAt": 0})
+        self.assertEqual(result["status"], "success", result["summary"]["detail"])
+        self.assertFalse(self.worker.hat_owed.exists())
+        self.assertEqual(self.modes, ["auto", "auto", "off", "auto"])
+        self.assertEqual(self.observed, ["restore", WITH_HAT, NO_HAT, "restore"])
+        # Done and the Radar released before the job's probe; one homing per guard session throughout.
+        self.assertLess(self.timeline.index(self.RELEASE), self.timeline.index("device.probe"))
+        self.assertEqual(self.locks[:2], ["ossm.lock", "radr.lock"])
+        claims = [i for i, r in enumerate(self.queue.requests) if r["action"] == "claim"]
+        self.assertEqual(len(claims), 1)
+        self.assert_one_homing_per_guard_session()
+
     def test_ossm_without_the_hat_switch_or_health_line_is_blocked_before_flashing(self):
         for events, switch in (((b"boot", b"heartbeat"), False), ((b"boot",), True)):
             result = self.run_job("v1", image_events=events, hat_switch=switch)
             self.assertEqual(result["status"], "blocked")
             self.assertNotIn("firmware.flash", [action for action, _ in self.commands])
             self.assertEqual(self.observed, [])
+
+
+class OwedHatRestore(unittest.TestCase):
+    """The restore of `hat auto` a release could not do: waits, never preempts, backs off."""
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.worker = Worker(Queue(None), Bench(), self.home, "rig", motion_devices=[OSSM_ID])
+        self.worker.hat_owed.parent.mkdir(parents=True)
+        self.worker.hat_owed.write_text(json.dumps({"since": 1.0, "reason": "latched", "attempts": 0, "retryAt": 0}))
+        self.targets = {("ossm", "v1"): OSSM, ("ossm", "v2"): OSSM, ("radr", "default"): RADR}
+        board = dict(id="ossm-board", label="OSSM", connected=True, family="ossm", vid=4292, pid=60000,
+                     location="9-9.3.4.2:x.0", identity=dict(macAddress="AA:BB:CC:00:00:01", flashSizeBytes=16<<20,
+                                                             chipFamily="ESP32"))
+        self.status = {"operator": None, "devices": [board], "jobs": [], "activeRun": None}
+        self.locks = []
+
+    def owed(self):
+        return json.loads(self.worker.hat_owed.read_text(encoding="utf-8"))
+
+    def service(self, unsafe=None, lock_error=None):
+        def lock(path, **kwargs):
+            self.locks.append(Path(path).name)
+            if lock_error:
+                raise lock_error
+            return nullcontext()
+        with patch("release_queue.read_status", return_value={}), \
+             patch("release_queue.unsafe_reason", return_value=unsafe), \
+             patch("release_queue.matching_board", side_effect=lambda boards, family, fixture: boards[0]), \
+             patch("release_queue.rig_lock", side_effect=lock):
+            return self.worker.service_hat_restore(self.status, self.targets)
+
+    def test_a_latched_guard_is_left_alone_and_checked_again_soon(self):
+        before = time.time()
+        error = self.service(unsafe="the guard has latched the motor off")
+        self.assertTrue(error.startswith("RS-485 safety guard"), error)
+        self.assertEqual(self.locks, [])  # no lock, no recovery request, nothing moved
+        owed = self.owed()
+        self.assertEqual(owed["attempts"], 0)
+        self.assertLessEqual(owed["retryAt"], time.time() + release_queue.IDLE_SECONDS)
+        self.assertGreaterEqual(owed["retryAt"], before)
+
+    def test_a_held_fixture_is_never_preempted(self):
+        error = self.service(lock_error=RuntimeError("another process owns this physical fixture"))
+        self.assertEqual(error, release_queue.HAT_RESTORE_BUSY)
+        self.assertEqual(self.locks, ["ossm.lock"])
+        self.assertEqual(self.owed()["attempts"], 0)
+
+    def test_a_failed_attempt_backs_off(self):
+        unanswered = "The OSSM did not acknowledge the serial command 'hat auto'"
+        with patch.object(Worker, "restore_owed_hat", return_value=unanswered) as attempt:
+            self.assertEqual(self.worker.service_hat_restore(self.status, self.targets), unanswered)
+            owed = self.owed()
+            self.assertEqual((owed["attempts"], owed["lastError"]), (1, unanswered))
+            self.assertGreater(owed["retryAt"], time.time() + release_queue.HAT_RESTORE_RETRY_SECONDS - 60)
+            self.assertEqual(self.worker.service_hat_restore(self.status, self.targets), "waiting to retry")
+            self.assertEqual(attempt.call_count, 1)
+
+    def test_paused_ossm_work_or_disabled_homing_is_not_touched(self):
+        self.worker.motion = set()
+        self.assertEqual(self.service(), "homing is not enabled for the enrolled OSSM")
+        self.assertEqual(self.locks, [])
+
+    def test_a_successful_attempt_clears_the_record(self):
+        with patch.object(Worker, "restore_owed_hat", return_value=None):
+            self.assertIsNone(self.worker.service_hat_restore(self.status, self.targets))
+        self.assertFalse(self.worker.hat_owed.exists())
 
 
 def passing(monitor, hat=None):
@@ -803,7 +912,7 @@ class ReleaseFamilyTests(unittest.TestCase):
         self.assertTrue(worker.receipt.exists())
         worker.state.unlink()  # the PR's lease ended; the rig is idle again
         fixture = dict(DTT_V2, product="dtt")
-        board = dict(connected=True, family="dtt", vid=4292, pid=60000, location="1-4.4", serial=None)
+        board = dict(connected=True, family="dtt", vid=4292, pid=60000, location="9-9.4", serial=None)
         bench.request = lambda route: {"operator": None, "jobs": [], "devices": [board], "activeRun": None}
         idle = Queue(None)
         worker = Worker(idle, bench, self.home, "rig", release_families=paused)

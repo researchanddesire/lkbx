@@ -1,0 +1,18 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "timer-lock",
+  "name": "Local timer: lock and unlock at the deadline",
+  "description": "From the home menu: open the timer page, turn the dial down to the shortest timer, press Enter. The motor drives the modelled paddle to locked, the three TMR sensors follow it, the box counts down and at the deadline the motor opens the paddle again.",
+  "limits": {"firmware_ms": 150000, "wall_s": 2400},
+  "expect": {"restarts": 0, "milestones": ["hello", "menu", "timer page", "locking", "motor lock", "locked", "motor unlock"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "once": true, "chapter": "Home", "do": [{"at": 3000, "press": 150, "label": "enter pressed: timer page", "retry_until": "timer page"}]},
+    {"after": "timer page", "chapter": "Timer page", "do": [
+      {"at": 1500, "encoder_ramp": {"steps": 48, "each": 12, "every_ms": 50}, "label": "dial turned down to the shortest timer"},
+      {"at": 5500, "press": 150, "label": "enter pressed: lock", "retry_until": "locking"}]},
+    {"after": "locking", "chapter": "Locking"},
+    {"after": "locked", "once": true, "chapter": "Locked"},
+    {"after": "motor unlock", "chapter": "Unlock", "do": [{"at": 8000, "end": true}]}
+  ]
+}

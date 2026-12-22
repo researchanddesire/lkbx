@@ -17,13 +17,19 @@ namespace Str { namespace Protocol { constexpr const char* BREAK = "break"; } }
 
 struct Context {
     bool chaster = true;
+    // The dashboard gave the box this session (it is not a timer the wearer
+    // started on the box). True for every Chaster session.
+    bool dashboard = true;
     // The box's own timer is complete and nothing holds it.
     bool ready = true;
+    // The wearer chose Unlock in the lock menu.
+    bool unlockChosen = false;
     // What the transition into "locked.asking" said the box is asking.
     AskAction asked = AskAction::UNLOCK;
     int unlocks = 0;        // the motor opened to end the session
     int paddleOpens = 0;    // the motor opened for a break or an offer
     int breakTimers = 0;
+    int breaksLogged = 0;  // breaks handed to the Bluetooth event log
     int reports = 0;
     int asks = 0;
     int askingPages = 0;
@@ -32,8 +38,11 @@ struct Context {
 
 struct Fixture {
     auto operator()() const {
-        auto isChasterSession = [](Context& c) { return c.chaster; };
+        auto asksDashboardBeforeUnlock = [](Context& c) {
+            return asksBeforeUnlock(c.chaster, c.dashboard);
+        };
         auto acceptNaturalUnlock = [](Context& c) { return c.ready; };
+        auto choseAskUnlock = [](Context& c) { return c.unlockChosen; };
         auto isError = [](ErrorT expected) {
             return [expected](const auto& e) { return e.error == expected; };
         };
@@ -47,6 +56,7 @@ struct Fixture {
         auto startChasterAsk = [](Context& c) { ++c.asks; };
         auto drawAskAnswer = [](Context& c) { ++c.answerPages; };
         auto startBreakTimer = [](Context& c) { ++c.breakTimers; };
+        auto logBreakStarted = [](Context& c) { ++c.breaksLogged; };
         auto clearLockedReport = [](Context&) {};
         auto sendMessage = [](const char*) {
             return [](Context& c) { ++c.reports; };
@@ -85,15 +95,81 @@ void test_chaster_session_asks_instead_of_unlocking() {
     TEST_ASSERT_EQUAL_INT(1, c.askingPages);
 }
 
-void test_other_sessions_unlock_as_before() {
+// A timer the wearer started on the box is the box's own.
+void test_the_boxs_own_timer_unlocks_as_before() {
     Context c;
     c.chaster = false;
+    c.dashboard = false;
     Machine machine{c};
     machine.set_current_states("locked.ready"_s);
     TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
     TEST_ASSERT_TRUE(machine.is("locking"_s));
     TEST_ASSERT_EQUAL_INT(1, c.unlocks);
     TEST_ASSERT_EQUAL_INT(0, c.asks);
+}
+
+// A session of the dashboard that Chaster does not control asks too: the end
+// time the box holds may be older than the dashboard's (rad-app#2782).
+void test_dashboard_session_asks_before_unlocking() {
+    Context c;
+    c.chaster = false;
+    Machine machine{c};
+    machine.set_current_states("locked.ready"_s);
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.is("locked.asking"_s));
+    TEST_ASSERT_TRUE(c.asked == AskAction::UNLOCK);
+    TEST_ASSERT_EQUAL_INT(0, c.unlocks);
+    TEST_ASSERT_EQUAL_INT(1, c.asks);
+
+    // "Time was added": the box stays locked on the answer page.
+    TEST_ASSERT_TRUE(machine.process_event(kAnswered));
+    TEST_ASSERT_TRUE(machine.is("locked.askAnswer"_s));
+    TEST_ASSERT_EQUAL_INT(0, c.unlocks);
+}
+
+void test_who_asks_before_unlocking() {
+    TEST_ASSERT_TRUE(asksBeforeUnlock(true, true));
+    TEST_ASSERT_TRUE(asksBeforeUnlock(false, true));
+    // Chaster's flag alone is enough, whatever else could not be read.
+    TEST_ASSERT_TRUE(asksBeforeUnlock(true, false));
+    TEST_ASSERT_FALSE(asksBeforeUnlock(false, false));
+}
+
+// Without an answer Chaster's session stays locked, and any other session
+// opens on the end time the box holds, as it does offline.
+void test_no_answer_opens_only_a_session_chaster_does_not_control() {
+    TEST_ASSERT_TRUE(unlockWithoutAnswer(true) == NoAnswer::STAY_LOCKED);
+    TEST_ASSERT_TRUE(unlockWithoutAnswer(false) == NoAnswer::OWN_RULES);
+
+    // The box's own rules are then checked as a granted answer is: only
+    // while the question is still waiting and the timer is still complete.
+    Context c;
+    c.chaster = false;
+    Machine machine{c};
+    machine.set_current_states("locked.asking"_s);
+    TEST_ASSERT_TRUE(unlockGrantStep(true, c.ready) == UnlockGrant::UNLOCK);
+    TEST_ASSERT_TRUE(machine.process_event(Unlock{}));
+    TEST_ASSERT_TRUE(machine.is("locking"_s));
+    TEST_ASSERT_EQUAL_INT(1, c.unlocks);
+}
+
+// A box woken from sleep can be asked to unlock before its Wi-Fi is up. The
+// question waits for the station then; later, no station means offline.
+void test_unlock_question_waits_for_wifi_only_just_after_start() {
+    using chasterAsk::kStartupWifiWaitMs;
+    TEST_ASSERT_TRUE(askWaitsForWifi(false, AskAction::UNLOCK, 0));
+    TEST_ASSERT_TRUE(
+        askWaitsForWifi(false, AskAction::UNLOCK, kStartupWifiWaitMs - 1));
+    TEST_ASSERT_FALSE(
+        askWaitsForWifi(false, AskAction::UNLOCK, kStartupWifiWaitMs));
+    TEST_ASSERT_FALSE(askWaitsForWifi(false, AskAction::UNLOCK, 3600000));
+    // Chaster's questions never wait: no station is no answer, and the box
+    // stays locked on a page that says so.
+    TEST_ASSERT_FALSE(askWaitsForWifi(true, AskAction::UNLOCK, 0));
+    TEST_ASSERT_FALSE(askWaitsForWifi(true, AskAction::BREAK, 0));
+    TEST_ASSERT_FALSE(askWaitsForWifi(false, AskAction::BREAK, 0));
+    // The wait is shorter than the answer the box gives up on.
+    TEST_ASSERT_TRUE(chasterAsk::kOwnRulesTimeoutMs < chasterAsk::kTimeoutMs);
 }
 
 // The asking task reports a granted unlock as Unlock, after it has checked
@@ -205,10 +281,12 @@ void test_granted_break_opens_and_reports_once() {
     TEST_ASSERT_TRUE(machine.is("locked.break"_s));
     TEST_ASSERT_EQUAL_INT(1, c.paddleOpens);
     TEST_ASSERT_EQUAL_INT(1, c.breakTimers);
+    TEST_ASSERT_EQUAL_INT(1, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
     // The dashboard's own push of the same break changes nothing.
     TEST_ASSERT_FALSE(machine.process_event(Break{}));
     TEST_ASSERT_EQUAL_INT(1, c.paddleOpens);
+    TEST_ASSERT_EQUAL_INT(1, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
 }
 
@@ -224,6 +302,7 @@ void test_refused_or_unanswered_break_never_opens() {
     TEST_ASSERT_TRUE(machine.is("lockMenu"_s));
     TEST_ASSERT_EQUAL_INT(0, c.paddleOpens);
     TEST_ASSERT_EQUAL_INT(0, c.breakTimers);
+    TEST_ASSERT_EQUAL_INT(0, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(0, c.reports);
 }
 
@@ -237,6 +316,7 @@ template <class State> void assertDashboardBreakOpensFrom(State state) {
     TEST_ASSERT_TRUE(machine.is("locked.break"_s));
     TEST_ASSERT_EQUAL_INT(1, c.paddleOpens);
     TEST_ASSERT_EQUAL_INT(1, c.breakTimers);
+    TEST_ASSERT_EQUAL_INT(1, c.breaksLogged);
     TEST_ASSERT_EQUAL_INT(1, c.reports);
     TEST_ASSERT_EQUAL_INT(0, c.unlocks);
 }
@@ -398,12 +478,107 @@ void test_reason_is_bounded_and_cleaned() {
     TEST_ASSERT_EQUAL_STRING("Tasks pending", cleaned.reason);
 }
 
+// rad-app#3436: the fonts draw only ASCII, and the dashboard ends a reason it
+// cut at 90 characters with "…". The reason is made printable before it is
+// bounded, so the cut reason fits whole and ends in "...".
+void test_reason_is_made_printable() {
+    const AskAnswer cut = classify(
+        200,
+        R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"refused","reason":"Your keyholder has paused hygiene openings until the task you submitted this morning has\u2026"})",
+        kSession, AskAction::BREAK);
+    TEST_ASSERT_TRUE(cut.outcome == AskOutcome::REFUSED);
+    TEST_ASSERT_EQUAL_STRING(
+        "Your keyholder has paused hygiene openings until the task you "
+        "submitted this morning has...",
+        cut.reason);
+
+    const AskAnswer dash = classify(
+        200,
+        R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"refused","reason":"A break has already been requested \u2014 waiting for the device."})",
+        kSession, AskAction::BREAK);
+    TEST_ASSERT_EQUAL_STRING(
+        "A break has already been requested - waiting for the device.",
+        dash.reason);
+
+    // A 90-character reason of two-byte letters is 180 bytes, more than the
+    // page's buffer; folded first, it fits whole.
+    std::string accented;
+    for (int i = 0; i < 89; i++) accented += "\u00e9";
+    const AskAnswer wide = classify(
+        200,
+        (R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"unlock","allowed":false,"code":"refused","reason":")" +
+         accented + R"(\u2026"})")
+            .c_str(),
+        kSession, AskAction::UNLOCK);
+    TEST_ASSERT_EQUAL_STRING((std::string(89, 'e') + "...").c_str(),
+                             wide.reason);
+}
+
 void test_chaster_unreachable_is_no_answer_not_a_refusal() {
     const AskAnswer unavailable = classify(
         200,
         R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"unlock","allowed":false,"code":"unavailable","reason":"Chaster could not be reached."})",
         kSession, AskAction::UNLOCK);
     TEST_ASSERT_TRUE(unavailable.outcome == AskOutcome::UNANSWERED);
+    // The page says Chaster could not be reached, not that the box could not
+    // ask (rad-app#3438).
+    TEST_ASSERT_TRUE(unavailable.chasterUnavailable);
+}
+
+void test_only_the_unavailable_answer_says_chaster_was_unreachable() {
+    // No answer at all: the box may be offline.
+    TEST_ASSERT_FALSE(classify(503, R"({"error":"unavailable"})", kSession,
+                               AskAction::UNLOCK)
+                          .chasterUnavailable);
+    TEST_ASSERT_FALSE(
+        classify(
+            200,
+            R"({"ok":true,"sessionId":"someone-else","action":"unlock","allowed":false,"code":"unavailable"})",
+            kSession, AskAction::UNLOCK)
+            .chasterUnavailable);
+    TEST_ASSERT_FALSE(
+        classify(
+            200,
+            R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"refused","reason":"No."})",
+            kSession, AskAction::BREAK)
+            .chasterUnavailable);
+    TEST_ASSERT_FALSE(
+        classify(
+            200,
+            R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"unlock","allowed":false,"code":"no_session"})",
+            kSession, AskAction::UNLOCK)
+            .chasterUnavailable);
+    const AskAnswer forBreak = classify(
+        200,
+        R"({"ok":true,"sessionId":"8607f5e1-f052-47e7-9910-1d9180fffa0a","action":"break","allowed":false,"code":"unavailable","reason":"Chaster could not be reached."})",
+        kSession, AskAction::BREAK);
+    TEST_ASSERT_TRUE(forBreak.outcome == AskOutcome::UNANSWERED);
+    TEST_ASSERT_TRUE(forBreak.chasterUnavailable);
+}
+
+// rad-app#3438: the answer page tells apart what the dashboard said. Only the
+// outcome decides what opens; the page only words it.
+void test_the_answer_page_follows_what_the_dashboard_said() {
+    for (const AskAction action : {AskAction::BREAK, AskAction::UNLOCK}) {
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::UNANSWERED, true, action,
+                                       true) ==
+                         AskAnswerPage::CHASTER_UNAVAILABLE);
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::UNANSWERED, false, action,
+                                       true) == AskAnswerPage::NO_ANSWER);
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::STALE_SESSION, false,
+                                       action, true) ==
+                         AskAnswerPage::CHECKING);
+        TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::REFUSED, false, action,
+                                       true) == AskAnswerPage::REFUSED);
+    }
+    // The dashboard's own end time refuses an unlock of a session Chaster
+    // does not control; a break is still Chaster's refusal.
+    TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::REFUSED, false,
+                                   AskAction::UNLOCK, false) ==
+                     AskAnswerPage::STILL_LOCKED);
+    TEST_ASSERT_TRUE(askAnswerPage(AskOutcome::REFUSED, false,
+                                   AskAction::BREAK, false) ==
+                     AskAnswerPage::REFUSED);
 }
 
 void test_unknown_session_rereads_the_state() {
@@ -495,39 +670,106 @@ void test_unlock_hold_is_told_apart_from_a_freeze() {
 
 constexpr uint64_t kEnd = 1789188000000ULL;
 
-void test_hidden_timer_does_not_show_an_unlock_hold_before_the_end() {
-    // The dashboard publishes the hold up to three minutes before the end.
-    for (uint64_t before : {180000ULL, 120000ULL, 30000ULL, 1000ULL, 1ULL}) {
-        TEST_ASSERT_FALSE(
-            holdShownOnScreen(true, true, false, true, kEnd, kEnd - before));
-    }
-    // From the deadline on, the box may say it is waiting for Chaster.
-    TEST_ASSERT_TRUE(holdShownOnScreen(true, true, false, true, kEnd, kEnd));
-    TEST_ASSERT_TRUE(
-        holdShownOnScreen(true, true, false, true, kEnd, kEnd + 60000));
+// The dashboard publishes the hold up to three minutes before the end, and
+// keeps the session held after it while Chaster refuses: either page would
+// say where the end is. The wearer hears of the hold from the answer to
+// Unlock instead.
+void test_hidden_timer_never_shows_an_unlock_hold() {
+    TEST_ASSERT_FALSE(holdShownOnScreen(true, true, false, kEnd));
 }
 
 void test_visible_timer_shows_the_hold_at_once() {
-    TEST_ASSERT_TRUE(
-        holdShownOnScreen(true, true, true, true, kEnd, kEnd - 180000));
+    TEST_ASSERT_TRUE(holdShownOnScreen(true, true, true, kEnd));
 }
 
 void test_real_freeze_is_always_shown() {
     // A freeze does not depend on the time left, hidden timer or not.
-    TEST_ASSERT_TRUE(
-        holdShownOnScreen(true, false, false, true, kEnd, kEnd - 180000));
-    TEST_ASSERT_TRUE(
-        holdShownOnScreen(true, false, false, false, kEnd, kEnd - 180000));
+    TEST_ASSERT_TRUE(holdShownOnScreen(true, false, false, kEnd));
+    TEST_ASSERT_TRUE(holdShownOnScreen(true, false, true, kEnd));
 }
 
-void test_hold_display_without_a_usable_clock_or_deadline() {
+void test_hold_display_without_a_deadline_or_a_hold() {
     // No deadline: nothing to give away.
-    TEST_ASSERT_TRUE(holdShownOnScreen(true, true, false, true, 0, kEnd));
-    // An unverified clock cannot place the deadline: show nothing new.
-    TEST_ASSERT_FALSE(
-        holdShownOnScreen(true, true, false, false, kEnd, kEnd + 60000));
+    TEST_ASSERT_TRUE(holdShownOnScreen(true, true, false, 0));
     // Nothing holds the session.
-    TEST_ASSERT_FALSE(holdShownOnScreen(false, true, true, true, kEnd, kEnd));
+    TEST_ASSERT_FALSE(holdShownOnScreen(false, true, true, kEnd));
+}
+
+// Guess the timer (Gorgias ticket 289779418): a hidden timer the dashboard
+// decides keeps its end from the wearer after the end too.
+void test_who_keeps_the_end_from_the_wearer() {
+    // A hidden timer the dashboard (or Chaster) decides.
+    TEST_ASSERT_TRUE(endKeptFromWearer(false, true));
+    TEST_ASSERT_FALSE(readyPageShown(false, true));
+    // A visible timer shows Ready to unlock, as before.
+    TEST_ASSERT_FALSE(endKeptFromWearer(true, true));
+    TEST_ASSERT_TRUE(readyPageShown(true, true));
+    // A timer the wearer started on the box releases itself.
+    TEST_ASSERT_FALSE(endKeptFromWearer(false, false));
+    TEST_ASSERT_TRUE(readyPageShown(false, false));
+    TEST_ASSERT_TRUE(readyPageShown(true, false));
+}
+
+// The menu offers Unlock for such a timer before its end as well as after
+// it, so the menu says nothing either.
+void test_lock_menu_offers_unlock_for_a_hidden_dashboard_timer() {
+    TEST_ASSERT_TRUE(lockMenuOffersUnlock(true, false, true));
+    TEST_ASSERT_FALSE(lockMenuOffersUnlock(true, true, true));
+    TEST_ASSERT_FALSE(lockMenuOffersUnlock(true, false, false));
+    // A lock without a timer ends with a clear from the dashboard.
+    TEST_ASSERT_FALSE(lockMenuOffersUnlock(false, false, true));
+}
+
+// Unlock in the lock menu asks exactly as Ready to unlock does, and the
+// answer is handled the same way: a granted unlock that the box's own
+// deadline allows opens once, anything else keeps the box locked.
+void test_unlock_from_the_lock_menu_asks_first() {
+    for (bool chaster : {true, false}) {
+        Context c;
+        c.chaster = chaster;
+        c.asked = AskAction::BREAK;
+        c.unlockChosen = true;
+        Machine machine{c};
+        machine.set_current_states("lockMenu"_s);
+        TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+        TEST_ASSERT_TRUE(machine.is("locked.asking"_s));
+        TEST_ASSERT_TRUE(c.asked == AskAction::UNLOCK);
+        TEST_ASSERT_EQUAL_INT(1, c.asks);
+        TEST_ASSERT_EQUAL_INT(0, c.unlocks);
+
+        TEST_ASSERT_TRUE(machine.process_event(Unlock{}));
+        TEST_ASSERT_TRUE(machine.is("locking"_s));
+        TEST_ASSERT_EQUAL_INT(1, c.unlocks);
+    }
+}
+
+void test_unlock_from_the_lock_menu_stays_locked_on_no() {
+    Context c;
+    c.unlockChosen = true;
+    Machine machine{c};
+    machine.set_current_states("lockMenu"_s);
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    // "The time is not up yet", or Chaster's reason.
+    TEST_ASSERT_TRUE(machine.process_event(kAnswered));
+    TEST_ASSERT_TRUE(machine.is("locked.askAnswer"_s));
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.is("lockMenu"_s));
+    // Granted, but the box's own deadline has not passed: back to the page.
+    c.unlockChosen = true;
+    TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.process_event(kReturn));
+    TEST_ASSERT_TRUE(machine.is("locked.return"_s));
+    TEST_ASSERT_EQUAL_INT(0, c.unlocks);
+}
+
+// Any other item of the lock menu is not a question.
+void test_other_lock_menu_items_do_not_ask() {
+    Context c;
+    Machine machine{c};
+    machine.set_current_states("lockMenu"_s);
+    TEST_ASSERT_FALSE(machine.process_event(ButtonPress{}));
+    TEST_ASSERT_TRUE(machine.is("lockMenu"_s));
+    TEST_ASSERT_EQUAL_INT(0, c.asks);
 }
 
 void test_hidden_timer_never_wakes_the_screen_near_the_end() {
@@ -627,7 +869,11 @@ void test_chaster_break_does_not_end_at_the_boxs_deadline() {
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_chaster_session_asks_instead_of_unlocking);
-    RUN_TEST(test_other_sessions_unlock_as_before);
+    RUN_TEST(test_the_boxs_own_timer_unlocks_as_before);
+    RUN_TEST(test_dashboard_session_asks_before_unlocking);
+    RUN_TEST(test_who_asks_before_unlocking);
+    RUN_TEST(test_no_answer_opens_only_a_session_chaster_does_not_control);
+    RUN_TEST(test_unlock_question_waits_for_wifi_only_just_after_start);
     RUN_TEST(test_granted_unlock_opens_once);
     RUN_TEST(test_granted_unlock_rechecks_the_session);
     RUN_TEST(test_refused_or_unanswered_unlock_never_opens);
@@ -644,16 +890,24 @@ int main() {
     RUN_TEST(test_anything_but_a_complete_answer_is_no_answer);
     RUN_TEST(test_refusal_carries_chasters_reason);
     RUN_TEST(test_reason_is_bounded_and_cleaned);
+    RUN_TEST(test_reason_is_made_printable);
     RUN_TEST(test_chaster_unreachable_is_no_answer_not_a_refusal);
     RUN_TEST(test_unknown_session_rereads_the_state);
+    RUN_TEST(test_only_the_unavailable_answer_says_chaster_was_unreachable);
+    RUN_TEST(test_the_answer_page_follows_what_the_dashboard_said);
     RUN_TEST(test_chaster_flag_follows_the_dashboard);
     RUN_TEST(test_chaster_flag_is_read_only_from_a_boolean);
     RUN_TEST(test_either_ask_field_makes_the_box_ask);
     RUN_TEST(test_unlock_hold_is_told_apart_from_a_freeze);
-    RUN_TEST(test_hidden_timer_does_not_show_an_unlock_hold_before_the_end);
+    RUN_TEST(test_hidden_timer_never_shows_an_unlock_hold);
     RUN_TEST(test_visible_timer_shows_the_hold_at_once);
     RUN_TEST(test_real_freeze_is_always_shown);
-    RUN_TEST(test_hold_display_without_a_usable_clock_or_deadline);
+    RUN_TEST(test_hold_display_without_a_deadline_or_a_hold);
+    RUN_TEST(test_who_keeps_the_end_from_the_wearer);
+    RUN_TEST(test_lock_menu_offers_unlock_for_a_hidden_dashboard_timer);
+    RUN_TEST(test_unlock_from_the_lock_menu_asks_first);
+    RUN_TEST(test_unlock_from_the_lock_menu_stays_locked_on_no);
+    RUN_TEST(test_other_lock_menu_items_do_not_ask);
     RUN_TEST(test_hidden_timer_never_wakes_the_screen_near_the_end);
     RUN_TEST(test_hidden_timer_sleep_item_behaves_the_same_near_the_end);
     RUN_TEST(test_hidden_timer_sync_wakes_the_screen_only_for_a_new_page);

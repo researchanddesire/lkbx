@@ -6,10 +6,12 @@
 #include "constants/LogTags.h"
 #include "constants/Pins.h"
 #include "constants/strings.h"
+#include "eventLog.h"
 #include "lastInteraction.h"
 #include "machine.h"
 #include "state/Events.h"
 #include "tasks/TaskParams.h"
+#include "utils/pressPair.h"
 
 OneButton *buttonBack = nullptr;
 OneButton *buttonEnter = nullptr;
@@ -17,42 +19,23 @@ OneButton *buttonPowerDet = nullptr;
 
 static int hardResetRequestTimer = 0;
 
-// #region agent log
-static const char *DBG_TAG = "DBG-d52718";
-
-static const char *getStateName() {
-    static char buf[64] = "unknown";
-    if (lkbx && lkbx->sm) {
-        lkbx->sm->visit_current_states(
-            [](auto state) { strncpy(buf, state.c_str(), sizeof(buf) - 1); });
-    } else {
-        strncpy(buf, lkbx ? "sm=null" : "lkbx=null", sizeof(buf) - 1);
-    }
-    return buf;
-}
-// #endregion
+// Read and written on the button task only.
+static PressPair enterPair;
+static PressPair backPair;
 
 void initButtons() {
     buttonBack = new OneButton(Pins::Buttons::buttonBack, true);
     buttonEnter = new OneButton(Pins::Buttons::buttonEnter, true);
     buttonPowerDet = new OneButton(Pins::Buttons::buttonPowerDet, true);
 
+    buttonEnter->attachPress([]() { enterPair.down(millis()); });
     buttonEnter->attachClick([]() {
+        // The second press of a quick pair (utils/pressPair.h). There is no
+        // double click handler, because with one the library holds every
+        // press back for 400 ms.
+        if (!enterPair.counts(millis())) return;
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
         setNotIdle(Str::Input::ENTER_CLICK);
-        // #region agent log
-        ESP_LOGW(DBG_TAG,
-                 "H1/H2: enter click | wasAsleep=%d | idle=%d | state=%s",
-                 wasAsleep, (int)idleState, getStateName());
-        // #endregion
-        if (wasAsleep) {
-            return;
-        }
-        lkbx->sm->process_event(ButtonPress{});
-    });
-    buttonEnter->attachDoubleClick([]() {
-        const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
-        setNotIdle(Str::Input::ENTER_DOUBLE);
         if (wasAsleep) {
             return;
         }
@@ -67,17 +50,14 @@ void initButtons() {
         lkbx->sm->process_event(LongPress{});
     });
 
+    buttonBack->attachPress([]() { backPair.down(millis()); });
     buttonBack->attachClick([]() {
+        // The second press of a quick pair (utils/pressPair.h). There is no
+        // double click handler, because with one the library holds every
+        // press back for 400 ms.
+        if (!backPair.counts(millis())) return;
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
         setNotIdle(Str::Input::BACK_CLICK);
-        if (wasAsleep) {
-            return;
-        }
-        lkbx->sm->process_event(BackPress{});
-    });
-    buttonBack->attachDoubleClick([]() {
-        const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
-        setNotIdle(Str::Input::BACK_DOUBLE);
         if (wasAsleep) {
             return;
         }
@@ -95,6 +75,8 @@ void initButtons() {
     ESP_LOGD(TASKDEBUG_TAG, "Creating button task");
     const BaseType_t created = xTaskCreatePinnedToCore(
         [](void *pvParameters) {
+            // Every event this task sends is a press on the box itself.
+            eventLog::setTaskSource(eventLog::EventSource::button);
             while (true) {
                 buttonEnter->tick();
                 buttonPowerDet->tick();

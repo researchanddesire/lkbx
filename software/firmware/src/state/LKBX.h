@@ -18,6 +18,7 @@
 #include "../services/tasks.h"
 #include "../services/wm.h"
 #include "services/deviceIdentity.h"
+#include "services/eventLog.h"
 #include "../utils/RecusiveMutex.h"
 #include "../utils/StateLogger.h"
 #include "../utils/clockCorrection.h"
@@ -31,16 +32,22 @@
 #include "structs/Action.h"
 #include "structs/MenuItem.h"
 #include "tasks/TaskStart.h"
+#include "ui/lockedPage.h"
+#include "ui/setupHints.h"
+#include "utils/bootStep.h"
 #include "utils/breakTiming.h"
 #include "utils/chasterAsk.h"
 #include "utils/countdownWatch.h"
+#include "utils/decisionReport.h"
 #include "utils/emergencyReport.h"
 #include "utils/emergencyStore.h"
 #include "utils/getPairingCode.h"
+#include "utils/heldLock.h"
 #include "utils/lockMenuCountdown.h"
 #include "utils/lockedReport.h"
 #include "utils/logBacklog.h"
 #include "utils/missingTask.h"
+#include "utils/naturalUnlock.h"
 #include "utils/normalizeOption.h"
 #include "utils/psram.h"
 #include "utils/savedTimerSleep.h"
@@ -97,10 +104,17 @@ class LKBX {
     // by the asking task just before it reports the answer, read by the page
     // it leads to.
     AskOutcome askOutcome = AskOutcome::UNANSWERED;
+    // The dashboard answered that it could not reach Chaster (rad-app#3438).
+    bool askChasterUnavailable = false;
     char askReason[kAskReasonBytes] = "";
-    // Which heading the held-session page was last drawn with, so a freeze
-    // that turns into an unlock hold (or back) repaints it.
-    volatile bool heldPageShowsWaiting = false;
+    // Which locked page drawLockedActions last put on the screen. The
+    // countdown task draws the page again while it is not the one its state
+    // wants: an entry that could not get the display, or a freeze that turned
+    // into an unlock hold (or back) (ui/lockedPage.h, rad-app#3417).
+    std::atomic<lockedPage::Page> lockedPageOnScreen{lockedPage::Page::NONE};
+    // The countdown task's repaint (see lockedPageOnScreen). Returns whether
+    // it drew.
+    bool repaintLockedPage();
     // The state read from the dashboard runs on the delay task too, one step
     // per pass (LKBX.wifi.cpp, utils/stateRead.h). confirmServerClear asks
     // for it.
@@ -120,20 +134,59 @@ class LKBX {
     void serviceCountdownWatch();
     std::atomic<bool> countdownNeedsWatch{false};
     uint32_t countdownWatchedMs = 0;
+    // Bluetooth pairing (LKBX.BasicPages.cpp): Settings > Bluetooth Pairing
+    // and Forget Bluetooth, and the welcome page during first setup. rad-ble
+    // reports the pairing on the NimBLE host task (blePairingUi); the delay
+    // task turns each change into a BlePairingChanged for the page on screen.
+    void serviceBlePairing();
+    void openBlePairingPage();
+    void openWelcomeBlePairing();
+    bool blePairingCanRetry() const;
+    void forgetBlePairings();
+    void drawBlePairingPage();
+    void drawWelcomeBlePairing();
+    void drawWelcomePage();
+    void drawBlePairingCode(uint32_t code, const Action &right,
+                            const Action &left);
+    void drawBleForgetConfirm();
+    void drawBleForgotten();
+    // Whether the welcome page itself (not a pairing code over it) is on
+    // screen, so a window that closes and opens again does not redraw it.
+    bool welcomePageShown = false;
+    bool bleForgetOk = false;
     // A menu page must have its task too (LKBX.menu.cpp,
     // utils/missingTask.h).
     void restoreMenu();
     std::mutex menuTaskStart;
+    // Counts the menus put up. The menu task sees by it that it is to follow
+    // another menu, and that a page it is about to draw is no longer up.
+    std::atomic<uint32_t> menuVisit{0};
     MissingTask menuWatch;
+    // The worker of the two pairing pages, only while one of them is up
+    // (LKBX.wifi.cpp).
+    void startPairingPoll();
+    void restorePairingPoll();
+    std::mutex pairingPollStart;
+    MissingTask pairingWatch;
     void checkOfferedLock();
+    void repeatDecisionReport(const char *state, const String &sessionId);
     uint32_t offerStartedMs = 0;
     String offerSessionId;
     uint32_t decisionPublishedMs = 0;
     void startUpdate();
+    static void updateCheckTask(void *pvParameters);
+    void runUpdateCheck();
+    void startUpdateInstall();
     static void updateTask(void *pvParameters);
-    void startDeferredServices();
     void startWifiConnection();
     void startMqttConnection();
+    // The steps of a start get their tasks from the delay task, a moment
+    // after the page that needs one asked for it, so that the step before
+    // has given its stack back (utils/bootStep.h, LKBX.cpp).
+    bootStep::Handover bootHandover;
+    void serviceBootSteps();
+    bool wantsBootStep(bootStep::Step step) const;
+    void startBootStep(bootStep::Step step);
     static void startMqttConnectionTask(void *pvParameters);
     static void runMqttConnection(LKBX *plkbx);
     void calibrate();
@@ -186,11 +239,13 @@ class LKBX {
                 if (o.lockMenuNeedsCountdown()) o.startUnlockTimer();
             };
             auto startUpdate = [](LKBX &o) { o.startUpdate(); };
-            auto startDeferredServices = [](LKBX &o) {
-                o.startDeferredServices();
+            // Every step of a start asks for its task here; the delay task
+            // starts it (LKBX::serviceBootSteps, utils/bootStep.h).
+            auto askBootStep = [](bootStep::Step step) {
+                return [step](LKBX &o) { o.bootHandover.ask(step, millis()); };
             };
-            auto startWifiConnection = [](LKBX &o) { o.startWifiConnection(); };
-            auto startMqttConnection = [](LKBX &o) { o.startMqttConnection(); };
+            auto startWifiConnection = askBootStep(bootStep::Step::WIFI_CONNECT);
+            auto startMqttConnection = askBootStep(bootStep::Step::MQTT_CONNECT);
             auto startBreakPreflight = [](LKBX &o) { o.startBreakPreflight(); };
             auto startBreakTimer = [](LKBX &o) { o.startBreakTimer(); };
             // Most paths into a break send no message (server or reconnect
@@ -198,15 +253,18 @@ class LKBX {
             // its retry would end the break.
             auto clearLockedReport = [](LKBX &) { lockedReport::tracker.clear(); };
 
-            auto drawMenu = [](LKBX &o) {
-                o.activeMenu = mainMenu;
-                o.menuSize = numMainMenu;
-                o.drawMenu();
-            };
+            // The Bluetooth event log (services/eventLog). The box's locking
+            // pages note who asked for the movement; the check that follows
+            // (startPreflight) records the lock or unlock it confirms. The
+            // unlocked home page and the offer page are an open box once the
+            // paddle reads open, and a break is logged from its common entry.
+            auto noteMotorCommand = [](LKBX &) { eventLog::noteMotorCommand(); };
+            auto logOpen = [](LKBX &) { eventLog::observeOpenPaddle(); };
+            auto logBreakStarted = [](LKBX &) { eventLog::observeBreak(); };
+
+            auto drawMenu = [](LKBX &o) { o.drawMenu(mainMenu, numMainMenu); };
             auto drawSettingsMenu = [](LKBX &o) {
-                o.activeMenu = settingsMenu;
-                o.menuSize = numSettingsMenu;
-                o.drawMenu();
+                o.drawMenu(settingsMenu, numSettingsMenu);
             };
             auto drawEmergencyMenu = [](LKBX &o) { o.drawEmergencyMenu(); };
             auto drawTimerConfig = [](LKBX &o) { o.drawTimerConfig(); };
@@ -273,72 +331,101 @@ class LKBX {
                 requestWifiPortal();
             };
 
+            // First setup's Wi-Fi Setup: the same page and portal, without the
+            // Back hint, because Back has no transition there (rad-app#3408).
+            auto openFirstSetupWifi = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_SETUP);
+                o.drawQRCode(Str::Screen::WIFI_SETUP_TITLE,
+                             Str::Screen::WIFI_SETUP_DESC,
+                             Str::Screen::WIFI_SETUP_QR, Str::Label::WIFI,
+                             hints.right, hints.left);
+                requestWifiPortal();
+            };
+
             auto drawWifiErrorNetworkQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_NETWORK_TITLE,
                              Str::Screen::WIFI_ERROR_NETWORK_DESC,
                              Str::Url::DOCS_WIFI_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawWifiErrorAuthQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_AUTH_TITLE,
                              Str::Screen::WIFI_ERROR_AUTH_DESC,
                              Str::Url::DOCS_WIFI_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawWifiErrorNoIpQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_NO_IP_TITLE,
                              Str::Screen::WIFI_ERROR_NO_IP_DESC,
                              Str::Url::DOCS_WIFI_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawWifiErrorServerQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::WIFI_ERROR);
                 o.drawQRCode(Str::Screen::WIFI_ERROR_SERVER_TITLE,
                              Str::Screen::WIFI_ERROR_SERVER_DESC,
                              Str::Url::DOCS_SERVER_HEALTH_ERROR,
-                             Str::Label::HELP, {Str::Action::SKIP},
-                             {Str::Action::RETRY});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawMqttErrorQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::SIGN_IN_ERROR);
                 o.drawQRCode(Str::Screen::MQTT_ERROR_TITLE,
                              Str::Screen::MQTT_ERROR_DESC,
                              Str::Url::DOCS_MQTT_ERROR, Str::Label::HELP,
-                             {Str::Action::SKIP}, {Str::Action::RETRY});
+                             hints.right, hints.left);
             };
 
             auto drawAuthRateLimitedQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::SIGN_IN_ERROR);
                 o.drawQRCode(Str::Screen::AUTH_RATE_LIMITED_TITLE,
                              Str::Screen::AUTH_RATE_LIMITED_DESC,
                              Str::Url::DOCS_RATE_LIMITED_ERROR,
-                             Str::Label::HELP, {Str::Action::SKIP},
-                             {Str::Action::RETRY});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawSignInFailedQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::SIGN_IN_ERROR);
                 o.drawQRCode(Str::Screen::SIGN_IN_FAILED_TITLE,
                              Str::Screen::SIGN_IN_FAILED_DESC,
                              Str::Url::DOCS_SIGN_IN_FAILED_ERROR,
-                             Str::Label::HELP, {Str::Action::SKIP},
-                             {Str::Action::RETRY});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
             auto drawDeviceKeyFailedQR = [](LKBX &o) {
+                const setupHints::Hints hints =
+                    setupHints::forPage(setupHints::Page::DEVICE_KEY_FAILED);
                 o.drawQRCode(Str::Screen::DEVICE_KEY_FAILED_TITLE,
                              Str::Screen::DEVICE_KEY_FAILED_DESC,
                              Str::Url::DOCS_DEVICE_KEY_ERROR,
-                             Str::Label::HELP, {Str::Action::BACK},
-                             {Str::Action::CONTINUE});
+                             Str::Label::HELP, hints.right, hints.left);
             };
 
-            auto drawWelcomeQR = [](LKBX &o) {
-                o.drawQRCode(
-                    Str::Screen::WELCOME_TITLE, Str::Screen::WELCOME_DESC,
-                    Str::Url::DOCS_QUICK_START, Str::Label::DOCS,
-                    {Str::Action::NEXT}, {Str::Action::DONT_SHOW_AGAIN});
-            };
+            auto drawWelcomeQR = [](LKBX &o) { o.drawWelcomePage(); };
+
+            // Bluetooth pairing (LKBX.BasicPages.cpp, BlePairingTransitions.inc).
+            auto openBlePairingPage = [](LKBX &o) { o.openBlePairingPage(); };
+            auto openWelcomeBlePairing = [](LKBX &o) { o.openWelcomeBlePairing(); };
+            auto blePairingCanRetry = [](LKBX &o) { return o.blePairingCanRetry(); };
+            auto drawBlePairing = [](LKBX &o) { o.drawBlePairingPage(); };
+            auto drawWelcomeBlePairing = [](LKBX &o) { o.drawWelcomeBlePairing(); };
+            auto drawBleForgetConfirm = [](LKBX &o) { o.drawBleForgetConfirm(); };
+            auto forgetBlePairings = [](LKBX &o) { o.forgetBlePairings(); };
+            auto drawBleForgotten = [](LKBX &o) { o.drawBleForgotten(); };
 
             auto setOnboardingComplete = []() {
                 if (xSemaphoreTake(preferencesMutex,
@@ -409,24 +496,7 @@ class LKBX {
             };
 
             auto drawAcceptLockQR = [](LKBX &o) {
-                String name;
-                String requestedBy;
-                if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-                    preferences.begin(Keys::session);
-                    name = preferences.getString(Keys::Session::lockName, "");
-                    requestedBy = preferences.getString(Keys::Session::requestedBy, "");
-                    preferences.end();
-                    xSemaphoreGive(preferencesMutex);
-                }
-                if (name.isEmpty()) name = "Lock session";
-                if (requestedBy.isEmpty()) requestedBy = "Your keyholder";
-                const String description = requestedBy +
-                    " wants to start lock session \"" + name +
-                    "\". No response in 5 min cancels.";
-                o.drawQRCode(Str::Screen::ACCEPT_LOCK_TITLE,
-                             description,
-                             Str::Url::DOCS_QUICK_START, Str::Label::INFO,
-                             {Str::Action::ACCEPT}, {Str::Action::DECLINE});
+                o.drawAcceptLock();
             };
             auto declineLockAction = [](LKBX &o) {
                 const String id = declineOfferedLockSession();
@@ -447,11 +517,14 @@ class LKBX {
                              {Str::Action::UNLOCK});
             };
 
+            // Enter opens Wi-Fi setup ("Wi-Fi >") and Back does nothing, so
+            // there is no "< Back". The countdown task draws the time line
+            // between the QR code and the hint (ui/lockoutTimeLine.h).
             auto drawEBlockedQR = [](LKBX &o) {
                 o.drawQRCode(Str::Screen::EBLOCKED_TITLE,
                              Str::Screen::EBLOCKED_DESC,
                              Str::Url::DOCS_EBLOCK_ERROR, Str::Label::INFO,
-                             {Str::Action::WIFI_SETUP});
+                             {Str::Action::WIFI}, Action{.visible = false});
             };
 
             auto drawCouldNotConnectQR = [](LKBX &o) {
@@ -473,6 +546,14 @@ class LKBX {
                              Str::Screen::NO_UPDATE_DESC,
                              Str::Url::DOCS_UPDATES);
             };
+
+            // The update check could not tell whether an update is due
+            // (UpdateResultTransitions.inc). One out-of-line call: the page
+            // picks its text from the recorded outcome.
+            auto drawUpdateCheckFailed = [](LKBX &o) {
+                o.drawUpdateCheckFailed();
+            };
+            auto markBootHttpDone = [](LKBX &) { bootHttpDone = true; };
 
             auto drawPairingQR = [](LKBX &o) {
                 o.drawPairingCode(false);
@@ -499,7 +580,20 @@ class LKBX {
                 o.motor.lock();
                 switchToTimer();
             };
-            auto unlockAction = [](LKBX &o) { o.motor.unlock(); };
+            // An unlock the box accepted at the end of the session's timer
+            // (acceptExpiredTimer) tells the paddle to open and stores
+            // nothing: the session is finished only once the check has seen
+            // the paddle open (utils/naturalUnlock.h). Any other unlock ends
+            // the stored lock here, as it always has.
+            auto unlockAction = [](LKBX &o) {
+                if (naturalUnlock::tracker.begin(millis())) {
+                    const bool wasHeld = isLockHeld();
+                    o.motor.unlock(false);
+                    naturalUnlock::tracker.opening(o.motor.lockId, wasHeld);
+                    return;
+                }
+                o.motor.unlock();
+            };
             auto movePaddleToLock = [](LKBX &o) { o.motor.lock(false); };
             auto movePaddleToUnlock = [](LKBX &o) { o.motor.unlock(false); };
             auto emergencyUnlockAction = [](LKBX &o) {
@@ -550,6 +644,7 @@ class LKBX {
                     ESP_LOGD(EMERGENCY_TAG, "emergencyEndDatetimeMs: %llu",
                              emergencyEndDatetimeMs);
                 }
+                eventLog::recordEmergency();
             };
             // The EMERGENCY report is kept in flash and repeated until the
             // broker has acknowledged it (utils/emergencyReport.h). Runs
@@ -594,68 +689,27 @@ class LKBX {
                 esp_restart();
             };
 
-            // A boot step whose task cannot be created must not hold the box
-            // on the loading page: a locked box that restarts has to reach its
-            // locked page. The delay task reports such a step as done instead,
+            // The other steps of a start. A step whose task cannot be created
+            // must not hold the box on the loading page: a locked box that
+            // restarts has to reach its locked page. LKBX::startBootStep
+            // reports such a step as done through the delay task instead,
             // which is how each of these steps ends when the box is offline.
-            auto checkWifi = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating check wifi task");
-                if (!startTaskWithRetry(o.checkWifiTask, Tasks::checkWifi, &o,
-                                        &TaskHandles::checkWifi)) {
-                    delayTimeout = 100;
-                }
-            };
+            auto checkWifi = askBootStep(bootStep::Step::WIFI_CHECK);
 
             // Async update check for onboarding flow.
             // Skips if offline, otherwise checks for major/minor version bumps.
-            auto checkForUpdates = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating check for updates task");
-                if (!startTaskWithRetry(o.checkForUpdatesTask,
-                                        Tasks::checkUpdates, &o,
-                                        &TaskHandles::checkUpdates)) {
-                    delayTimeout = 100;
-                }
-            };
+            auto checkForUpdates = askBootStep(bootStep::Step::UPDATE_CHECK);
 
             // One-shot pairing check. Reuses MQTT auth status when available.
-            auto startPairingCheck = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating pairing check task");
-                if (!startTaskWithRetry(o.startPairingCheckTask,
-                                        Tasks::pairingCheck, &o,
-                                        &TaskHandles::pairingCheck)) {
-                    delayTimeout = 100;
-                }
-            };
+            auto startPairingCheck = askBootStep(bootStep::Step::PAIRING_CHECK);
 
             // Pull current lock state during onboarding and route to
             // locking/home based on server response.
-            auto syncLockStateOnBoot = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG,
-                         "Creating sync lock state on boot task");
-                if (!startTaskWithRetry(o.syncLockStateOnBootTask,
-                                        Tasks::syncLockState, &o,
-                                        &TaskHandles::syncLockState)) {
-                    // No memory for the task: carry on as after a failed pull,
-                    // through the delay task, instead of waiting here forever.
-                    bootHttpDone = true;
-                    delayTimeout = 1000;
-                }
-            };
+            auto syncLockStateOnBoot = askBootStep(bootStep::Step::SESSION_SYNC);
 
-            // Synchronously sync the clock during boot when it's unset and
-            // we're online, so downstream lock-timer comparisons use a valid
-            // clock.
-            auto syncClockOnBoot = [](LKBX &o) {
-                ESP_LOGD(TASKDEBUG_TAG, "Creating sync clock on boot task");
-                if (!startTaskWithRetry(o.syncClockOnBootTask, Tasks::syncClock,
-                                        &o, &TaskHandles::syncClock)) {
-                    // A clock restored offline still counts, as it does in
-                    // the task. Online the clock stays unverified; a held
-                    // LOCKED report retries the sync (startClockRetry).
-                    if (isOffline() && isWallClockSet()) isTimeSynced = true;
-                    delayTimeout = 100;
-                }
-            };
+            // Sync the clock during boot when it's unset and we're online, so
+            // downstream lock-timer comparisons use a valid clock.
+            auto syncClockOnBoot = askBootStep(bootStep::Step::CLOCK_SYNC);
 
             // With a hidden timer the Sleep item must behave the same at any
             // time, or it would say the end is near.
@@ -666,10 +720,18 @@ class LKBX {
 
             // A Chaster session asks the dashboard before it opens.
             auto setAskUnlock = [](LKBX &o) { o.askAction = AskAction::UNLOCK; };
+            // Unlock in the lock menu, offered for a hidden timer the
+            // dashboard decides (lockMenuAsksToUnlock).
+            auto choseAskUnlock = isOption(MenuItemE::UNLOCK);
             auto setAskBreak = [](LKBX &o) { o.askAction = AskAction::BREAK; };
             auto drawAskingChaster = [](LKBX &o) {
-                o.drawNotice(Str::Screen::ASKING_CHASTER_TITLE,
-                             Str::Screen::ASKING_CHASTER_DESC,
+                // Chaster is asked for a Chaster session; for any other, the
+                // dashboard checks its own end time.
+                const bool chaster = isChasterSession();
+                o.drawNotice(chaster ? Str::Screen::ASKING_CHASTER_TITLE
+                                     : Str::Screen::CHECKING_LOCK_TITLE,
+                             chaster ? Str::Screen::ASKING_CHASTER_DESC
+                                     : Str::Screen::CHECKING_LOCK_DESC,
                              Action{.visible = false},
                              Action{.visible = false});
             };
@@ -699,10 +761,7 @@ class LKBX {
 
             // Phase-2 pairing poll: only runs while the pairing QR is shown.
             auto startPairingPoll = [](LKBX &o) {
-                if (TaskHandles::pairingPoll != nullptr) return;
-                ESP_LOGD(TASKDEBUG_TAG, "Creating pairing poll task");
-                startTaskWithRetry(o.pollPairingTask, Tasks::pairingPoll, &o,
-                                   &TaskHandles::pairingPoll);
+                o.startPairingPoll();
             };
 
             auto needsPairing = [](LKBX &o) { return o.initNeedsPairing; };
@@ -725,7 +784,7 @@ class LKBX {
                 "init.preflight"_s + done = "init.preflight.wifiCheck"_s,
 
                 // Welcome screen (first boot only) — QR, so pause the animation
-                "init.preflight.welcome"_s + on_entry<_> / (pauseLoadingAnimation, drawWelcomeQR),
+                "init.preflight.welcome"_s + on_entry<_> / (pauseLoadingAnimation, drawWelcomeQR, openWelcomeBlePairing),
                 "init.preflight.welcome"_s + buttonPress = "init.preflight.wifiCheck"_s,
                 "init.preflight.welcome"_s + backPress / (setOnboardingComplete) = "init.preflight.wifiCheck"_s,
                 // BLE provisioning: skip the portal and connect directly
@@ -740,13 +799,13 @@ class LKBX {
                 "init.preflight.wifiConnecting"_s + done = "init.preflight.updateCheck"_s,
                 // Returning devices must resume their saved timer and local
                 // controls even when the network cannot be reached on wake.
-                "init.preflight.wifiConnecting"_s + error[hasFinishedOnboarding] / startDeferredServices = "init.preflight.datetimeSync"_s,
+                "init.preflight.wifiConnecting"_s + error[hasFinishedOnboarding] = "init.preflight.datetimeSync"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NETWORK_UNREACHABLE)] = "init.preflight.wifiErrorNetwork"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_AUTH_FAILED)] = "init.preflight.wifiErrorAuth"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NO_IP)] = "init.preflight.wifiErrorNoIp"_s,
                 "init.preflight.wifiConnecting"_s + error[isError(ErrorT::SERVER_UNREACHABLE)] = "init.preflight.wifiErrorServer"_s,
 
-                "init.preflight.wifiSetup"_s + on_entry<_> / (pauseLoadingAnimation, openWifiSetup),
+                "init.preflight.wifiSetup"_s + on_entry<_> / (pauseLoadingAnimation, openFirstSetupWifi),
                 "init.preflight.wifiSetup"_s + wifiConnected = "init.preflight.wifiConnecting"_s,
                 "init.preflight.wifiSetup"_s + buttonPress = "init.preflight.updateCheck"_s,
 
@@ -767,7 +826,7 @@ class LKBX {
                 "init.preflight.wifiErrorServer"_s + backPress = "init.preflight.wifiCheck"_s,
 
                 "init.preflight.updateCheck"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_UPDATES), checkForUpdates),
-                "init.preflight.updateCheck"_s + done / startDeferredServices = "init.preflight.datetimeSync"_s,
+                "init.preflight.updateCheck"_s + done = "init.preflight.datetimeSync"_s,
                 "init.preflight.updateCheck"_s + forceUpdate / stopLoadingAnimation = "update"_s,
 
                 "init.preflight.datetimeSync"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_DATE), syncClockOnBoot),
@@ -819,25 +878,13 @@ class LKBX {
                 "init.preflight.pairingSuccess"_s + done = "init.preflight.syncLockState"_s,
 
                 "init.preflight.syncLockState"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_SYNC), syncLockStateOnBoot),
-                "init.preflight.syncLockState"_s + lock [isOnActiveBreak] / stopLoadingAnimation = "locked.break"_s,
-                "init.preflight.syncLockState"_s + lock / (stopLoadingAnimation, lockAction) = "locking"_s,
-                "init.preflight.syncLockState"_s + locktimer [isOnActiveBreak] / stopLoadingAnimation = "locked.break"_s,
-                "init.preflight.syncLockState"_s + locktimer / (stopLoadingAnimation, lockTimerAction) = "locking"_s,
-                "init.preflight.syncLockState"_s + lockOffered / (stopLoadingAnimation, movePaddleToUnlock) = "acceptLock"_s,
-                "init.preflight.syncLockState"_s + breakE / stopLoadingAnimation = "locked.break"_s,
-                "init.preflight.syncLockState"_s + done / stopLoadingAnimation = "home"_s,
-
-
                 "home"_s + on_entry<_> / [](LKBX &) { bootHttpDone = true; },
-                "home"_s [isLockOffered] / movePaddleToUnlock = "acceptLock"_s,
-                "home"_s [isEmergencyBlocked] / (clearLocalPlay, unlockAction) = "emergency.blocked"_s,
-                "home"_s [isOnActiveBreak] = "locked.break"_s,
-                "home"_s [isLockedTimer] / lockTimerAction = "locking"_s,
-                "home"_s [isLocked] / lockAction = "locking"_s,
-                "home"_s [always] = "home.idle"_s,
+                // How a box that starts up (a restart, or a wake from deep
+                // sleep) gets back to its session, a break it is on included.
+#include "BootSessionTransitions.inc"
 
                 "home.idle"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "home.idle"_s + on_entry<_> / (drawMenu, clearLocalPlay),
+                "home.idle"_s + on_entry<_> / (drawMenu, clearLocalPlay, logOpen),
                 "home.idle"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "home.idle"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
                 "home.idle"_s + buttonPress [(isOption(MenuItemE::LOCK))] = "permalock.confirm"_s,
@@ -856,6 +903,8 @@ class LKBX {
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::PAIRING)) && isOnline] = "pairing"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::PAIRING)) && isOffline] = "pairing.wifi"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::ENROL_IN_ALPHA))] = "enrolInAlpha"_s,
+                "home.settings"_s + buttonPress [(isOption(MenuItemE::BLUETOOTH_PAIRING))] = "blePairing"_s,
+                "home.settings"_s + buttonPress [(isOption(MenuItemE::FORGET_BLUETOOTH))] = "bleForget"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::BACK))] = "home"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::RESTART))] = "restart"_s,
                 "home.settings"_s + forceUpdate = "update"_s,
@@ -880,6 +929,16 @@ class LKBX {
                 "pairing.wifi"_s + buttonPress = "home.settings"_s,
                 "pairing.wifi"_s + backPress = "home.settings"_s,
                 "pairing.wifi"_s + wifiConnected = "pairing"_s,
+
+                // Bluetooth pairing and Forget Bluetooth (Settings); the pages
+                // and the welcome page's window are in the shared fragment.
+#include "BlePairingTransitions.inc"
+                "blePairing"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+                "blePairing"_s + forceUpdate = "update"_s,
+                "bleForget"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+                "bleForget"_s + forceUpdate = "update"_s,
+                "bleForget.done"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+                "bleForget.done"_s + forceUpdate = "update"_s,
                 
                 "home.sleep"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "home.sleep"_s + on_entry<_> / (drawSleepQR),
@@ -890,14 +949,13 @@ class LKBX {
                 // timer state to let the user set the lock duration.
                 "timer"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "timer"_s + on_entry<_> / (drawTimerConfig),
-                "timer"_s + backPress = "home.idle"_s,
                 "timer"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "timer"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
 #include "LocalTimerTransitions.inc"
                 "timer"_s + forceUpdate = "update"_s,
 
                 "locking"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "locking"_s + on_entry<_> / (drawLockAnimation, startDelay),
+                "locking"_s + on_entry<_> / (drawLockAnimation, startDelay, noteMotorCommand),
                 // A replacement session can arrive before the previous motor
                 // transition finishes. Apply the newest target before preflight.
                 "locking"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
@@ -912,12 +970,12 @@ class LKBX {
 #include "FrozenTransitions.inc"
 #include "TimerExpiryTransitions.inc"
 #include "ChasterAskTransitions.inc"
-                "locking.preflight"_s + done[isReadyToUnlock] / sendMessage(Str::Protocol::LOCKED) = "locked.ready"_s,
+                "locking.preflight"_s + done[showsReadyToUnlock] / sendMessage(Str::Protocol::LOCKED) = "locked.ready"_s,
                 "locking.preflight"_s + done[isLockedTimer] / sendMessage(Str::Protocol::LOCKED) = "locked.timer"_s,
                 "locking.preflight"_s + done[isLocked] / sendMessage(Str::Protocol::LOCKED) = "locked"_s,
                 "locking.preflight"_s + done / sendMessage(Str::Protocol::UNLOCKED) = "home"_s,
                 "locking.preflight"_s + error[isError(ErrorT::CANNOT_LOCK)] / (movePaddleToUnlock) = "locking.errorLock"_s,
-                "locking.preflight"_s + error[isError(ErrorT::CANNOT_UNLOCK)] / (movePaddleToLock) = "locking.errorUnlock"_s,
+                // CANNOT_UNLOCK is in UnlockErrorTransitions.inc, below.
                 "locking.preflight"_s + error[isError(ErrorT::NO_BACKPLATE)] / (movePaddleToUnlock) = "locking.errorBackplate"_s,
                 "locking.preflight"_s + forceUpdate = "update"_s,
 
@@ -928,11 +986,7 @@ class LKBX {
                 "locking.errorLock"_s + backPress / clearCalibration = "calibrate"_s,
                 "locking.errorLock"_s + forceUpdate = "update"_s,
 
-                "locking.errorUnlock"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "locking.errorUnlock"_s + on_entry<_> / (drawErrorUnlock),
-                "locking.errorUnlock"_s + buttonPress = "restart"_s,
-                "locking.errorUnlock"_s + backPress / clearCalibration = "calibrate"_s,
-                "locking.errorUnlock"_s + forceUpdate = "update"_s,
+#include "UnlockErrorTransitions.inc"
 
                 "locking.errorBackplate"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locking.errorBackplate"_s + on_entry<_> / (movePaddleToUnlock, drawErrorNoBackplateQR),
@@ -941,7 +995,7 @@ class LKBX {
                 "locking.errorBackplate"_s + forceUpdate = "update"_s,
 
                 "permalock.confirm"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "acceptLock"_s + on_entry<_> / drawAcceptLockQR,
+                "acceptLock"_s + on_entry<_> / (drawAcceptLockQR, logOpen),
                 "acceptLock"_s + buttonPress[acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
                 "acceptLock"_s + backPress / declineLockAction = "home"_s,
                 "acceptLock"_s + decline / declineLockAction = "home"_s,
@@ -975,7 +1029,7 @@ class LKBX {
                 // The Unlock button's rows are in ChasterAskTransitions.inc:
                 // a Chaster session asks first, any other unlocks.
                 "locked.ready"_s + backPress = "locked.ready.addTime"_s,
-                "locked.ready"_s + locktimer[!isReadyToUnlock] / switchToTimer = "locked.timer"_s,
+                "locked.ready"_s + locktimer[!showsReadyToUnlock] / switchToTimer = "locked.timer"_s,
                 "locked.ready"_s + lock / switchToLock = "locked"_s,
                 "locked.ready"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
                 "locked.ready"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
@@ -983,7 +1037,7 @@ class LKBX {
 
                 "locked.ready.addTime"_s + on_entry<_> / drawAddTimeQR,
                 "locked.ready.addTime"_s + backPress = "locked.ready"_s,
-                "locked.ready.addTime"_s + locktimer[!isReadyToUnlock] / switchToTimer = "locked.timer"_s,
+                "locked.ready.addTime"_s + locktimer[!showsReadyToUnlock] / switchToTimer = "locked.timer"_s,
                 "locked.ready.addTime"_s + lock / switchToLock = "locked"_s,
                 "locked.ready.addTime"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
                 "locked.ready.addTime"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
@@ -1030,8 +1084,7 @@ class LKBX {
                 // Shared entry reports dashboard and local breaks after their
                 // start timestamp has been persisted by startBreakTimer.
 #include "BreakEntryTransitions.inc"
-                "locked.break"_s + done[!isBreakEndRequested] / (clearActiveBreak, movePaddleToLock) = "locking"_s,
-                "locked.break"_s + buttonPress[acceptBreakEnd] / movePaddleToLock = "locking"_s,
+#include "BreakEndTransitions.inc"
                 "locked.break"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
 
                 "lockMenu.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
@@ -1075,22 +1128,15 @@ class LKBX {
                 "emergency.unlock"_s + breakE = "locked.break"_s,
                 "emergency.unlock"_s + forceUpdate = "update"_s,
 
-                "emergency.blocked"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "emergency.blocked"_s + on_entry<_> / (drawEBlockedQR, startUnlockTimer),
-                "emergency.blocked"_s + unlock / (clearEBlock, clearLocalPlay, unlockAction) = "home"_s,
-                "emergency.blocked"_s + lock / (clearEBlock, clearLocalPlay, lockAction) = "locking"_s,
-                "emergency.blocked"_s + locktimer / (clearEBlock, clearLocalPlay, lockTimerAction) = "locking"_s,
                 "emergency.blocked"_s + buttonPress = "emergency.wifi"_s,
                 "emergency.blocked"_s + forceUpdate = "update"_s,
 
-                "emergency.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "emergency.wifi"_s + on_entry<_> / (openWifiSetup),
                 "emergency.wifi"_s + buttonPress = "emergency.blocked"_s,
                 "emergency.wifi"_s + backPress = "emergency.blocked"_s,
                 "emergency.wifi"_s + wifiConnected = "emergency.blocked"_s,
-                "emergency.wifi"_s + unlock / (clearEBlock, clearLocalPlay, unlockAction) = "home"_s,
-                "emergency.wifi"_s + lock / (clearEBlock, clearLocalPlay, lockAction) = "locking"_s,
-                "emergency.wifi"_s + locktimer / (clearEBlock, clearLocalPlay, lockTimerAction) = "locking"_s,
+#include "EmergencyTransitions.inc"
                 "emergency.wifi"_s + forceUpdate = "update"_s,
 
                 "wmConfig"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
@@ -1121,16 +1167,14 @@ class LKBX {
                 "update"_s + done[isOnline] = "update.idle"_s,
                 "update"_s + done[isOffline] = "wmConfig.error"_s,
                 "update"_s + error[isError(ErrorT::WIFI_ERROR)] = "wmConfig.error"_s,
-                "update"_s + error[isError(ErrorT::NO_UPDATE_AVAILABLE)] = "update.none"_s,
+                // NO_UPDATE_AVAILABLE and UPDATE_CHECK_FAILED are in
+                // UpdateResultTransitions.inc, below.
                 "update"_s + error[isError(ErrorT::OTA_FAILED)] = "update.failed"_s,
 
                 "update.failed"_s + on_entry<_> / (drawPage(&otaFailedPage), [](LKBX &) { delayTimeout = 5000; }),
                 "update.failed"_s + done / restart = X,
 
-                "update.none"_s + on_entry<_> / ([](LKBX &) { bootHttpDone = true; }, drawNoUpdateQR),
-                "update.none"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-                "update.none"_s + buttonPress = "home"_s,
-                "update.none"_s + backPress = "home"_s,
+#include "UpdateResultTransitions.inc"
 
                 // Wait for restart.
                 "update.idle"_s  = X,
@@ -1161,9 +1205,13 @@ class LKBX {
     void drawHello();
     void drawTimerConfig();
     void drawLockAnimation();
-    void drawLockedActions();
+    // Draws the locked page of the current state; returns whether it did.
+    bool drawLockedActions();
+    bool paintLockedPage(bool repaint);
     void drawReadyToUnlock();
-    void drawMenu();
+    void drawMenu(const MenuItem *items, int size);
+    void showMenu(const MenuItem *items, int size);
+    bool onMenuPage() const;
     void drawEmergencyMenu();
 
     /**
@@ -1179,6 +1227,8 @@ class LKBX {
     // run* function and only calls that function and vTaskDelete itself.
     static void drawHelloTask(void *pvParameters);
     static void runHello(LKBX *plkbx);
+    static void drawMenuTask(void *pvParameters);
+    void runMenu();
     static void startUnlockTimerTask(void *pvParameters);
     static void runUnlockTimer(LKBX *plkbx);
     static void startWifiConnectionTask(void *pvParameters);
@@ -1187,12 +1237,13 @@ class LKBX {
     static void checkForUpdatesTask(void *pvParameters);
     static void startPairingCheckTask(void *pvParameters);
     static void pollPairingTask(void *pvParameters);
+    static void runPairingPoll(LKBX *plkbx);
     static void syncLockStateOnBootTask(void *pvParameters);
     static void syncClockOnBootTask(void *pvParameters);
     static void retryClockSyncTask(void *pvParameters);
 
   public:
-    LKBX(Adafruit_ST7789 &display, AiEsp32RotaryEncoder &encoder, Motor &motor,
+    LKBX(BufferedDisplay &display, AiEsp32RotaryEncoder &encoder, Motor &motor,
          esp_mqtt_client_handle_t &client);
 
     void initDelayTask();
@@ -1205,7 +1256,7 @@ class LKBX {
     // so the page does not offer a network that is not there.
     void drawWifiSetupUnavailable();
 
-    Adafruit_ST7789 &display;
+    BufferedDisplay &display;
     AiEsp32RotaryEncoder &encoder;
     Motor &motor;
     esp_mqtt_client_handle_t &client;
@@ -1227,6 +1278,10 @@ class LKBX {
     // Shown when the timer page cannot be drawn or the timer's end cannot be
     // saved. The box does not lock.
     void drawTimerUnavailable();
+    // Clears the timer page and draws its title and button hints ("< Back",
+    // "Lock >"); the dial task draws the dial and the duration between them.
+    // False when the display was busy and nothing was drawn.
+    bool drawTimerFrame();
     // Set by the phase-1 pairing check; routes preflight to the pairing prompt.
     bool initNeedsPairing = false;
     bool initPairingStatusKnown = false;
@@ -1241,7 +1296,10 @@ class LKBX {
                     const Action &left = backAction,
                     bool descriptionOnly = false);
     void drawBreakEndRequest(const String &requestedBy);
+    void drawAcceptLock();
     void drawVoteQR();
+    // Settings > Update Device could not tell whether an update is due.
+    void drawUpdateCheckFailed();
 
     void sendMessage(const String &message, const String &sessionId = "") {
         // Only LOCKED is tracked until the broker acknowledges it. Any other
@@ -1525,6 +1583,7 @@ class LKBX {
         checkBreakCooldown();
         restoreUnlockTimer();
         restoreMenu();
+        restorePairingPoll();
         serviceEmergencyReport();
         if (logger.stateChangeMessagePending) {
             logger.stateChangeMessagePending = false;

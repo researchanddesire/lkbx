@@ -6,6 +6,7 @@
 #include "constants/LogTags.h"
 #include "machine.h"
 #include "magnetics.h"
+#include "memoryDiag.h"
 #include "memoryWatch.h"
 #include "mqtt.h"
 #include "tasks/TaskParams.h"
@@ -36,6 +37,7 @@ void initActivityLogTask() {
                     serviceNetworkRecovery();
                     // The memory picture, once a minute, for the log.
                     serviceMemoryWatch();
+                    serviceMemoryDiag();
                 }
                 vTaskDelay(50 / portTICK_PERIOD_MS);
             }

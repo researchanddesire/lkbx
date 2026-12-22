@@ -12,6 +12,7 @@
 #include "generateId.h"
 #include "services/lastInteraction.h"
 #include "services/mqtt.h"
+#include "services/radPerf.h"
 
 namespace sml = boost::sml;
 using namespace sml;
@@ -48,17 +49,17 @@ struct StateLogger {
 
     template <class SM, class TAction, class TEvent>
     [[gnu::used]] void log_action(const TAction&, const TEvent&) {
-        // #region agent log
         ESP_LOGD(STATE_MACHINE_TAG, "action: %s (event: %s)",
                  sml::aux::get_type_name<TAction>(),
                  sml::aux::get_type_name<TEvent>());
-        // #endregion
     }
 
     template <class SM, class TSrcState, class TDstState>
     [[gnu::used]] void log_state_change(const TSrcState& src,
                                         const TDstState& dst) {
         ESP_LOGI(STATE_MACHINE_TAG, "%s -> %s", src.c_str(), dst.c_str());
+        // Test Rig builds count display frames under the page's state name.
+        radPerfMode(dst.c_str());
 
         stateChangeMessagePending = true;
         setNotIdle(Str::Input::STATE_MACHINE);

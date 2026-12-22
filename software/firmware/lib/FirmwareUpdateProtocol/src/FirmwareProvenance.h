@@ -28,15 +28,10 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaXWHINx1VmUw0eMf5xCX5T5w24IZ
 -----END PUBLIC KEY-----
 )KEY";
 
-struct Claims {
+// A verified token's claims: the release it signs (SignedRelease) plus the
+// signing key and the hash of the image as it runs.
+struct Claims : SignedRelease {
     std::string keyId;
-    std::string track;
-    std::string deviceType;
-    std::string version;
-    std::string buildSha;
-    std::string kind;
-    std::string applicationSha256;
-    std::uint32_t applicationSizeBytes = 0;
     std::string runtimeImageSha256;
 };
 
@@ -205,6 +200,7 @@ inline bool verifyToken(const std::string &token, const DeviceReport &expected,
     claims.keyId = kid;
     claims.track = payload["track"] | "";
     claims.deviceType = payload["deviceType"] | "";
+    claims.hardwareVariant = payload["hardwareVariant"] | "";
     claims.version = payload["version"] | "";
     claims.buildSha = payload["buildSha"] | "";
     claims.kind = payload["kind"] | "";
@@ -328,29 +324,35 @@ inline void observeCurrent(const DeviceReport &running,
     }
 }
 
-inline void stageUpdate(const DeviceReport &running, const Decision &decision) {
-    if (!decision.shouldUpdate || decision.provenance.empty()) return;
+// Verifies an offered update before anything is downloaded. An update is
+// installed only when the answer carries a token signed by a trusted release
+// key for exactly the offered track, device type, board, version, build and
+// application image. An older signed release (a rollback) is accepted.
+// On success the token is kept for the next boot and `signedApplicationSha256`
+// holds the image hash the signature vouches for; the installer checks the
+// download against it. A refusal stores nothing.
+inline UpdateRefusal stageUpdate(const DeviceReport &running,
+                                 const Decision &decision,
+                                 const std::string &hardwareVariant,
+                                 std::string &signedApplicationSha256) {
+    signedApplicationSha256.clear();
+    if (!decision.shouldUpdate) return UpdateRefusal::NONE;
+    if (decision.provenance.empty()) return UpdateRefusal::MISSING_PROVENANCE;
     DeviceReport target = running;
     target.reportedTrack = decision.assignedTrack;
     target.currentVersion = decision.nextHopVersion;
     target.currentBuild = decision.buildSha;
-    std::string applicationSha256;
-    std::uint32_t applicationSizeBytes = 0;
-    for (std::size_t index = 0; index < decision.artifactCount; ++index) {
-        if (decision.artifacts[index].role == "application") {
-            applicationSha256 = decision.artifacts[index].sha256;
-            applicationSizeBytes = decision.artifacts[index].sizeBytes;
-            break;
-        }
-    }
     target.firmwareHash.clear();
     Claims claims;
-    if (verifyToken(decision.provenance, target, claims) &&
-        claims.kind == decision.kind &&
-        claims.applicationSha256 == applicationSha256 &&
-        claims.applicationSizeBytes == applicationSizeBytes) {
-        writeStored("pending", decision.provenance);
+    if (!verifyToken(decision.provenance, target, claims)) {
+        return UpdateRefusal::INVALID_PROVENANCE;
     }
+    const UpdateRefusal refusal =
+        checkSignedOffer(running, decision, hardwareVariant, claims);
+    if (refusal != UpdateRefusal::NONE) return refusal;
+    writeStored("pending", decision.provenance);
+    signedApplicationSha256 = claims.applicationSha256;
+    return UpdateRefusal::NONE;
 }
 
 }  // namespace firmware::provenance

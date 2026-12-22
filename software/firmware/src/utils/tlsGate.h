@@ -14,9 +14,9 @@
 // restarted.
 //
 // So secure connections are set up one at a time. Whoever is about to connect
-// (the MQTT client, the HTTP worker, the rig's connectivity probe on staging
-// builds) takes a turn first and gives it back once its connection is up or
-// has failed. The MQTT client keeps its turn for a moment after connecting,
+// (the MQTT client, the HTTP worker, the firmware update check, the rig's
+// connectivity probe on staging builds) takes a turn first and gives it back
+// once its connection is up or has failed. The MQTT client keeps its turn for a moment after connecting,
 // because it sends its subscription, its provenance record and any waiting
 // reports right away.
 //
@@ -80,6 +80,10 @@ enum class TlsUser : uint8_t {
     MQTT,
     HTTP,
     PROBE,
+    // The firmware update check (utils/update.cpp), which opens a connection
+    // of its own on the task that asks. Like an HTTPS request it keeps its
+    // turn until its answer is read.
+    UPDATE,
 };
 
 inline const char *tlsUserName(TlsUser user) {
@@ -90,6 +94,8 @@ inline const char *tlsUserName(TlsUser user) {
             return "HTTPS";
         case TlsUser::PROBE:
             return "the rig probe";
+        case TlsUser::UPDATE:
+            return "the update check";
         case TlsUser::NONE:
         default:
             return "nobody";

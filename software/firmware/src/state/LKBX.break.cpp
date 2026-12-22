@@ -1,32 +1,42 @@
 #include "utils/trustedClock.h"
 #include "LKBX.h"
 
-#include <esp_heap_caps.h>
-
 #include "Fonts/FreeSans9pt7b.h"
 #include "services/serverOnline.h"
 #include "ui/Animation.h"
+#include "ui/breakEndText.h"
 #include "utils/breakTiming.h"
 #include "utils/chasterAsk.h"
-#include "utils/psram.h"
+#include "utils/clearDisplay.h"
 
 static constexpr int kBreakCanvasWidth = 170;  // Display::WIDTH - 150
 static constexpr int kBreakCanvasHeight = 72;
-static uint16_t *breakCanvasBuffer = nullptr;
-static GFXcanvas16 *breakCanvas = nullptr;
 
-static bool ensureBreakCanvasAllocated() {
-    if (breakCanvas != nullptr) return true;
+// How often a break is stamped with the time it was last seen
+// (session/breakLast). Every stamp is a write to flash, which stops both cores
+// for a moment. It was made on every pass, four times a second. A box that
+// loses power on a break now counts the wait for the next break from up to
+// this long too early.
+static constexpr uint32_t kBreakStampMs = 5000;
 
-    const size_t breakCanvasBytes = static_cast<size_t>(kBreakCanvasWidth) *
-                                    kBreakCanvasHeight * sizeof(uint16_t);
-    breakCanvasBuffer =
-        static_cast<uint16_t *>(lockboxAllocPreferPsram(breakCanvasBytes));
-    if (breakCanvasBuffer) {
-        breakCanvas = new (std::nothrow) ui::ExternalCanvas16(
-            kBreakCanvasWidth, kBreakCanvasHeight, breakCanvasBuffer);
+// The box has left the break page: the break ended now. Only for a lock that
+// still stands, so a session that has been cleared stays empty.
+static void stampBreakEnd() {
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE)
+        return;
+    preferences.begin(Keys::base, true);
+    const bool locked = preferences.getBool(Keys::Base::isLocked, false);
+    preferences.end();
+    if (locked) {
+        struct timeval tv{};
+        lockboxGetTimeOfDay(&tv, nullptr);
+        preferences.begin(Keys::session, false);
+        preferences.putULong64(
+            Keys::Session::breakLast,
+            uint64_t(tv.tv_sec) * 1000 + uint64_t(tv.tv_usec) / 1000);
+        preferences.end();
     }
-    return breakCanvas != nullptr && breakCanvas->getBuffer() != nullptr;
+    xSemaphoreGive(preferencesMutex);
 }
 
 // The break page's work. Its strings are freed when it returns; declared in
@@ -53,6 +63,11 @@ static void runBreakTimer(LKBX *plkbx) {
     // keyholder or the wearer ends the break.
     bool chasterControlled = false;
 
+    // Whether the break page is still up. Read before the preferences are
+    // taken, so this task never waits on the state machine while holding
+    // them.
+    const bool onBreakPage = isInCorrectState(plkbx);
+
     // Check if we're resuming from a previous break (after wake-up from sleep)
     // or starting a new break.
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
@@ -75,18 +90,23 @@ static void runBreakTimer(LKBX *plkbx) {
         if (shouldResumeBreak(wasActiveBreak, savedBreakStart)) {
             breakStart = savedBreakStart;
             ESP_LOGD(BREAK_TIMER_TAG, "Resuming break from %llu", breakStart);
-        } else {
+        } else if (onBreakPage) {
             // Start new break - persist the start time and set active flag
             breakStart = currentDatetimeMs;
             preferences.putULong64(Keys::Session::breakStart, breakStart);
             preferences.putBool(Keys::Session::isActiveBreak, true);
             ESP_LOGD(BREAK_TIMER_TAG, "Starting new break at %llu", breakStart);
+        } else {
+            // The break page was left before this task ran, and leaving it
+            // removed the break's record. Writing one now would leave a
+            // record with no break, which the next restart would resume.
+            breakStart = currentDatetimeMs;
         }
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
 
-    if (breakStart == 0) {
+    if (breakStart == 0 && onBreakPage) {
         breakStart = currentDatetimeMs;
         ESP_LOGW(BREAK_TIMER_TAG, "breakStart was 0 after init, using %llu",
                  breakStart);
@@ -111,7 +131,15 @@ static void runBreakTimer(LKBX *plkbx) {
         return;
     }
 
-    bool canvasAvailable = ensureBreakCanvasAllocated();
+    ui::TextCanvas breakCanvas(kBreakCanvasWidth, kBreakCanvasHeight);
+    // What is on the screen: the line, its colour, which of the two pages it
+    // is on, and how often a page had been cleared by then.
+    char shownText[64] = "";
+    uint16_t shownColor = 0;
+    bool shownOnRequest = false;
+    uint32_t shownClears = 0;
+    bool stamped = false;
+    uint32_t stampedAt = 0;
     bool breakMissed = false;
     bool breakEnded = false;
     bool pageDrawn = false;
@@ -124,12 +152,17 @@ static void runBreakTimer(LKBX *plkbx) {
         currentDatetimeMs =
             ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
 
-        // each cycle, update the breakLast time in preferences and pull the
-        // break max (this could change!)
+        // Each cycle, pull the break max (this could change!), and every few
+        // seconds stamp the break.
         if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) ==
             pdTRUE) {
             preferences.begin(Keys::session, false);
-            preferences.putULong64(Keys::Session::breakLast, currentDatetimeMs);
+            if (!stamped || uint32_t(millis() - stampedAt) >= kBreakStampMs) {
+                preferences.putULong64(Keys::Session::breakLast,
+                                       currentDatetimeMs);
+                stamped = true;
+                stampedAt = millis();
+            }
             breakMax = preferences.getULong64(Keys::Session::breakMax, 0);
             //            breakMax = 1000 * 30;  // 30 seconds.
             lockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
@@ -169,8 +202,12 @@ static void runBreakTimer(LKBX *plkbx) {
 
         // Break window ended — notify server, show late UI briefly, then
         // re-lock.
+        const BreakExpiry expiry =
+            breakExpiryStep(timeRemaining, breakMissed, endRequested);
+        char breakMsg[64];
+        uint16_t breakColor = Colors::white;
         if (timeRemaining <= 0) {
-            if (!breakMissed) {
+            if (expiry.reportMissed) {
                 plkbx->sendMessage(Str::Protocol::BREAK_MISSED);
                 breakMissed = true;
             }
@@ -184,43 +221,48 @@ static void runBreakTimer(LKBX *plkbx) {
                 }
             }
 
-            if (canvasAvailable) {
-                breakCanvas->fillScreen(ST77XX_BLACK);
-                breakCanvas->setCursor(0, 12);
-                breakCanvas->setTextColor(Colors::red);
-                breakCanvas->setFont(&FreeSans9pt7b);
-                char breakMsg[64];
-                snprintf(breakMsg, sizeof(breakMsg), "%s%s",
-                         Str::Screen::BREAK_LATE_PREFIX,
-                         formatTimeString(lateMs));
-                wrapText(*breakCanvas, breakMsg);
-            }
+            breakColor = Colors::red;
+            snprintf(breakMsg, sizeof(breakMsg), "%s%s",
+                     Str::Screen::BREAK_LATE_PREFIX, formatTimeString(lateMs));
 
-            if (!breakEnded && !endRequested) {
+            if (!breakEnded && expiry.endBreak) {
                 ESP_LOGI(BREAK_TIMER_TAG,
                          "Break expired (late by %llu ms), ending break",
                          lateMs);
                 breakEnded = plkbx->sm->process_event(Done{});
             }
         } else {
-            if (canvasAvailable) {
-                breakCanvas->fillScreen(ST77XX_BLACK);
-                breakCanvas->setCursor(0, 12);
-                breakCanvas->setTextColor(ST77XX_WHITE);
-                breakCanvas->setFont(&FreeSans9pt7b);
-                char breakMsg[64];
-                snprintf(breakMsg, sizeof(breakMsg), "%s%s",
-                         Str::Screen::BREAK_ENDS_PREFIX,
-                         formatTimeString((uint64_t)timeRemaining));
-                wrapText(*breakCanvas, breakMsg);
-            }
+            snprintf(breakMsg, sizeof(breakMsg), "%s%s",
+                     Str::Screen::BREAK_ENDS_PREFIX,
+                     formatTimeString((uint64_t)timeRemaining));
         }
 
-        if (canvasAvailable && isInCorrectState(plkbx) && xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            ui::fastBlit(plkbx->display, Display::Padding::P2, endRequested ? 160 : 92,
-                         breakCanvas->getBuffer(), kBreakCanvasWidth,
-                         endRequested ? 48 : kBreakCanvasHeight);
-            xSemaphoreGive(displayMutex);
+        // The line changes once a second. It is written again when it reads
+        // differently, or when a page drawn since has wiped it.
+        const bool lineChanged =
+            strcmp(breakMsg, shownText) != 0 || breakColor != shownColor ||
+            endRequested != shownOnRequest ||
+            screenClears.load(std::memory_order_relaxed) != shownClears;
+        if (lineChanged && breakCanvas.ready()) {
+            breakCanvas.fillScreen(0);
+            breakCanvas.setTextColor(1);
+            breakCanvas.setFont(&FreeSans9pt7b);
+            wrapText(breakCanvas, breakMsg);
+
+            DisplayFrame frame(frameDiag::Part::BREAK_TIME);
+            if (frame && isInCorrectState(plkbx)) {
+                plkbx->display.drawBitmap(
+                    Display::Padding::P2,
+                    endRequested ? breakEndText::COUNTDOWN_ROW : 92,
+                    breakCanvas.getBuffer(), kBreakCanvasWidth,
+                    endRequested ? breakEndText::COUNTDOWN_HEIGHT
+                                 : kBreakCanvasHeight,
+                    breakColor, Colors::black);
+                strlcpy(shownText, breakMsg, sizeof(shownText));
+                shownColor = breakColor;
+                shownOnRequest = endRequested;
+                shownClears = screenClears.load(std::memory_order_relaxed);
+            }
         }
 
         if (!breakEnded) {
@@ -233,10 +275,17 @@ static void runBreakTimer(LKBX *plkbx) {
 
         vTaskDelay(250 / portTICK_PERIOD_MS);
     }
+
+    if (stamped) stampBreakEnd();
 }
 
 void startBreakTimerTask(void *pvParameters) {
-    runBreakTimer(static_cast<LKBX *>(pvParameters));
+    {
+        // The end of a break this task sends is the break timer's
+        // (services/eventLog). The scope ends before the task does.
+        eventLog::SourceScope timerSource(eventLog::EventSource::timer);
+        runBreakTimer(static_cast<LKBX *>(pvParameters));
+    }
     TaskHandles::breakTimer = nullptr;
     vTaskDelete(nullptr);
 }
@@ -331,7 +380,8 @@ void LKBX::startBreakPreflight() const {
     // get prefs
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::session);
-        isBreak = preferences.getBool(Keys::Session::isBreak, true);
+        isBreak = preferences.getBool(Keys::Session::isBreak,
+                                      kBreakAllowedWhenUnset);
         keyholderOnly =
             preferences.getBool(Keys::Session::breakKeyholderOnly, false);
         breakLast = preferences.getULong64(Keys::Session::breakLast, 0);

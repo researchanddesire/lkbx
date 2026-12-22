@@ -21,6 +21,7 @@
 #include "sleep.h"
 #include "state/LKBX.h"
 #include "structs/Version.h"
+#include "ui/statusBar.h"
 #include "utils/psram.h"
 #include "wm.h"
 
@@ -45,10 +46,17 @@ void initMotorGPIO() {
     digitalWrite(48, HIGH);
     delay(50);
 
-    pinMode(Pins::MOTOR::A, OUTPUT);
-    pinMode(38, OUTPUT);
-    pinMode(Pins::MOTOR::B, OUTPUT);
-    pinMode(3, OUTPUT);
+    // The motor is off until the state machine restores the stored lock. A
+    // restart that is not a power cycle keeps the levels the pins last had,
+    // so a restart in the middle of a movement would otherwise leave the
+    // motor driven until the first movement of this boot. The level is set
+    // before the pin becomes an output.
+    const int motorPins[] = {Pins::MOTOR::A, 38, Pins::MOTOR::B, 3};
+    for (const int pin : motorPins) {
+        digitalWrite(pin, LOW);
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, LOW);
+    }
 }
 
 void initPowerDetect() {
@@ -62,14 +70,12 @@ void initPowerDetect() {
 
 void initServices() {
     initNimble(lkbx);
-    ESP_LOGD(TASKDEBUG_TAG, "Creating nimble task");
-    xTaskCreatePinnedToCore(
-        nimbleTask, Tasks::nimble.name, Tasks::nimble.stackSize, lkbx,
-        Tasks::nimble.priority, &TaskHandles::nimble, Tasks::nimble.core);
 
     initWM();
     initHttpWorker();
 }
+
+void serviceLegacyBle() { serviceLegacyBleQueue(); }
 
 void initButtonGPIO() {
     rtc_gpio_deinit(gpio_num_t(Pins::Buttons::buttonBack));
@@ -108,4 +114,6 @@ void initBoard() {
     initINA();
     initServices();
     initButtonGPIO();
+    // The idle task goes on with it.
+    statusBar::update();
 }

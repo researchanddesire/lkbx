@@ -1,6 +1,7 @@
 #include "LKBX.h"
 
 #include <Adafruit_GFX.h>
+#include <NimBLEDevice.h>
 #include <Arduino.h>
 #include <Fonts/FreeSans9pt7b.h>
 #include <Fonts/FreeSansBold9pt7b.h>
@@ -8,12 +9,21 @@
 #include <Fonts/Tiny3x3a2pt7b.h>
 #include <pages/TextPages.h>
 
+#include "BleControlPolicy.h"
+#include "constants/menuPalette.h"
 #include "qrcode.h"
+#include "services/rad_ble.h"
 #include "structs/Action.h"
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
+#include "ui/breakEndText.h"
+#include "ui/hintOutlines.h"
+#include "ui/offerText.h"
+#include "ui/setupHints.h"
 #include "ui/loadingSpinner.h"
+#include "utils/blePairingUi.h"
 #include "utils/clearDisplay.h"
+#include "utils/updateCheck.h"
 #include "utils/psram.h"
 #include "utils/getPairingCode.h"
 #include "utils/pairingDashboard.h"
@@ -59,12 +69,18 @@ void loadingSpinnerTask(void* pvParameters) {
         for (int i = 0; isLoadingScreenState(&ctx) &&
                         i < loading_spinner_frame_count;
              i++) {
-            const uint8_t* frame = static_cast<const uint8_t*>(
+            const uint8_t* indices = static_cast<const uint8_t*>(
                 pgm_read_ptr(&loading_spinner_frames[i]));
-            ui::blitIndexedFrame(lkbx->display, bitmapX, bitmapY, frame,
-                                 loading_spinner_palette, loading_spinner_pixels,
-                                 scratch, loading_spinner_width,
-                                 loading_spinner_height);
+            ui::expandIndexedFrame(indices, loading_spinner_palette,
+                                   loading_spinner_pixels, scratch);
+            {
+                DisplayFrame frame(frameDiag::Part::SPINNER);
+                if (frame) {
+                    lkbx->display.blit(bitmapX, bitmapY, scratch,
+                                       loading_spinner_width,
+                                       loading_spinner_height);
+                }
+            }
             vTaskDelayUntil(&wakeTime, frameTicks);
         }
     }
@@ -75,6 +91,16 @@ void loadingSpinnerTask(void* pvParameters) {
 }
 
 }  // namespace
+
+// A glyph of the description font (FreeSans 9 pt) for the text-fitting
+// helpers (ui/offerText.h, ui/breakEndText.h), or nullptr for a character the
+// font lacks, which Adafruit_GFX neither draws nor advances over.
+static const GFXglyph* freeSans9Glyph(char c) {
+    const GFXfont& font = FreeSans9pt7b;
+    const auto u = static_cast<uint8_t>(c);
+    if (u < font.first || u > font.last) return nullptr;
+    return &font.glyph[u - font.first];
+}
 
 static int drawHeading(Adafruit_GFX& gfx, const String& title) {
     int yOffset = Display::StatusbarHeight + Display::Padding::P4;
@@ -101,33 +127,32 @@ static void drawButtons(Adafruit_GFX& gfx, const Action right,
     int16_t x1, y1;
     uint16_t w1, h1, w2, h2;
     gfx.setFont(&FreeSans9pt7b);
-    gfx.setTextColor(Colors::bgGray600);
+    gfx.setTextColor(MenuPalette::hint);
 
     gfx.getTextBounds(left.name, 0, 0, &x1, &y1, &w1, &h1);
     gfx.getTextBounds(right.name, 0, 0, &x1, &y1, &w2, &h2);
 
-    // Calculate button widths (use text width + padding + icon width)
-    uint16_t iconWidth = 24;
-    uint16_t iconPadding = 0;
-    uint16_t leftWidth =
-        w1 + 20 + iconWidth +
-        iconPadding;  // 10px padding on each side, plus icon and its padding
-    uint16_t rightWidth = w2 + 20 + iconWidth + iconPadding;
+    const int16_t iconWidth = hintOutlines::ICON;
+    const int16_t leftWidth = hintOutlines::width(w1);
+    const int16_t rightWidth = hintOutlines::width(w2);
+
+    // One outline per hint shown, each with its own hint (rad-app#3402).
+    const hintOutlines::Outlines outlines = hintOutlines::forHints(
+        left.visible, w1, right.visible, w2, Display::WIDTH, Display::HEIGHT,
+        Display::Padding::P2);
+    for (uint8_t i = 0; i < outlines.count; i++) {
+        const hintOutlines::Box& box = outlines.boxes[i];
+        gfx.drawRoundRect(box.x, box.y, box.w, box.h, hintOutlines::RADIUS,
+                          MenuPalette::hint);
+    }
 
     if (left.visible) {
-        gfx.drawRoundRect(Display::Padding::P2, Display::HEIGHT - 24, leftWidth,
-                          24, 3, Colors::bgGray600);
-
         gfx.drawBitmap(Display::Padding::P2,
                        Display::HEIGHT - 24 + (24 - iconWidth) / 2, bitmap_left,
-                       iconWidth, iconWidth, Colors::bgGray600);
+                       iconWidth, iconWidth, MenuPalette::hint);
 
-        gfx.drawRoundRect(Display::WIDTH - Display::Padding::P2 - rightWidth,
-                          Display::HEIGHT - 24, rightWidth, 24, 3,
-                          Colors::bgGray600);
-
-        gfx.setCursor(Display::Padding::P2 + iconWidth + iconPadding +
-                          (leftWidth - iconWidth - iconPadding - w1) / 2,
+        gfx.setCursor(Display::Padding::P2 + iconWidth +
+                          (leftWidth - iconWidth - w1) / 2,
                       Display::HEIGHT - 6);
         gfx.print(left.name);
     }
@@ -135,14 +160,24 @@ static void drawButtons(Adafruit_GFX& gfx, const Action right,
     if (right.visible) {
         gfx.drawBitmap(Display::WIDTH - Display::Padding::P2 - iconWidth,
                        Display::HEIGHT - 24 + (24 - iconWidth) / 2,
-                       bitmap_right, iconWidth, iconWidth, Colors::bgGray600);
+                       bitmap_right, iconWidth, iconWidth, MenuPalette::hint);
 
         gfx.setCursor(Display::WIDTH - Display::Padding::P2 - rightWidth +
-                          (rightWidth - iconWidth - iconPadding - w2) / 2,
+                          (rightWidth - iconWidth - w2) / 2,
                       Display::HEIGHT - 6);
         gfx.print(right.name);
     }
 }
+
+// A heading and its text, on a cleared page.
+static void layoutPage(Adafruit_GFX& gfx, const TextPage& page) {
+    clearScreen(gfx);
+    const int yOffset = drawHeading(gfx, page.header);
+    gfx.setFont(&FreeSans9pt7b);
+    gfx.setTextColor(ST77XX_WHITE);
+    wrapText(gfx, page.content, Display::Padding::P2, yOffset);
+}
+
 void LKBX::drawPairingCode(bool onboarding) {
     const String code = getPairingCode();
     if (code.isEmpty()) {
@@ -151,11 +186,10 @@ void LKBX::drawPairingCode(bool onboarding) {
                             .content = pairingCodeIsPaired()
                                 ? "Your lockbox is already paired. Press Back to return."
                                 : "Refreshing pairing code. Check Wi-Fi if this continues."};
-        drawPage(&page);
-        if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            drawButtons(display, onboarding ? Action{Str::Action::SKIP} : continueAction, backAction);
-            xSemaphoreGive(displayMutex);
-        }
+        DisplayFrame frame(frameDiag::Part::PAGE);
+        if (!frame) return;
+        layoutPage(display, page);
+        drawButtons(display, onboarding ? Action{Str::Action::SKIP} : continueAction, backAction);
         return;
     }
     drawQRCode(onboarding ? String(Str::Screen::INIT_PAIRING_TITLE) : String(Str::Screen::PAIRING_PREFIX) + code,
@@ -171,112 +205,153 @@ void LKBX::drawQRCode(const String& title, const String& description,
     String stateName = "";
     sm->visit_current_states([&](auto state) { stateName = state.c_str(); });
 
-    int qrWidth = 0;
-    int qrHeight = 0;
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        if (descriptionOnly) {
-            // Match the version-7 QR and heading layout below. Redraw only
-            // the description so each countdown tick leaves the page steady.
-            constexpr int qrSize = (17 + 4 * 7) * 2;
-            const int width = Display::WIDTH - qrSize - Display::Padding::P4;
-            const int top = Display::StatusbarHeight + Display::Padding::P4 +
-                            Display::Padding::P2 + Display::Padding::P4;
-            GFXcanvas1 canvas(width, Display::HEIGHT - 24 - top);
-            if (canvas.getBuffer()) {
-                canvas.fillScreen(0);
-                canvas.setFont(&FreeSans9pt7b);
-                canvas.setTextColor(1);
-                wrapText(canvas, description.c_str(), Display::Padding::P2, 14, width);
-                display.drawBitmap(0, top, canvas.getBuffer(), canvas.width(),
-                                   canvas.height(), Colors::white, Colors::black);
-            }
-            xSemaphoreGive(displayMutex);
-            return;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
+    if (descriptionOnly) {
+        // Match the version-7 QR and heading layout below. Redraw only
+        // the description so each countdown tick leaves the page steady.
+        constexpr int qrSize = (17 + 4 * 7) * 2;
+        const int width = Display::WIDTH - qrSize - Display::Padding::P4;
+        const int top = Display::StatusbarHeight + Display::Padding::P4 +
+                        Display::Padding::P2 + Display::Padding::P4;
+        ui::TextCanvas canvas(width, Display::HEIGHT - 24 - top);
+        if (canvas.ready()) {
+            canvas.fillScreen(0);
+            canvas.setFont(&FreeSans9pt7b);
+            canvas.setTextColor(1);
+            wrapText(canvas, description.c_str(), Display::Padding::P2, 14, width);
+            display.drawBitmap(0, top, canvas.getBuffer(), canvas.width(),
+                               canvas.height(), Colors::white, Colors::black);
         }
-        clearScreen(display);
-
-        QRCode qrcode;
-        const int scale = 2;
-
-        // NOLINTBEGIN(modernize-avoid-c-arrays)
-        uint8_t qrcodeData[qrcode_getBufferSize(7)];
-        // NOLINTEND(modernize-avoid-c-arrays)
-
-        qrcode_initText(&qrcode, qrcodeData, 7, 1, url.c_str());
-
-        int yOffset = constrain((Display::HEIGHT - qrcode.size * scale) / 2, 0,
-                                Display::HEIGHT) +
-                      Display::Padding::P2;
-        int xOffset = constrain((Display::WIDTH - qrcode.size * scale), 0,
-                                Display::WIDTH) -
-                      Display::Padding::P2;
-
-        // Draw the QR code
-        for (uint8_t y = 0; y < qrcode.size; y++) {
-            for (uint8_t x = 0; x < qrcode.size; x++) {
-                if (qrcode_getModule(&qrcode, x, y)) {
-                    display.fillRect(xOffset + x * scale, yOffset + y * scale,
-                                     scale, scale, ST77XX_WHITE);
-                }
-            }
-        }
-
-        qrWidth = qrcode.size * scale;
-        qrHeight = qrcode.size * scale;
-
-        yOffset = drawHeading(display, title);
-        // and finally the description in a smaller font
-
-        // Draw "INFO" text in the middle of QR code
-        display.setFont(&Tiny3x3a2pt7b);
-        display.setTextColor(
-            Colors::white);  // Light slate blue (R:22, G:45, B:46)
-        display.setTextSize(2);
-
-        // Calculate center position of QR code
-        uint16_t textWidth, textHeight;
-        int16_t x1, y1;
-        display.getTextBounds(label.c_str(), 0, 0, &x1, &y1, &textWidth,
-                              &textHeight);
-
-        int textX = xOffset + (qrWidth - textWidth) / 2;
-        int textY = yOffset + (qrHeight + textHeight) / 2;
-
-        // Draw black pill background
-        int pillPadding = 5;  // Reduced padding since default font is smaller
-        display.fillRoundRect(
-            textX - pillPadding + 1, textY - textHeight - pillPadding + 2,
-            textWidth + (pillPadding * 2), textHeight + (pillPadding * 2),
-            textHeight + pillPadding, Colors::bgGray600);
-
-        display.setCursor(textX, textY);
-        display.print(label.c_str());
-
-        // reset text size after use.
-        display.setTextSize(1);
-
-        display.setFont(&FreeSans9pt7b);
-        display.setTextColor(Colors::white);
-        wrapText(display, description.c_str(), Display::Padding::P2, yOffset + 14,
-                 xOffset - Display::Padding::P2);
-
-        drawButtons(display, right, left);
-
-        xSemaphoreGive(displayMutex);
+        return;
     }
-}
-
-void LKBX::drawBreakEndRequest(const String& requestedBy) {
-    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
     clearScreen(display);
-    const int top = drawHeading(display, "End break requested");
+
+    QRCode qrcode;
+    const int scale = 2;
+
+    // NOLINTBEGIN(modernize-avoid-c-arrays)
+    uint8_t qrcodeData[qrcode_getBufferSize(7)];
+    // NOLINTEND(modernize-avoid-c-arrays)
+
+    qrcode_initText(&qrcode, qrcodeData, 7, 1, url.c_str());
+
+    int yOffset = constrain((Display::HEIGHT - qrcode.size * scale) / 2, 0,
+                            Display::HEIGHT) +
+                  Display::Padding::P2;
+    int xOffset = constrain((Display::WIDTH - qrcode.size * scale), 0,
+                            Display::WIDTH) -
+                  Display::Padding::P2;
+
+    // Draw the QR code
+    for (uint8_t y = 0; y < qrcode.size; y++) {
+        for (uint8_t x = 0; x < qrcode.size; x++) {
+            if (qrcode_getModule(&qrcode, x, y)) {
+                display.fillRect(xOffset + x * scale, yOffset + y * scale,
+                                 scale, scale, ST77XX_WHITE);
+            }
+        }
+    }
+
+    const int qrWidth = qrcode.size * scale;
+    const int qrHeight = qrcode.size * scale;
+
+    yOffset = drawHeading(display, title);
+    // and finally the description in a smaller font
+
+    // Draw "INFO" text in the middle of QR code
+    display.setFont(&Tiny3x3a2pt7b);
+    display.setTextColor(
+        Colors::white);  // Light slate blue (R:22, G:45, B:46)
+    display.setTextSize(2);
+
+    // Calculate center position of QR code
+    uint16_t textWidth, textHeight;
+    int16_t x1, y1;
+    display.getTextBounds(label.c_str(), 0, 0, &x1, &y1, &textWidth,
+                          &textHeight);
+
+    int textX = xOffset + (qrWidth - textWidth) / 2;
+    int textY = yOffset + (qrHeight + textHeight) / 2;
+
+    // Draw black pill background
+    int pillPadding = 5;  // Reduced padding since default font is smaller
+    display.fillRoundRect(
+        textX - pillPadding + 1, textY - textHeight - pillPadding + 2,
+        textWidth + (pillPadding * 2), textHeight + (pillPadding * 2),
+        textHeight + pillPadding, Colors::bgGray600);
+
+    display.setCursor(textX, textY);
+    display.print(label.c_str());
+
+    // reset text size after use.
+    display.setTextSize(1);
+
     display.setFont(&FreeSans9pt7b);
     display.setTextColor(Colors::white);
-    const String description = requestedBy + " is asking you to end your break now. Accept?";
-    wrapText(display, description.c_str(), Display::Padding::P2, top + 14,
-             Display::WIDTH - Display::Padding::P4);
+    wrapText(display, description.c_str(), Display::Padding::P2, yOffset + 14,
+             xOffset - Display::Padding::P2);
+
+    drawButtons(display, right, left);
+}
+
+// The update check got no answer, refused the offer or could not start the
+// update (utils/updateCheck.h), so the box cannot say it is up to date. The
+// text says which; Retry checks again and Back returns home (rad-app#3398).
+void LKBX::drawUpdateCheckFailed() {
+    const char* description = Str::Screen::UPDATE_NO_ANSWER_DESC;
+    switch (updateCheck::last()) {
+        case updateCheck::Outcome::NOT_VERIFIED:
+            description = Str::Screen::UPDATE_NOT_VERIFIED_DESC;
+            break;
+        case updateCheck::Outcome::NOT_STARTED:
+            description = Str::Screen::UPDATE_NOT_STARTED_DESC;
+            break;
+        default:
+            break;
+    }
+    drawQRCode(Str::Screen::UPDATE_CHECK_FAILED_TITLE, description,
+               Str::Url::DOCS_UPDATES, Str::Label::HELP, {Str::Action::RETRY},
+               backAction);
+}
+
+// The break page once the dashboard asks the wearer to end the break. Accept
+// is the only answer (there is no refused state), so the text says what it
+// does; breakEndText shortens a long requester name until the text fits the
+// three lines above the countdown (rad-app#3419).
+void LKBX::drawBreakEndRequest(const String& requestedBy) {
+    const std::string description =
+        breakEndText::describe(freeSans9Glyph, requestedBy.c_str());
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
+    clearScreen(display);
+    const int top = drawHeading(display, Str::Screen::BREAK_END_REQUEST_TITLE);
+    display.setFont(&FreeSans9pt7b);
+    display.setTextColor(Colors::white);
+    wrapText(display, description.c_str(), breakEndText::LEFT, top + 14,
+             breakEndText::RIGHT);
     drawButtons(display, {Str::Action::ACCEPT}, Action{.visible = false});
-    xSemaphoreGive(displayMutex);
+}
+
+// The New Lock Session page: the dashboard offered a session and the box
+// waits for Accept or Decline. The keyholder's username and the session's
+// name come from the offer; offerText shortens them until the text fits the
+// five lines above the hints (rad-app#3413).
+void LKBX::drawAcceptLock() {
+    String name;
+    String requestedBy;
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::session);
+        name = preferences.getString(Keys::Session::lockName, "");
+        requestedBy = preferences.getString(Keys::Session::requestedBy, "");
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+    }
+    const std::string description =
+        offerText::describe(freeSans9Glyph, requestedBy.c_str(), name.c_str());
+    drawQRCode(Str::Screen::ACCEPT_LOCK_TITLE, description.c_str(),
+               Str::Url::DOCS_QUICK_START, Str::Label::INFO,
+               {Str::Action::ACCEPT}, {Str::Action::DECLINE});
 }
 
 void LKBX::drawVoteQR() {
@@ -285,20 +360,29 @@ void LKBX::drawVoteQR() {
         // The link went away after the menu was drawn.
         const TextPage page{.header = Str::Screen::VOTE_TITLE,
                             .content = "This lock has no voting link right now. Press Back to return."};
-        drawPage(&page);
-        if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-            drawButtons(display, Action{.visible = false}, backAction);
-            xSemaphoreGive(displayMutex);
-        }
+        DisplayFrame frame(frameDiag::Part::PAGE);
+        if (!frame) return;
+        layoutPage(display, page);
+        drawButtons(display, Action{.visible = false}, backAction);
         return;
     }
     drawQRCode(Str::Screen::VOTE_TITLE, Str::Screen::VOTE_DESC, url,
                Str::Label::VOTE, Action{.visible = false}, backAction);
 }
 
-void LKBX::drawLockedActions() {
-    // A new page clears the timer framebuffer even when its value is unchanged.
-    bumpFreezeDisplayVersion();
+bool LKBX::drawLockedActions() { return paintLockedPage(false); }
+
+bool LKBX::repaintLockedPage() { return paintLockedPage(true); }
+
+// The locked page of the current state: the padlock, or in "locked.frozen" the
+// held page. An entry action draws it (repaint false); the countdown task
+// draws it again when the screen does not show it (repaint true,
+// ui/lockedPage.h). Returns whether it drew.
+bool LKBX::paintLockedPage(bool repaint) {
+    using lockedPage::Page;
+    // A page being entered replaces whatever is on the screen. Until it has
+    // been drawn, the countdown task sees that it is missing.
+    if (!repaint) lockedPageOnScreen.store(Page::NONE);
 
     // The locking animation tints every frame with the user's hue shift, so the
     // static locked page must apply the same tint or the lock snaps back to the
@@ -308,97 +392,110 @@ void LKBX::drawLockedActions() {
     // A session Chaster would refuse to unlock is held through the freeze
     // fields. It is waiting for Chaster, not frozen, and says so.
     bool waitingForChaster = false;
+    bool settingsRead = false;
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::base);
         hueShiftAmount = preferences.getInt(Keys::Base::hueShift, 0);
         preferences.end();
         preferences.begin(Keys::session);
         waitingForChaster = isUnlockHoldReason(
-            preferences.getString(Keys::Session::freezeReason, "").c_str());
+            preferences.getStoredString(Keys::Session::freezeReason).c_str());
         preferences.end();
         xSemaphoreGive(preferencesMutex);
+        settingsRead = true;
     }
+    // A repaint without the hold's reason could draw the other heading; the
+    // countdown task tries again on its next pass.
+    if (repaint && !settingsRead) return false;
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(display);
-        if (sm->is("locked.frozen"_s)) {
-            heldPageShowsWaiting = waitingForChaster;
-            constexpr uint16_t ice = 0x5EFF;
-            constexpr uint16_t amber = 0xFD20;
-            auto centered = [&](const char* text, const GFXfont* font,
-                                int baseline, uint16_t color) {
-                int16_t x, y;
-                uint16_t w, h;
-                display.setFont(font);
-                display.setTextColor(color);
-                display.getTextBounds(text, 0, 0, &x, &y, &w, &h);
-                display.setCursor((Display::WIDTH - w) / 2 - x, baseline);
-                display.print(text);
-            };
-            constexpr int cx = Display::WIDTH / 2;
-            constexpr int cy = 178;
-            if (waitingForChaster) {
-                centered(Str::Screen::HELD_WAITING, &FreeSansBold18pt7b, 62,
-                         amber);
-                centered(Str::Screen::HELD_WAITING_FOR, &FreeSans9pt7b, 84,
-                         Colors::white);
-                // An hourglass: the timer is done and Chaster is not.
-                for (int inset = 0; inset < 2; inset++) {
-                    display.drawTriangle(cx - 18 + inset, cy - 24, cx + 18 - inset,
-                                         cy - 24, cx, cy - inset, amber);
-                    display.drawTriangle(cx - 18 + inset, cy + 24, cx + 18 - inset,
-                                         cy + 24, cx, cy + inset, amber);
-                }
-                display.fillRect(cx - 22, cy - 28, 44, 3, amber);
-                display.fillRect(cx - 22, cy + 25, 44, 3, amber);
-                drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
-                xSemaphoreGive(displayMutex);
-                return;
-            }
-            centered(Str::Screen::HELD_FROZEN, &FreeSansBold18pt7b, 62, ice);
-            centered(Str::Screen::HELD_FROZEN_BY, &FreeSans9pt7b, 84,
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return false;
+    // The state is read with the display held: a task that moves the box to
+    // another page draws that page after this one, never under it.
+    const bool inFrozenState = sm->is("locked.frozen"_s);
+    const lockedPage::Paint paint = lockedPage::paint(
+        repaint, sm->is("locked.timer"_s), inFrozenState, waitingForChaster,
+        lockedPageOnScreen.load());
+    if (!paint.draw) return false;
+    // Recorded before the display is given back, so the countdown task never
+    // sees the page drawn and still missing.
+    auto finish = [&]() {
+        lockedPageOnScreen.store(paint.page);
+        // A new page clears the timer band even when its value is
+        // unchanged: the countdown draws it again.
+        bumpFreezeDisplayVersion();
+        return true;
+    };
+    clearScreen(display);
+    if (inFrozenState) {
+        constexpr uint16_t ice = 0x5EFF;
+        constexpr uint16_t amber = 0xFD20;
+        auto centered = [&](const char* text, const GFXfont* font,
+                            int baseline, uint16_t color) {
+            int16_t x, y;
+            uint16_t w, h;
+            display.setFont(font);
+            display.setTextColor(color);
+            display.getTextBounds(text, 0, 0, &x, &y, &w, &h);
+            display.setCursor((Display::WIDTH - w) / 2 - x, baseline);
+            display.print(text);
+        };
+        constexpr int cx = Display::WIDTH / 2;
+        constexpr int cy = 178;
+        if (waitingForChaster) {
+            centered(Str::Screen::HELD_WAITING, &FreeSansBold18pt7b, 62,
+                     amber);
+            centered(Str::Screen::HELD_WAITING_FOR, &FreeSans9pt7b, 84,
                      Colors::white);
-
-            // A snowflake identifies the held session at a glance. The status
-            // bar still shows the physical lock; avoid the ordinary red icon.
-            const int rays[][2] = {{0, -26}, {23, -13}, {23, 13},
-                                  {0, 26}, {-23, 13}, {-23, -13}};
-            auto stroke = [&](int x1, int y1, int x2, int y2) {
-                display.drawLine(x1, y1, x2, y2, ice);
-                display.drawLine(x1 + 1, y1, x2 + 1, y2, ice);
-            };
-            for (const auto& ray : rays) {
-                const int dx = ray[0], dy = ray[1];
-                const int jx = cx + dx * 2 / 3;
-                const int jy = cy + dy * 2 / 3;
-                stroke(cx, cy, cx + dx, cy + dy);
-                stroke(jx, jy, jx + dx / 4 - dy / 4,
-                       jy + dy / 4 + dx / 4);
-                stroke(jx, jy, jx + dx / 4 + dy / 4,
-                       jy + dy / 4 - dx / 4);
+            // An hourglass: the timer is done and Chaster is not.
+            for (int inset = 0; inset < 2; inset++) {
+                display.drawTriangle(cx - 18 + inset, cy - 24, cx + 18 - inset,
+                                     cy - 24, cx, cy - inset, amber);
+                display.drawTriangle(cx - 18 + inset, cy + 24, cx + 18 - inset,
+                                     cy + 24, cx, cy + inset, amber);
             }
+            display.fillRect(cx - 22, cy - 28, 44, 3, amber);
+            display.fillRect(cx - 22, cy + 25, 44, 3, amber);
             drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
-            xSemaphoreGive(displayMutex);
-            return;
+            return finish();
         }
-        constexpr int lockIconSize = 120;
-        const int lockX = Display::WIDTH / 2 - lockIconSize / 2;
-        const int lockY =
-            Display::HEIGHT / 2 - lockIconSize / 2 + Display::StatusbarHeight;
-        const uint16_t* lockFrame = lock_icons[lock_icons_length - 1];
-        ui::RGB565Canvas tinted;
-        if (hueShiftAmount != 0 &&
-            tinted.allocate(lockIconSize, lockIconSize)) {
-            memcpy(tinted.buffer(), lockFrame, tinted.byteSize());
-            ui::applyHueShift(tinted.buffer(), lockIconSize * lockIconSize,
-                              hueShiftAmount);
-            lockFrame = tinted.buffer();
+        centered(Str::Screen::HELD_FROZEN, &FreeSansBold18pt7b, 62, ice);
+        centered(Str::Screen::HELD_FROZEN_BY, &FreeSans9pt7b, 84,
+                 Colors::white);
+
+        // A snowflake identifies the held session at a glance. The status
+        // bar still shows the physical lock; avoid the ordinary red icon.
+        const int rays[][2] = {{0, -26}, {23, -13}, {23, 13},
+                              {0, 26}, {-23, 13}, {-23, -13}};
+        auto stroke = [&](int x1, int y1, int x2, int y2) {
+            display.drawLine(x1, y1, x2, y2, ice);
+            display.drawLine(x1 + 1, y1, x2 + 1, y2, ice);
+        };
+        for (const auto& ray : rays) {
+            const int dx = ray[0], dy = ray[1];
+            const int jx = cx + dx * 2 / 3;
+            const int jy = cy + dy * 2 / 3;
+            stroke(cx, cy, cx + dx, cy + dy);
+            stroke(jx, jy, jx + dx / 4 - dy / 4,
+                   jy + dy / 4 + dx / 4);
+            stroke(jx, jy, jx + dx / 4 + dy / 4,
+                   jy + dy / 4 - dx / 4);
         }
-        ui::fastBlit(display, lockX, lockY, lockFrame, lockIconSize,
-                     lockIconSize);
         drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
-        xSemaphoreGive(displayMutex);
+        return finish();
     }
+    constexpr int lockIconSize = 120;
+    const int lockX = Display::WIDTH / 2 - lockIconSize / 2;
+    const int lockY =
+        Display::HEIGHT / 2 - lockIconSize / 2 + Display::StatusbarHeight;
+    const uint16_t* lockFrame = lock_icons[lock_icons_length - 1];
+    ui::TintedPicture tint;
+    display.blit(lockX, lockY,
+                 tint.turned(lockFrame, lockIconSize * lockIconSize,
+                             hueShiftAmount),
+                 lockIconSize, lockIconSize);
+    drawButtons(display, {Str::Menu::MENU}, Action{.visible = false});
+    return finish();
 }
 
 // A plain page: a heading, a few lines and its buttons. The Chaster questions
@@ -406,7 +503,8 @@ void LKBX::drawLockedActions() {
 // left for the text, and it is drawn here and now, without a task.
 void LKBX::drawNotice(const char* title, const String& body,
                       const Action& right, const Action& left) {
-    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
     clearScreen(display);
     const int top = drawHeading(display, title);
     display.setFont(&FreeSans9pt7b);
@@ -414,44 +512,114 @@ void LKBX::drawNotice(const char* title, const String& body,
     wrapText(display, body.c_str(), Display::Padding::P2, top + 14,
              Display::WIDTH - Display::Padding::P4);
     drawButtons(display, right, left);
-    xSemaphoreGive(displayMutex);
+}
+
+// The Lock Timer page (home > Lock) around its dial: the title, and the hints
+// every other page has, because a press here locks the box at once for the
+// time shown and Back leaves without locking (rad-app#3399). The dial and its
+// duration are drawn by the dial task (LKBX.timer.cpp) in a 128 x 128 canvas
+// that sits below the title's rule and above the hints, whatever the
+// duration's length.
+bool LKBX::drawTimerFrame() {
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return false;
+    clearScreen(display);
+    drawHeading(display, Str::Screen::TIMER_TITLE);
+    drawButtons(display, {Str::Action::LOCK}, backAction);
+    return true;
+}
+
+// The six-digit code a phone or computer types to pair over Bluetooth,
+// large and centred under its heading (the pairing pages below).
+void LKBX::drawBlePairingCode(uint32_t code, const Action& right,
+                              const Action& left) {
+    char text[blePairing::kCodeTextBytes];
+    blePairing::formatCode(code, text);
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
+    clearScreen(display);
+    const int top = drawHeading(display, Str::Screen::BLE_PAIRING_TITLE);
+    display.setFont(&FreeSans9pt7b);
+    display.setTextColor(Colors::white);
+    wrapText(display, Str::Screen::BLE_PAIRING_CODE_DESC, Display::Padding::P2,
+             top + 14, Display::WIDTH - Display::Padding::P4);
+    int16_t x, y;
+    uint16_t w, h;
+    display.setFont(&FreeSansBold18pt7b);
+    display.getTextBounds(text, 0, 0, &x, &y, &w, &h);
+    display.setCursor((Display::WIDTH - w) / 2 - x,
+                      (Display::HEIGHT - 24 + top + 30) / 2 + h / 2);
+    display.print(text);
+    drawButtons(display, right, left);
 }
 
 // The Wi-Fi setup page without its setup network: the portal could not be
 // opened. Drawn by the activity log task over the QR code, with the buttons
-// the page had, which leave it as they did.
+// the page had, which leave it as they did. First setup's page has no Back
+// (ui/setupHints.h, rad-app#3408).
 void LKBX::drawWifiSetupUnavailable() {
+    if (sm->is("init.preflight.wifiSetup"_s)) {
+        const setupHints::Hints hints =
+            setupHints::forPage(setupHints::Page::WIFI_SETUP);
+        drawNotice(Str::Screen::WIFI_SETUP_UNAVAILABLE_TITLE,
+                   Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, hints.right,
+                   hints.left);
+        return;
+    }
     drawNotice(Str::Screen::WIFI_SETUP_UNAVAILABLE_TITLE,
                Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, continueAction,
                backAction);
 }
 
 // The answer to a Chaster question that did not open the box: Chaster's
-// refusal with its reason, or that nobody could be asked. Either button opens
-// the lock menu.
+// refusal with its reason, that Chaster could not be reached, that the box is
+// checking its session with the dashboard, or that nobody could be asked
+// (utils/chasterAsk.h askAnswerPage). Either button opens the lock menu.
 void LKBX::drawAskAnswer() {
-    const bool refused = askOutcome == AskOutcome::REFUSED;
     const bool forBreak = askAction == AskAction::BREAK;
     const char* title = Str::Screen::CHASTER_NO_ANSWER_TITLE;
     String body = forBreak ? Str::Screen::BREAK_NO_ANSWER_DESC
                            : Str::Screen::UNLOCK_NO_ANSWER_DESC;
-    if (refused) {
-        title = forBreak ? Str::Screen::BREAK_REFUSED_TITLE
-                         : Str::Screen::UNLOCK_REFUSED_TITLE;
-        if (askReason[0] != '\0') {
-            body = askReason;
-        } else {
-            body = forBreak ? Str::Screen::BREAK_REFUSED_DEFAULT
-                            : Str::Screen::UNLOCK_REFUSED_DEFAULT;
-        }
-        body += forBreak ? Str::Screen::BREAK_REFUSED_SUFFIX
-                         : Str::Screen::UNLOCK_REFUSED_SUFFIX;
+    switch (askAnswerPage(askOutcome, askChasterUnavailable, askAction,
+                          isChasterSession())) {
+        case AskAnswerPage::STILL_LOCKED:
+            title = Str::Screen::STILL_LOCKED_TITLE;
+            body = askReason[0] != '\0' ? askReason
+                                        : Str::Screen::STILL_LOCKED_DEFAULT;
+            body += Str::Screen::STILL_LOCKED_SUFFIX;
+            break;
+        case AskAnswerPage::REFUSED:
+            title = forBreak ? Str::Screen::BREAK_REFUSED_TITLE
+                             : Str::Screen::UNLOCK_REFUSED_TITLE;
+            if (askReason[0] != '\0') {
+                body = askReason;
+            } else {
+                body = forBreak ? Str::Screen::BREAK_REFUSED_DEFAULT
+                                : Str::Screen::UNLOCK_REFUSED_DEFAULT;
+            }
+            body += forBreak ? Str::Screen::BREAK_REFUSED_SUFFIX
+                             : Str::Screen::UNLOCK_REFUSED_SUFFIX;
+            break;
+        case AskAnswerPage::CHASTER_UNAVAILABLE:
+            // The box reached the dashboard: nothing to fix on its Wi-Fi.
+            body = forBreak ? Str::Screen::BREAK_CHASTER_UNAVAILABLE_DESC
+                            : Str::Screen::UNLOCK_CHASTER_UNAVAILABLE_DESC;
+            break;
+        case AskAnswerPage::CHECKING:
+            // The state read answers in place of this page once it can.
+            title = Str::Screen::CHECKING_LOCK_TITLE;
+            body = Str::Screen::CHECKING_LOCK_DESC;
+            break;
+        case AskAnswerPage::NO_ANSWER:
+        default:
+            break;
     }
     drawNotice(title, body, {Str::Menu::MENU}, Action{.visible = false});
 }
 
 void LKBX::drawReadyToUnlock() {
-    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return;
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (!frame) return;
     clearScreen(display);
     const int top = drawHeading(display, "Ready to unlock");
     display.setFont(&FreeSans9pt7b);
@@ -459,7 +627,6 @@ void LKBX::drawReadyToUnlock() {
     wrapText(display, "Your time is complete. The box stays locked until you unlock now or add more time.",
              Display::Padding::P2, top + 14, Display::WIDTH - Display::Padding::P4);
     drawButtons(display, {"Unlock now"}, {"Add time"});
-    xSemaphoreGive(displayMutex);
 }
 
 const uint16_t grayScaleColors[8] = {
@@ -474,35 +641,32 @@ const uint16_t grayScaleColors[8] = {
 };
 
 void LKBX::drawPage(const TextPage* page) {
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(display);
-        int yOffset = drawHeading(display, page->header);
-        display.setFont(&FreeSans9pt7b);
-        display.setTextColor(ST77XX_WHITE);
-
-        wrapText(display, page->content, Display::Padding::P2, yOffset);
-        xSemaphoreGive(displayMutex);
-    }
+    DisplayFrame frame(frameDiag::Part::PAGE);
+    if (frame) layoutPage(display, *page);
 }
 
 // dark Loading Screen
 void LKBX::drawLoadingScreen(const String& title, const String& description) {
-    GFXcanvas1 canvas(Display::WIDTH - Display::Padding::P4,
-                      Display::HEIGHT / 3);
+    ui::TextCanvas canvas(Display::WIDTH - Display::Padding::P4,
+                          Display::HEIGHT / 3);
     canvas.fillScreen(0);
     canvas.setCursor(0, 12);
     canvas.setFont(&FreeSans9pt7b);
     canvas.setTextColor(ST77XX_WHITE);
     wrapText(canvas, description.c_str());
 
-    if (xSemaphoreTake(displayMutex, 100) == pdTRUE) {
-        clearScreen(display);
-        drawHeading(display, title);
-        display.drawBitmap(
-            Display::Padding::P2, Display::HEIGHT - Display::HEIGHT / 3,
-            canvas.getBuffer(), Display::WIDTH - Display::Padding::P4,
-            Display::HEIGHT / 3, Colors::white, Colors::black);
-        xSemaphoreGive(displayMutex);
+    {
+        DisplayFrame frame(frameDiag::Part::PAGE);
+        if (frame) {
+            clearScreen(display);
+            drawHeading(display, title);
+            if (canvas.ready()) {
+                display.drawBitmap(
+                    Display::Padding::P2, Display::HEIGHT - Display::HEIGHT / 3,
+                    canvas.getBuffer(), Display::WIDTH - Display::Padding::P4,
+                    Display::HEIGHT / 3, Colors::white, Colors::black);
+            }
+        }
     }
 
     if (TaskHandles::loader != nullptr) {
@@ -514,4 +678,179 @@ void LKBX::drawLoadingScreen(const String& title, const String& description) {
     // Only the spinner: the heading and text above are already on the screen.
     startTaskChecked(loadingSpinnerTask, Tasks::loader, this,
                      &TaskHandles::loader);
+}
+
+// Bluetooth pairing pages (staging and production; BleControlPolicy.h).
+//
+// A phone or computer pairs by typing the six-digit code the box shows. The
+// window for it opens from Settings > Bluetooth Pairing, for a press of the
+// box's own buttons only, and from the welcome page during first setup, where
+// the Wi-Fi setup write needs a paired link. Each window lasts two minutes
+// and closes after one pairing. Forget Bluetooth removes every pairing.
+//
+// rad-ble reports the code, the result and the window on the NimBLE host
+// task, and its callbacks (services/rad_ble.cpp) only record them in
+// blePairingUi. The delay task takes each change and sends the page a
+// BlePairingChanged, so the drawing runs there (BlePairingTransitions.inc).
+//
+// They live in this file rather than a file of their own: every file that
+// includes LKBX.h carries its own copy of utils/update.h's statics (about
+// 1 KB of internal RAM each).
+
+using lockbox::security::kBlePairingRequired;
+
+namespace {
+
+// Only a press of the box's own buttons opens the Settings window. In a
+// development build a Bluetooth client can send the same button events
+// (input.emit); those run on the rad-ble task, not the button task.
+bool pressedOnTheBox() {
+    return TaskHandles::button != nullptr &&
+           xTaskGetCurrentTaskHandle() == TaskHandles::button;
+}
+
+// The page draws itself on entry, so the change its own opening made needs
+// no second drawing.
+void dropPendingChange() {
+    blePairing::Phase phase;
+    uint32_t code;
+    blePairingUi.take(phase, code);
+}
+
+}  // namespace
+
+void LKBX::serviceBlePairing() {
+    if (!kBlePairingRequired) return;
+    // The window first, then the page: a page opens its window after the
+    // machine has entered it, so an open window seen on a pairing page is
+    // that page's.
+    const bool windowOpen = radBleServer.pairingWindowOpen();
+    const bool onWelcomePage = sm->is("init.preflight.welcome"_s);
+    if (blePairing::closesStrayWindow(
+            windowOpen, onWelcomePage || sm->is("blePairing"_s))) {
+        radBleServer.closePairingWindow();
+        dropPendingChange();
+        return;
+    }
+    blePairing::Phase phase;
+    uint32_t code;
+    if (blePairingUi.take(phase, code)) {
+        sm->process_event(BlePairingChanged{});
+        return;
+    }
+    if (onWelcomePage &&
+        blePairing::welcomeReopensWindow(windowOpen, blePairingUi.phase()))
+        sm->process_event(BlePairingReopen{});
+}
+
+void LKBX::openBlePairingPage() {
+    blePairingUi.reset();
+    const bool opened = kBlePairingRequired && pressedOnTheBox() &&
+                        radBleServer.openPairingWindow();
+    if (!opened) {
+        ESP_LOGW(BLE_TAG, "Bluetooth pairing not opened (%s)",
+                 kBlePairingRequired ? "not a press on the box"
+                                     : "this build does not pair");
+        blePairingUi.onWindow(false);
+    }
+    dropPendingChange();
+    drawBlePairingPage();
+}
+
+void LKBX::openWelcomeBlePairing() {
+    if (!kBlePairingRequired) return;
+    blePairingUi.reset();
+    if (!radBleServer.openPairingWindow()) blePairingUi.onWindow(false);
+    // The welcome page is on screen already.
+    dropPendingChange();
+}
+
+bool LKBX::blePairingCanRetry() const {
+    return !radBleServer.pairingWindowOpen() &&
+           blePairingUi.phase() != blePairing::Phase::paired;
+}
+
+void LKBX::forgetBlePairings() {
+    bleForgetOk = radBleServer.forgetAllPairings();
+    // A phone or computer still connected keeps its encrypted link until it
+    // disconnects: end it, so nothing stays paired after this page.
+    NimBLEServer *server = NimBLEDevice::getServer();
+    if (server != nullptr) {
+        for (const uint16_t handle : server->getPeerDevices())
+            server->disconnect(handle);
+    }
+}
+
+void LKBX::drawBlePairingPage() {
+    switch (blePairingUi.phase()) {
+        case blePairing::Phase::waiting:
+            drawNotice(Str::Screen::BLE_PAIRING_TITLE,
+                       Str::Screen::BLE_PAIRING_WAITING_DESC,
+                       {Str::Action::DONE}, backAction);
+            return;
+        case blePairing::Phase::code:
+            drawBlePairingCode(blePairingUi.code(), {Str::Action::DONE},
+                               {Str::Action::CANCEL});
+            return;
+        case blePairing::Phase::paired:
+            drawNotice(Str::Screen::BLE_PAIRING_PAIRED_TITLE,
+                       Str::Screen::BLE_PAIRING_PAIRED_DESC,
+                       {Str::Action::DONE}, backAction);
+            return;
+        case blePairing::Phase::failed:
+            drawNotice(Str::Screen::BLE_PAIRING_TITLE,
+                       Str::Screen::BLE_PAIRING_FAILED_DESC,
+                       {Str::Action::DONE}, backAction);
+            return;
+        case blePairing::Phase::closed:
+            drawNotice(Str::Screen::BLE_PAIRING_TITLE,
+                       Str::Screen::BLE_PAIRING_CLOSED_DESC,
+                       {Str::Action::RETRY}, backAction);
+            return;
+    }
+}
+
+// The welcome page keeps its own buttons (Next, Don't show again) under the
+// code and the result: they still lead where they did.
+void LKBX::drawWelcomeBlePairing() {
+    switch (blePairingUi.phase()) {
+        case blePairing::Phase::code:
+            welcomePageShown = false;
+            drawBlePairingCode(blePairingUi.code(), {Str::Action::NEXT},
+                               {Str::Action::DONT_SHOW_AGAIN});
+            return;
+        case blePairing::Phase::paired:
+            welcomePageShown = false;
+            drawNotice(Str::Screen::BLE_PAIRING_PAIRED_TITLE,
+                       Str::Screen::BLE_PAIRING_WELCOME_PAIRED_DESC,
+                       {Str::Action::NEXT}, {Str::Action::DONT_SHOW_AGAIN});
+            return;
+        default:
+            if (!welcomePageShown) drawWelcomePage();
+            return;
+    }
+}
+
+void LKBX::drawWelcomePage() {
+    welcomePageShown = true;
+    drawQRCode(Str::Screen::WELCOME_TITLE, Str::Screen::WELCOME_DESC,
+               Str::Url::DOCS_QUICK_START, Str::Label::DOCS,
+               {Str::Action::NEXT}, {Str::Action::DONT_SHOW_AGAIN});
+}
+
+void LKBX::drawBleForgetConfirm() {
+    drawNotice(Str::Screen::BLE_FORGET_TITLE, Str::Screen::BLE_FORGET_DESC,
+               {Str::Action::FORGET}, backAction);
+}
+
+void LKBX::drawBleForgotten() {
+    if (bleForgetOk) {
+        drawNotice(Str::Screen::BLE_FORGOTTEN_TITLE,
+                   Str::Screen::BLE_FORGOTTEN_DESC, {Str::Action::DONE},
+                   backAction);
+        return;
+    }
+    drawNotice(Str::Screen::BLE_FORGET_FAILED_TITLE,
+               Str::Screen::BLE_FORGET_FAILED_DESC, {Str::Action::DONE},
+               backAction);
 }
