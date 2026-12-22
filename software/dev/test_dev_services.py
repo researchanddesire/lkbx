@@ -325,7 +325,8 @@ class ConfigurationTests(unittest.TestCase):
             self.assertTrue(local.should_start_services(profile, {"upload"}))
             self.assertTrue(local.should_start_services(profile, {"__test"}))
             self.assertFalse(local.should_start_services(profile, {"upload"}, ci=True))
-        for profile in ("test", "test_native", "production-r2", "production-r8", "staging-r2", "staging-r8"):
+        for profile in ("test", "test_native", "production-r2", "production-r8", "staging-r2", "staging-r8",
+                        "community", "community-r2", "community-r8"):
             self.assertFalse(local.should_start_services(profile, {"upload", "test"}))
 
     def test_docker_failure_has_no_cloud_fallback(self):
@@ -432,7 +433,7 @@ class ConfigurationTests(unittest.TestCase):
         parser = configparser.ConfigParser(interpolation=None)
         parser.read(FIRMWARE / "platformio.ini")
         self.assertEqual({section for section in parser.sections() if section.startswith("env:")},
-                         {"env:development-r2", "env:development-r8", "env:development-r8-virtual-efuse", "env:production-r2", "env:production-r8", "env:staging-r2", "env:staging-r8", "env:test", "env:test_native"})
+                         {"env:development-r2", "env:development-r8", "env:development-r8-virtual-efuse", "env:production-r2", "env:production-r8", "env:staging-r2", "env:staging-r8", "env:community", "env:community-r2", "env:community-r8", "env:test", "env:test_native"})
         for section in parser.sections():
             self.assertFalse(parser.has_option(section, "targets"))
         self.assertIn(".dev/", (REPOSITORY / ".gitignore").read_text())

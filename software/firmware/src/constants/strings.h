@@ -59,6 +59,9 @@ namespace Str {
 
         constexpr char HELLO_ALPHA_VERSION_PREFIX[] PROGMEM = "Alpha Version ";
         constexpr char HELLO_VERSION_PREFIX[] PROGMEM = "Version ";
+        // Firmware its owner built from the public source.
+        constexpr char HELLO_COMMUNITY_VERSION_PREFIX[] PROGMEM =
+            "Community build ";
         constexpr char HELLO_TITLE_TEXT[] PROGMEM = "Chastity Lockbox";
 
         // QR screens (LKBX.h lambdas)

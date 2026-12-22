@@ -1,4 +1,4 @@
-"""PlatformIO hook: only development profiles receive local fixture configuration."""
+"""PlatformIO hook: the SDK fix for every device image, local fixture configuration only for development profiles."""
 
 Import("env")
 
@@ -9,20 +9,25 @@ from pathlib import Path
 
 from SCons.Script import COMMAND_LINE_TARGETS
 
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 profile = env.subst("$PIOENV")
-if profile in {"development-r2", "development-r8", "development-r8-virtual-efuse", "production-r2", "production-r8", "staging-r2", "staging-r8"}:
-    root = Path(env.subst("$PROJECT_DIR"))
-    spec = importlib.util.spec_from_file_location("lkbx_sdk_security", root.parent / "scripts/patch_sdk_security.py")
-    sdk_security = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sdk_security)
-    sdk_security.install(env)
+if "espidf" in env.get("PIOFRAMEWORK", []):
+    project = Path(env.subst("$PROJECT_DIR"))
+    # Every image for a device gets the reviewed SDK fix, whatever its profile is called.
+    load(project.parent / "scripts/patch_sdk_security.py").install(env)
+    load(project / "heavy_sources.py").install(env)
 
 if profile in {"development-r2", "development-r8", "development-r8-virtual-efuse"}:
     # Local fixture configuration and services live in software/dev.
     root = Path(env.subst("$PROJECT_DIR")).parent / "dev"
-    spec = importlib.util.spec_from_file_location("lkbx_dev_services", root / "dev_services.py")
-    local = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(local)
+    local = load(root / "dev_services.py")
     # Like the other firmware repos' localhost replacement, follow this
     # machine's current LAN address unless LKBX_DEV_LAN_IP pins one.
     lan_ip = os.environ.get("LKBX_DEV_LAN_IP")

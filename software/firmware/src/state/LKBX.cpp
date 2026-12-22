@@ -20,6 +20,7 @@
 #include "ui/timeLine.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
+#include "utils/communityBuild.h"
 #include "utils/printableText.h"
 #include "utils/stringFormat.h"
 
@@ -93,8 +94,10 @@ void LKBX::runHello(LKBX *plkbx) {
     }
 
     // Build version string
-    String versionText = isAlpha ? Str::Screen::HELLO_ALPHA_VERSION_PREFIX
-                                 : Str::Screen::HELLO_VERSION_PREFIX;
+    String versionText =
+        communityBuild::kBuilt ? Str::Screen::HELLO_COMMUNITY_VERSION_PREFIX
+        : isAlpha              ? Str::Screen::HELLO_ALPHA_VERSION_PREFIX
+                               : Str::Screen::HELLO_VERSION_PREFIX;
     versionText += currentVersionString;
 
     DisplayFrame frame(frameDiag::Part::PAGE);
