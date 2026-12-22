@@ -695,8 +695,8 @@ void test_hold_display_without_a_deadline_or_a_hold() {
     TEST_ASSERT_FALSE(holdShownOnScreen(false, true, true, kEnd));
 }
 
-// Guess the timer (Gorgias ticket 289779418): a hidden timer the dashboard
-// decides keeps its end from the wearer after the end too.
+// Guess the timer: a hidden timer the dashboard decides keeps its end from
+// the wearer after the end too.
 void test_who_keeps_the_end_from_the_wearer() {
     // A hidden timer the dashboard (or Chaster) decides.
     TEST_ASSERT_TRUE(endKeptFromWearer(false, true));

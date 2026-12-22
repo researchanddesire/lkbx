@@ -18,6 +18,7 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <mbedtls/sha256.h>
 #if __has_include("mqtt.h")
 #include "mqtt.h"
 #define RAD_HIL_LOCKBOX_MQTT
@@ -47,6 +48,7 @@ extern "C" esp_err_t esp_crt_bundle_attach(void *conf);
 #if ESP_IDF_VERSION_MAJOR >= 5
 #include <esp_mac.h>
 #endif
+#include "radHilReport.h"
 #include "radPerf.h"
 #include "radPerfTasks.h"
 
@@ -100,6 +102,26 @@ bool internet = false;
 
 unsigned long long uptimeMs() {
     return static_cast<unsigned long long>(esp_timer_get_time() / 1000);
+}
+
+// The bench network is recognised by the SHA-256 of its name
+// (radHilReport.h), so the name is not in the source.
+bool onBenchNetwork() {
+    const String ssid = WiFi.SSID();
+    if (ssid.isEmpty()) return false;
+    uint8_t digest[32] = {};
+    if (mbedtls_sha256_ret(reinterpret_cast<const unsigned char*>(ssid.c_str()),
+                           ssid.length(), digest, 0) != 0) {
+        return false;
+    }
+    return rad_hil::isBenchSsidDigest(digest);
+}
+
+// The rig needs to know that the station holds a usable address, not which.
+const char* reportedStationAddress() {
+    const IPAddress address = WiFi.localIP();
+    return rad_hil::reportedAddress(rad_hil::usableStationAddress(
+        address[0], address[1], address[2], address[3]));
 }
 
 #if defined(RAD_HIL_TLS_TURN)
@@ -246,7 +268,7 @@ void observeTask(void*) {
             applicationReady ? "true" : "false",
             static_cast<unsigned long>(sampled-lastProgress),
             WiFi.status() == WL_CONNECTED ? "true" : "false",
-            WiFi.SSID() == "IoT_PHB" ? "true" : "false", WiFi.localIP().toString().c_str(),
+            onBenchNetwork() ? "true" : "false", reportedStationAddress(),
             internet ? "true" : "false", static_cast<unsigned long>(sampled-lastNetworkMs),
             static_cast<unsigned long>(disconnects.load(std::memory_order_relaxed)));
         // Memory, frame rates and task stacks, after the heartbeat has gone

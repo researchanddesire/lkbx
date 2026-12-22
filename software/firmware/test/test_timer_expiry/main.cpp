@@ -155,9 +155,9 @@ void test_chaster_break_outlives_lock_window() {
     TEST_ASSERT_EQUAL_INT(0, c.clearedBreaks);
 }
 
-// Guess the timer (Gorgias ticket 289779418): a hidden timer the dashboard
-// decides gives nothing away at its deadline. No page changes, from the
-// locked page or any lock menu page, and the motor does not move.
+// Guess the timer: a hidden timer the dashboard decides gives nothing away at
+// its deadline. No page changes, from the locked page or any lock menu page,
+// and the motor does not move.
 void test_hidden_managed_timer_stays_on_its_page_at_the_deadline() {
     for (bool chaster : {false, true}) {
         Context c;
