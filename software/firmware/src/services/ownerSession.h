@@ -108,7 +108,8 @@ bool moveTimesLocked(std::int64_t jumpMs, bool madeInThisRun);
 inline Verdict apply(const Request &, bool, bool) {
     return Verdict::STORAGE_BUSY;
 }
-inline Stored read() { return {}; }
+// Named, because GCC 8.4 cannot build a Stored from a bare {} here.
+inline Stored read() { return Stored{}; }
 inline bool holdsLocked() { return false; }
 inline bool holds() { return false; }
 inline Report reportLocked() { return {}; }
