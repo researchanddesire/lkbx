@@ -60,7 +60,7 @@ current board, v1.4, has the R8 module (ESP32-S3-WROOM-1-N16R8).
 | --- | --- | --- |
 | New releases | Looks for one at every start and installs it | Stays on the box until you choose **Settings > Update Device** |
 | Device key | Is written into the chip once and can never be changed (eFuse) | Is never written. A key that is already there is used |
-| Start page | Version 2.0.1 | Community build 2.0.1 |
+| Start page | "Version" and the number | "Community build" and the number |
 
 Everything else is the same firmware, with the same dashboard, app and Bluetooth
 functions. The differences are in one place,
