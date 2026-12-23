@@ -587,22 +587,39 @@ void LKBX::drawBlePairingCode(uint32_t code, const Action& right,
     drawButtons(display, right, left);
 }
 
-// The Wi-Fi setup page without its setup network: the portal could not be
-// opened. Drawn by the activity log task over the QR code, with the buttons
-// the page had, which leave it as they did. First setup's page has no Back
-// (ui/setupHints.h, rad-app#3408).
-void LKBX::drawWifiSetupUnavailable() {
+// The buttons of the Wi-Fi setup page on the screen, for the three drawings
+// below. The activity log task draws them over the page, so it asks which
+// setup page is up: first setup's has no Back (ui/setupHints.h, rad-app#3408).
+setupHints::Hints LKBX::wifiSetupHints() {
     if (sm->is("init.preflight.wifiSetup"_s)) {
-        const setupHints::Hints hints =
-            setupHints::forPage(setupHints::Page::WIFI_SETUP);
-        drawNotice(Str::Screen::WIFI_SETUP_UNAVAILABLE_TITLE,
-                   Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, hints.right,
-                   hints.left);
-        return;
+        return setupHints::forPage(setupHints::Page::WIFI_SETUP);
     }
+    return {continueAction, backAction};
+}
+
+// The Wi-Fi setup page without its setup network: the portal could not be
+// opened. The buttons leave the page as they did.
+void LKBX::drawWifiSetupUnavailable() {
+    const setupHints::Hints hints = wifiSetupHints();
     drawNotice(Str::Screen::WIFI_SETUP_UNAVAILABLE_TITLE,
-               Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, continueAction,
-               backAction);
+               Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, hints.right,
+               hints.left);
+}
+
+// The same page after its setup network has closed by itself
+// (utils/setupNetwork.h).
+void LKBX::drawWifiSetupClosed() {
+    const setupHints::Hints hints = wifiSetupHints();
+    drawNotice(Str::Screen::WIFI_SETUP_CLOSED_TITLE,
+               Str::Screen::WIFI_SETUP_CLOSED_DESC, hints.right, hints.left);
+}
+
+// The page as its entry action draws it, when that network opens again.
+void LKBX::drawWifiSetup() {
+    const setupHints::Hints hints = wifiSetupHints();
+    drawQRCode(Str::Screen::WIFI_SETUP_TITLE, Str::Screen::WIFI_SETUP_DESC,
+               Str::Screen::WIFI_SETUP_QR, Str::Label::WIFI, hints.right,
+               hints.left);
 }
 
 // The answer to a Chaster question that did not open the box: Chaster's
