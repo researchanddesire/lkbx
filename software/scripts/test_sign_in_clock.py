@@ -80,15 +80,16 @@ struct Machine {
     void process_event(Error) { did += 'e'; }
 };
 namespace Str::Protocol { constexpr char LOCKED[] = "locked"; }
-struct Box {
-    Machine machine, *sm = &machine;
-    void sendMessage(const char *) {}
-    void sendActivityLog(const char *) {}
-};
 enum class SyncResult { NO_CHANGE };
 struct SyncOutcome {
     bool freezeChanged = false, serverMissedLock = false;
     int effect = 0;
+};
+struct Box {
+    Machine machine, *sm = &machine;
+    void sendMessage(const char *) {}
+    void sendActivityLog(const char *) {}
+    void repeatUnheardBreak(const SyncOutcome &) {}
 };
 SyncResult syncState(SyncOutcome *) {
     did += 'r';

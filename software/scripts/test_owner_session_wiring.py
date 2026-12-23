@@ -30,13 +30,20 @@ def block(text, signature):
     raise AssertionError(f"unterminated body for {signature}")
 
 
+def taken_sync():
+    """What the box does with a sync it takes. The block of the same name before
+    it only drops one that a newer sync has overtaken (utils/syncOrder.h)."""
+    text = read("services/helpers/initMQTT.h")
+    lit = text.index("setNotIdle(Str::Input::MQTT_DATA);")
+    return block(text[lit:], "if (message.type == MessageType::SYNC)")
+
+
 class TheDashboardsWord(unittest.TestCase):
     """While the owner's session holds the box nothing the dashboard says is
     applied (utils/ownerSession.h)."""
 
     def test_a_sync_is_ignored(self):
-        text = read("services/helpers/initMQTT.h")
-        sync = block(text, "if (message.type == MessageType::SYNC)")
+        sync = taken_sync()
         held = sync.index("if (ownersSession)")
         self.assertIn("return;", block(sync, "if (ownersSession)"))
         # Also a clear, and before anything is stored or moved.
@@ -81,8 +88,7 @@ class TheDashboardsWord(unittest.TestCase):
         self.assertIn(
             "return SyncResult::FAILED;",
             block(clear, "if (xSemaphoreTake(preferencesMutex"))
-        sync = block(read("services/helpers/initMQTT.h"),
-                     "if (message.type == MessageType::SYNC)")
+        sync = taken_sync()
         self.assertIn("const SyncResult cleared = clearState();", sync)
         failed = block(sync, "if (cleared == SyncResult::FAILED)")
         self.assertIn("confirmServerClear();", failed)
