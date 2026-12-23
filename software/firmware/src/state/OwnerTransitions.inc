@@ -11,7 +11,9 @@
 // Settings and Bluetooth Pairing (utils/ownerPolicy.h lets no app ask
 // elsewhere), and only a press on the box answers it. The page then waits for
 // the app to confirm its key and says how that ended (utils/ownerPage.h).
-// Whatever else takes the page away also takes the question back.
+// Whatever else takes the page away also takes the question back. An offer
+// that has been answered takes neither page of this file away: its event can
+// arrive a second time, late (rad-app#3630).
 "home.idle"_s + event<BlePairingChanged> [ownerAsks] = "ownerClaim"_s,
 "home.settings"_s + event<BlePairingChanged> [ownerAsks] = "ownerClaim"_s,
 "blePairing"_s + event<BlePairingChanged> [ownerAsks] = "ownerClaim"_s,
@@ -21,7 +23,7 @@
 "ownerClaim"_s + buttonPress [ownerPageIsOver] = "home"_s,
 "ownerClaim"_s + buttonPress / allowOwner,
 "ownerClaim"_s + backPress / refuseOwner = "home"_s,
-"ownerClaim"_s + lockOffered / (refuseOwner, clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+"ownerClaim"_s + lockOffered [isLockOffered] / (refuseOwner, clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "ownerClaim"_s + forceUpdate / refuseOwner = "update"_s,
 
 // The lock menu offers Bluetooth Pairing while the box has an owner
@@ -34,7 +36,7 @@
 "lockMenu.pairing"_s + buttonPress [blePairingCanRetry] = "lockMenu.pairing"_s,
 "lockMenu.pairing"_s + buttonPress = "lockMenu"_s,
 "lockMenu.pairing"_s + backPress = "lockMenu"_s,
-"lockMenu.pairing"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+"lockMenu.pairing"_s + lockOffered [isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "lockMenu.pairing"_s + lock / (switchToLock) = "locking"_s,
 "lockMenu.pairing"_s + locktimer / (switchToTimer) = "locking"_s,
 "lockMenu.pairing"_s + unlock / (clearLocalPlay, unlockAction) = "locking"_s,
