@@ -30,10 +30,20 @@ void BufferedDisplay::open() {
     if (whole_.exchange(false)) frame_.invalidate();
 }
 
+#if LKBX_BLUETOOTH_ONLY
+void BufferedDisplay::setPanelAsleep(bool asleep) {
+    enableSleep(asleep);
+    panelAsleep_ = asleep;
+}
+#endif
+
 bool BufferedDisplay::send() {
     open_ = false;
     bool any = sentDirectly_;
     if (!frame_.ready()) return any;
+#if LKBX_BLUETOOTH_ONLY
+    if (panelAsleep_) return any;
+#endif
     FrameBuffer::Slice slice;
     for (auto next = frame_.nextSlice(slice); next != FrameBuffer::Next::Done;
          next = frame_.nextSlice(slice)) {

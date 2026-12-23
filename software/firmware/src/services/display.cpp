@@ -37,6 +37,26 @@ DisplayFrame::~DisplayFrame() {
     xSemaphoreGive(displayMutex);
 }
 
+#if LKBX_BLUETOOTH_ONLY
+// The panel takes no other command for 5 ms after either of these.
+constexpr uint32_t kPanelSettlesMs = 6;
+
+bool sleepPanel() {
+    if (xSemaphoreTake(displayMutex, 100) != pdTRUE) return false;
+    display.setPanelAsleep(true);
+    vTaskDelay(pdMS_TO_TICKS(kPanelSettlesMs));
+    xSemaphoreGive(displayMutex);
+    return true;
+}
+
+void wakePanel() {
+    xSemaphoreTake(displayMutex, portMAX_DELAY);
+    display.setPanelAsleep(false);
+    vTaskDelay(pdMS_TO_TICKS(kPanelSettlesMs));
+    xSemaphoreGive(displayMutex);
+}
+#endif
+
 void initDisplay() {
     displayMutex = xSemaphoreCreateMutex();
     if (displayMutex == nullptr) {

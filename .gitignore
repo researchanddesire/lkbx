@@ -30,6 +30,7 @@ __pycache__/
 *.pyc
 !sdkconfig.psram-r2.defaults
 !sdkconfig.efuse-virtual.defaults
+!sdkconfig.bluetooth-only.defaults
 hardware-bundle/
 
 # Local development display captures

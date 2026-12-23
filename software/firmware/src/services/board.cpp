@@ -5,7 +5,9 @@
 
 #include "../constants/Pins.h"
 #include "../tasks/TaskParams.h"
+#include "bluetoothOnly.h"
 #include "display.h"
+#include "doze.h"
 #include "driver/rtc_io.h"
 #include "encoder.h"
 #include "esp_log.h"
@@ -74,12 +76,13 @@ void initServices() {
     // Before Bluetooth answers anyone: a box that did not know its owner yet
     // would take unsigned requests.
     if (lockbox::security::kOwnerControlEnabled) boxOwner::load();
+    bluetoothOnly::load();
     // Before anything can set the clock.
     ownerSession::checkAtStart();
     initNimble(lkbx);
 
     initWM();
-    initHttpWorker();
+    if (!bluetoothOnly::on()) initHttpWorker();
 }
 
 void serviceLegacyBle() { serviceLegacyBleQueue(); }
@@ -113,6 +116,7 @@ void initBoard() {
 
     initVersionString();
     initPinConfig();
+    doze::forgetPresses();
     initDisplay();
     initMotorGPIO();
     initPowerDetect();

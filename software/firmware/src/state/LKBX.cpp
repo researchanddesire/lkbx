@@ -11,6 +11,7 @@
 #include "constants/strings.h"
 #include "services/board.h"
 #include "services/display.h"
+#include "services/doze.h"
 #include "services/hardwareHealth.h"
 #include "services/ntp.h"
 #include "services/rad_ble.h"
@@ -308,12 +309,15 @@ void LKBX::delayTask(void *pvParameters) {
         // And the question of an app that asks to control the box.
         plkbx->serviceOwner();
 #endif
+#if LKBX_BLUETOOTH_ONLY
+        plkbx->serviceBluetoothOnly();
+#endif
         // The Wi-Fi network a phone sent during first setup.
         serviceLegacyBle();
         // A box that stopped advertising without a client starts again.
         serviceBleAdvertising();
 
-        vTaskDelay(100 / portTICK_PERIOD_MS);
+        doze::pause(100);
     }
 }
 
@@ -760,7 +764,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
                 // between the two reads refuses the unlock. Offer it again
                 // every second rather than leaving the box on the page.
                 if (plkbx->sm->process_event(Unlock{})) break;
-                vTaskDelay(1000 / portTICK_PERIOD_MS);
+                doze::pause(1000);
                 continue;
             }
             // Also reconcile a local timer restored to Ready after reboot.
@@ -768,7 +772,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             plkbx->sm->process_event(TimerExpired{});
             // Stay active to pick up an extension without restarting a task.
             sleepDuration = 0;
-            vTaskDelay(100 / portTICK_PERIOD_MS);
+            doze::pause(100);
             continue;
         }
         if (plkbx->sm->is("locked.ready"_s) ||
@@ -812,10 +816,13 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
 
             // A hidden timer reads "Time Hidden" whatever the clock; an
             // unverified clock asks for Wi-Fi only while Wi-Fi is down
-            // (ui/timeLine.h, rad-app#3414).
+            // (ui/timeLine.h, rad-app#3414). A box with Bluetooth only has no
+            // other clock than its own.
             const bool wifiUp = WiFiClass::status() == WL_CONNECTED;
             const timeLine::Shows shows = timeLine::choose(
-                isTimeDisp, isTimeSynced || (ownersSession && !isEmergencyBlocked),
+                isTimeDisp,
+                isTimeSynced || bluetoothOnly::on() ||
+                    (ownersSession && !isEmergencyBlocked),
                 wifiUp);
             const char *timeStr = timeLine::fixedText(shows);
             if (timeStr == nullptr) {
@@ -831,7 +838,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             if (lockbox::security::kOwnerControlEnabled && clockLost &&
                 !isEmergencyBlocked) {
                 next.write(Layout::NOTED_TIME, timeStr,
-                           timeLine::clockLostText(wifiUp));
+                           timeLine::clockLostText(wifiUp, bluetoothOnly::on()));
                 return next;
             }
             Layout layout = Layout::TIME;
@@ -889,7 +896,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
         sleepDuration = remainingTimeMs > PSEUDO_SLEEP_TIMEOUT
                             ? remainingTimeMs - PSEUDO_SLEEP_TIMEOUT
                             : 1;
-        vTaskDelay(100 / portTICK_PERIOD_MS);
+        doze::pause(100);
     }
 
     sleepDuration = 0;

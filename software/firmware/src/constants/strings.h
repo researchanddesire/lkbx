@@ -32,6 +32,8 @@ namespace Str {
         constexpr char ALLOW[] PROGMEM = "Allow";
         constexpr char REFUSE[] PROGMEM = "Refuse";
         constexpr char REMOVE[] PROGMEM = "Remove";
+        constexpr char TURN_ON[] PROGMEM = "Turn On";
+        constexpr char TURN_OFF[] PROGMEM = "Turn Off";
     }  // namespace Action
 
     // ── QR / Loading screen text
@@ -133,6 +135,10 @@ namespace Str {
         constexpr char SLEEP_DESC[] PROGMEM =
             "Sleeping will save your battery, but you will lose your Wi-Fi "
             "connection.";
+        // On a box that is switched to Bluetooth only.
+        constexpr char SLEEP_IN_REACH_DESC[] PROGMEM =
+            "The screen goes dark to save your battery. Your app can still "
+            "reach this Lockbox.";
 
         constexpr char PERMALOCK_TITLE[] PROGMEM = "Permanently Lock Device";
         constexpr char PERMALOCK_DESC[] PROGMEM =
@@ -255,6 +261,9 @@ namespace Str {
             "Clock lost. Connect Wi-Fi to set it.";
         constexpr char CLOCK_LOST_WAIT[] PROGMEM =
             "Clock lost. Waiting for the time.";
+        // The same with Bluetooth only, where no time arrives.
+        constexpr char CLOCK_LOST[] PROGMEM =
+            "Clock lost. Time may be too long.";
         // Shown instead of the countdown while a Chaster freeze holds the
         // session. The optional reason is drawn beneath it.
         constexpr char FROZEN_BY_CHASTER[] PROGMEM = "Frozen by Chaster";
@@ -423,6 +432,30 @@ namespace Str {
         constexpr char OWNER_REMOVE_FAILED_TITLE[] PROGMEM = "Not Removed";
         constexpr char OWNER_REMOVE_FAILED_DESC[] PROGMEM =
             "The app still controls this Lockbox. Go back and try again.";
+
+        // Settings > Bluetooth Only (services/bluetoothOnly.h). The app's
+        // name stands before or between the parts of a text.
+        constexpr char BLE_ONLY_TITLE[] PROGMEM = "Bluetooth Only";
+        constexpr char BLE_ONLY_TURN_ON_AFTER[] PROGMEM =
+            " can reach this Lockbox at any time, even while it sleeps. Wi-Fi "
+            "goes off: no dashboard and no updates. The battery will not last "
+            "as long.";
+        constexpr char BLE_ONLY_TURN_OFF_BEFORE[] PROGMEM =
+            "Wi-Fi comes back on, so your dashboard can reach this Lockbox "
+            "again. ";
+        constexpr char BLE_ONLY_TURN_OFF_AFTER[] PROGMEM =
+            " can only reach it while it is awake: press a button to wake it.";
+        constexpr char BLE_ONLY_ON_TITLE[] PROGMEM = "Bluetooth Only On";
+        constexpr char BLE_ONLY_OFF_TITLE[] PROGMEM = "Bluetooth Only Off";
+        constexpr char BLE_ONLY_RESTARTS_DESC[] PROGMEM =
+            "This Lockbox restarts now.";
+        constexpr char BLE_ONLY_FAILED_TITLE[] PROGMEM = "Not Changed";
+        constexpr char BLE_ONLY_FAILED_DESC[] PROGMEM =
+            "This Lockbox could not store the change. Go back and try again.";
+        // Its owner was removed, so the box goes back to Wi-Fi.
+        constexpr char BLE_ONLY_OWNER_REMOVED_DESC[] PROGMEM =
+            "No app controls this Lockbox any more. It restarts now and turns "
+            "Wi-Fi back on.";
     }  // namespace Screen
 
     // ── QR label badges
@@ -453,6 +486,7 @@ namespace Str {
         constexpr char BLUETOOTH_PAIRING[] PROGMEM = "Bluetooth Pairing";
         constexpr char FORGET_BLUETOOTH[] PROGMEM = "Forget Bluetooth";
         constexpr char REMOVE_OWNER[] PROGMEM = "Remove Owner";
+        constexpr char BLUETOOTH_ONLY[] PROGMEM = "Bluetooth Only";
         constexpr char UPDATE_DEVICE[] PROGMEM = "Update Device";
         constexpr char ENROL_IN_ALPHA[] PROGMEM = "Enrol in Alpha";
         constexpr char VOTE_LINK[] PROGMEM = "Vote Link";

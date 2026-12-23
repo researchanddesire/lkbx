@@ -254,6 +254,8 @@ const QrPage QR_PAGES[] = {
     {"E-LOCK-20", Str::Screen::EBLOCKED_TITLE, Str::Screen::EBLOCKED_DESC},
     {"welcome", Str::Screen::WELCOME_TITLE, Str::Screen::WELCOME_DESC},
     {"sleep", Str::Screen::SLEEP_TITLE, Str::Screen::SLEEP_DESC},
+    {"sleep within reach", Str::Screen::SLEEP_TITLE,
+     Str::Screen::SLEEP_IN_REACH_DESC},
     {"take a break", Str::Screen::BREAK_QR_TITLE, Str::Screen::BREAK_QR_DESC},
     {"breaks not enabled", Str::Screen::BREAK_NOT_ENABLED_TITLE,
      Str::Screen::BREAK_NOT_ENABLED_DESC},
@@ -804,7 +806,8 @@ void test_every_ask_answer_text_fits_above_the_hints() {
 }
 
 // The pages of an app that controls the box, or asks to: drawOwnerPage, Remove
-// Owner, and Add time during a lock of such an app (all through drawNotice).
+// Owner, Bluetooth Only, and Add time during a lock of such an app (all through
+// drawNotice).
 // Most of their texts name the app (ui/ownerText.h), which chooses its own
 // name.
 struct OwnerText {
@@ -827,6 +830,17 @@ const OwnerText OWNER_TEXTS[] = {
      Str::Screen::OWNER_REMOVED_DESC},
     {Str::Screen::OWNER_REMOVE_FAILED_TITLE, nullptr,
      Str::Screen::OWNER_REMOVE_FAILED_DESC},
+    {Str::Screen::BLE_ONLY_TITLE, "", Str::Screen::BLE_ONLY_TURN_ON_AFTER},
+    {Str::Screen::BLE_ONLY_TITLE, Str::Screen::BLE_ONLY_TURN_OFF_BEFORE,
+     Str::Screen::BLE_ONLY_TURN_OFF_AFTER},
+    {Str::Screen::BLE_ONLY_ON_TITLE, nullptr,
+     Str::Screen::BLE_ONLY_RESTARTS_DESC},
+    {Str::Screen::BLE_ONLY_OFF_TITLE, nullptr,
+     Str::Screen::BLE_ONLY_RESTARTS_DESC},
+    {Str::Screen::BLE_ONLY_FAILED_TITLE, nullptr,
+     Str::Screen::BLE_ONLY_FAILED_DESC},
+    {Str::Screen::OWNER_REMOVED_TITLE, nullptr,
+     Str::Screen::BLE_ONLY_OWNER_REMOVED_DESC},
 };
 
 void assertNoticeFits(const std::string& text) {

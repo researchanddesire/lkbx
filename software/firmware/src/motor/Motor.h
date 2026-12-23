@@ -35,6 +35,8 @@ class Motor {
     void lock(bool saveState = true);
     void unlock(bool saveState = true);
     static void clear();
+    // Whether the motor is switched on, in either direction.
+    static bool isDriven();
 
     // is the device's state locked or unlocked.
     static bool isStateLocked();

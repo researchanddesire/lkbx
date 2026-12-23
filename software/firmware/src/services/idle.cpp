@@ -6,6 +6,7 @@
 
 #include "constants/LogTags.h"
 #include "display.h"
+#include "doze.h"
 #include "ina.h"
 #include "lastInteraction.h"
 #include "motor/Motor.h"
@@ -22,18 +23,29 @@ std::atomic<bool> stopWanted{false};
 // Between two looks for a wake while the screen is dimmed or dark.
 constexpr uint32_t kWakePollMs = 30;
 
+// Before the light goes on again. The panel gets the whole picture: what it
+// shows may have suffered while nobody looked, and later only changes are
+// sent.
+void sendWholePicture() {
+    display.sendWhole();
+    { DisplayFrame frame(frameDiag::Part::STATUS_BAR); }
+    doze::waitForPanel();
+}
+
 void runIdle() {
     IdleState lastIdleState = IdleState::NOT_IDLE;
 
     bool isCharging = true;
     bool wasPowered = sleepPowerConnected();
     while (!stopWanted.load()) {
+        if (idleState != IdleState::PSEUDO_SLEEP) doze::end();
         const bool powered = sleepPowerConnected();
         if (powered && !wasPowered) setNotIdle("USB connected");
         wasPowered = powered;
         auto delta = millis() - lastInteraction;
         isCharging = sleepPowerConnected();
-        IdleState targetState = idleTargetFromDelta(delta, isCharging);
+        IdleState targetState = idleTargetFromDelta(
+            delta, isCharging || doze::replacesDeepSleep());
 
         // setNotIdle() may run on another task between the delta read
         // above and idleState assignment. Re-read lastInteraction before
@@ -42,7 +54,8 @@ void runIdle() {
         if (idleState != targetState) {
             delta = millis() - lastInteraction;
             isCharging = sleepPowerConnected();
-            targetState = idleTargetFromDelta(delta, isCharging);
+            targetState = idleTargetFromDelta(
+                delta, isCharging || doze::replacesDeepSleep());
 
             if (idleState != targetState) {
                 idleState = targetState;
@@ -73,7 +86,7 @@ void runIdle() {
         } else if (lastIdleState == idleState &&
                    idleState != IdleState::NOT_IDLE) {
             // Short: it is how long the screen stays dark after a press.
-            vTaskDelay(kWakePollMs / portTICK_PERIOD_MS);
+            doze::rest(kWakePollMs);
             continue;
         }
 
@@ -90,14 +103,17 @@ void runIdle() {
             Motor::clear();
             ina.powerSave(true);
         } else if (idleState == IdleState::IDLE) {
+            if (lockbox::security::kBluetoothOnlyEnabled &&
+                lastIdleState == IdleState::PSEUDO_SLEEP) {
+                // An app has connected (doze::showForAWhile).
+                statusBar::update();
+                sendWholePicture();
+                ina.powerSave(false);
+            }
             ledcWrite(0, 24);
             Motor::clear();
         } else {
-            // The panel gets the whole picture again before it is lit: what
-            // it shows may have suffered while nobody looked, and later only
-            // changes are sent.
-            display.sendWhole();
-            { DisplayFrame frame(frameDiag::Part::STATUS_BAR); }
+            sendWholePicture();
             ledcWrite(0, 255);
             ina.powerSave(false);
         }
@@ -105,6 +121,7 @@ void runIdle() {
         lastIdleState = idleState;
         vTaskDelay(kWakePollMs / portTICK_PERIOD_MS);
     }
+    doze::end();
 }
 
 }  // namespace
@@ -122,6 +139,7 @@ void initIdleTask() {
 
 bool stopIdleTask() {
     stopWanted.store(true);
+    doze::wake();
     // A pass waits for a lock for a second at most.
     for (int i = 0; i < 40 && TaskHandles::idle != nullptr; i++) {
         vTaskDelay(pdMS_TO_TICKS(50));

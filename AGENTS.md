@@ -255,7 +255,7 @@ Every page draws on `BufferedDisplay` (`services/bufferedDisplay.h`), which keep
 NOT_IDLE → (30s) → IDLE → (2min) → PSEUDO_SLEEP → (5min) → SLEEP (deep sleep)
 ```
 
-Deep sleep uses ext0 wakeup on button press.
+Deep sleep uses ext0 wakeup on button press. A box that is switched to Bluetooth only stays at PSEUDO_SLEEP and dozes instead (see "Bluetooth only" below).
 
 - A box asleep on battery wakes itself for its deadlines (`storedSleepDelayMs`, `utils/timerSleep.h`): two minutes before a visible lock timer (at the deadline itself for a hidden one), and 10 minutes before the end of a break it is on (`kBreakWakeMarginMs`, at least once a day for a longer break). Inside those windows it does not deep-sleep (a delay of 1), nor for 10 minutes after a break's deadline, so the break page ends the break, or reports it missed and locks again, on time. A break still standing after that (an unanswered dashboard end request) sleeps until a press, as before. Before, a sleeping box knew only the lock and emergency deadlines and slept through the end of a break (rad-app#2964).
 - A press on a box in deep sleep only restarts it, and End Break is back only after the boot sync (Wi-Fi, sign-in, state read). On boxes whose Enter button calibrated onto GPIO46, which is not an RTC pin, Enter cannot wake the box from deep sleep at all: only Back and USB power do. Keep the break wake margin longer than a slow boot.
@@ -337,6 +337,17 @@ On first boot, the motor calibration routine auto-detects:
 - An answer of the box fits 509 bytes with the longest page name around it, twice. Check `kStatusTextChars` and the wiring test before adding a field or a longer page name.
 - It nests more templates than GCC allows by default (`-ftemplate-depth=1200` in `pre_build_script.py`) and takes about 5.4 GB of memory for each file that includes `state/LKBX.h`: two at a time (`pio run -j 2`) on a machine with 16 GB.
 
+**Bluetooth only (`services/bluetoothOnly.h`, `services/doze.h`, rad-app#2992):** a box with an owner can be switched to Bluetooth only in Settings. The owner's app then reaches it at any time, and nobody has to press a button first. In return Wi-Fi stays off: no dashboard, no updates, no Chaster.
+- No release and no ordinary development build has it. `LKBX_BLUETOOTH_ONLY_MODE` (`BleControlPolicy.h`) and the SDK settings of `sdkconfig.bluetooth-only.defaults` belong together, and only the profile `development-r8-bluetooth-only` brings both. Turning it on for customers is AJ's decision, and needs its battery life measured on a box without USB power first. Every other build must stay the same as before: the mode is behind `LKBX_BLUETOOTH_ONLY` or the inline stand-ins of the two headers.
+- The choice is made on the box (`owner/btOnly`) and holds from the next start, so the page restarts the box (`LKBX::serviceBluetoothOnly`). It goes with the owner: a box whose owner is removed restarts with Wi-Fi on. The start leaves out all that needs Wi-Fi (`state/BluetoothOnlyTransitions.inc`, `test_bluetooth_only`), and rad-ble's Wi-Fi operations are refused, `wifi.scan` included.
+- On battery such a box dozes where any other box goes into deep sleep: with a dark screen it is in light sleep, sends an advertisement about once a second, and all its tasks look around once a second in the same moment (`utils/dozePolicy.h`, `test_doze_policy`). A button, a cable, a command that changes something and a pairing code end the doze. The dial does not wake the chip: a turn counts only when it falls into a look around. Under 3.5 V it goes into deep sleep after all, and only a press brings it back.
+- A box that hangs in its sleep would be out of reach for good, so something restarts it. The idle task notes every look around, and the other tasks restart the box after 30 s without one (`doze::pause`, `kHangsAfterMs`): the clock goes on, so a lock keeps its end. When they are stuck as well, the RTC watchdog does it, which counts in light sleep too. Its first try after 40 s resets the system and keeps the clock, but cannot wake a chip that is asleep; the second one 2 s later always works and loses the clock (`feedWatchdog`).
+- Every restart of such a box resets the whole chip but for the part that keeps the clock (`resetChip` in `doze.cpp`, run by `esp_restart()` before the SDK's own). The SDK resets the cores only, and both buttons would go on interrupting while they are held. A crash still does that, so a start forgets the interrupts before it sets up the buttons (`doze::forgetPresses`).
+- An app that stays connected calls many times a second. For a doze the box asks the app's phone for leave to listen to every sixteenth call only, and to every call again afterwards (`kDozingConnection`, `kAwakeConnection`). The phone decides, so keep to values that phones accept (`test_doze_policy`).
+- A loop that looks at something every so many milliseconds waits with `doze::pause`, never with a delay of its own: one bare delay of 25 ms keeps the chip awake for a good part of the time. What needs the box awake calls `doze::wake` (`setNotIdle` does). The SDK disconnects every pin during light sleep that it was not told to leave alone, so a pin the firmware starts to use goes into the list in `doze.cpp`. `software/scripts/test_bluetooth_only_wiring.py` checks the loops, the pins and the profiles.
+- A box on USB power never dozes: light sleep ends its serial port.
+- Nothing sets the clock of such a box. It writes down every ten minutes and at every start how much is left of the wearer's own timer and of the day after an emergency unlock, as it does for the owner's session, and after a loss of all power they go on with that (`utils/lostClock.h`, `test_lost_clock`, `software/scripts/test_bluetooth_only_times.py`). A note counts only for the end it was made for.
+
 **HTTP (Server Sync):**
 - `GET/POST {RAD_SERVER}/api/lockbox/state/{MAC_ADDRESS}`
 - TLS in production (DigiCert root CA), insecure in dev
@@ -405,6 +416,7 @@ Persistent storage with mutex protection. Namespaces: `lockbox`, `session`, `mqt
 | --- | --- | --- |
 | development-r2/r8 | Isolated local services | Verified R2/R8 |
 | staging-r2/r8 | Staging dashboard; PR bench observation (adds the `radHil` observer: a 6 KB task and its own HTTPS request every 30 s) | Both R2 and R8 |
+| development-r8-bluetooth-only | development-r8 with the Bluetooth-only mode and the SDK settings it needs; no other profile has either | R8 |
 | production-r2/r8 | Production dashboard; compile on every PR | Both R2 and R8 |
 | test, test_native | Native software checks | Host only |
 

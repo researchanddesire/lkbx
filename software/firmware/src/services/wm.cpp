@@ -15,6 +15,7 @@
 #include "constants/strings.h"
 #include "machine.h"
 #include "motor/Motor.h"
+#include "services/bluetoothOnly.h"
 #include "services/lastInteraction.h"
 #include "services/memoryWatch.h"
 #include "services/mqtt.h"
@@ -94,6 +95,7 @@ void initWM() {
     // Failed internal allocations are noted from here on: network recovery
     // looks into a lost broker sooner after one (utils/networkRecovery.h).
     initMemoryWatch();
+    if (bluetoothOnly::on()) return;
     wm.setDebugOutput(false);
     WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
         clearServerOnline();

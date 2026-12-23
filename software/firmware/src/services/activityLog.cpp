@@ -4,6 +4,8 @@
 #include <esp_log.h>
 
 #include "constants/LogTags.h"
+#include "bluetoothOnly.h"
+#include "doze.h"
 #include "machine.h"
 #include "magnetics.h"
 #include "memoryDiag.h"
@@ -12,6 +14,25 @@
 #include "ownerSession.h"
 #include "tasks/TaskParams.h"
 #include "wm.h"
+
+namespace {
+
+void serviceNetwork() {
+    // The Wi-Fi setup portal is opened here, not by the page: the MQTT client
+    // is stopped first, so the portal's task never has to fit beside it.
+    serviceWifiPortal();
+    // A client that is not running (stopped for the portal, or never started
+    // at boot) starts again here. Connected, the box reads the dashboard's
+    // state once for whatever was published while it could not listen.
+    if (serviceMqttPause()) lkbx->confirmServerClear();
+    // A Wi-Fi station that has stayed down is begun again.
+    serviceWifiStation();
+    // A station that is up while nothing gets through is looked into, and in
+    // the end the box restarts itself.
+    serviceNetworkRecovery();
+}
+
+}  // namespace
 
 void initActivityLogTask() {
     ESP_LOGD(TASKDEBUG_TAG, "Creating activity log task");
@@ -22,28 +43,16 @@ void initActivityLogTask() {
                     updateStablePaddleState();
                     lkbx->checkPendingStateChange();
                     checkPendingSensorChange();
-                    // The Wi-Fi setup portal is opened here, not by the
-                    // page: the MQTT client is stopped first, so the
-                    // portal's task never has to fit beside it.
-                    serviceWifiPortal();
-                    // A client that is not running (stopped for the portal,
-                    // or never started at boot) starts again here. Connected,
-                    // the box reads the dashboard's state once for whatever
-                    // was published while it could not listen.
-                    if (serviceMqttPause()) lkbx->confirmServerClear();
-                    // A Wi-Fi station that has stayed down is begun again.
-                    serviceWifiStation();
-                    // A station that is up while nothing gets through is
-                    // looked into, and in the end the box restarts itself.
-                    serviceNetworkRecovery();
+                    if (!bluetoothOnly::on()) serviceNetwork();
                     // How much time is left of an owner's session, for a box
                     // that loses its clock.
                     ownerSession::serviceTime();
+                    bluetoothOnly::serviceTimes();
                     // The memory picture, once a minute, for the log.
                     serviceMemoryWatch();
                     serviceMemoryDiag();
                 }
-                vTaskDelay(50 / portTICK_PERIOD_MS);
+                doze::pause(50);
             }
         },
         Tasks::activityLog.name, Tasks::activityLog.stackSize, nullptr,

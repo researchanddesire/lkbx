@@ -234,9 +234,10 @@ int main() {
 '''
 
 
-def run_with_firmware_clock(test, *flags):
+def run_with_firmware_clock(test, *flags, headers=()):
     """Builds `test` with the firmware's settings, clock correction and owner
-    session, against the fakes above, and runs it."""
+    session, against the fakes above, and runs it. `headers` are further fakes,
+    as pairs of a name and its text."""
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
         (temp / "Preferences.h").write_text(FAKE_PREFERENCES)
@@ -244,6 +245,8 @@ def run_with_firmware_clock(test, *flags):
         (temp / "esp_log.h").write_text("#pragma once\n")
         (temp / "esp_timer.h").write_text(FAKE_TIMER)
         (temp / "test.cpp").write_text(test)
+        for name, text in headers:
+            (temp / name).write_text(text)
         subprocess.run([
             "c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", *flags,
             f"-I{temp}", f"-I{ROOT / 'src'}",

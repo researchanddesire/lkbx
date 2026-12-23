@@ -11,6 +11,7 @@
 
 #include "constants/LogTags.h"
 #include "constants/PerferenceKeys.h"
+#include "services/bluetoothOnly.h"
 #include "services/ownerSession.h"
 #include "services/settings.h"
 
@@ -236,6 +237,7 @@ bool saveLocalLockTimerDuration(uint64_t durationMs) {
         preferences.putBool(Keys::Base::isLocalPlay, true);
         preferences.putBool(Keys::Base::isLockTimer, true);
         preferences.end();
+        bluetoothOnly::noteTimerLocked(lockEndDatetime, durationMs);
     }
 
     portENTER_CRITICAL(&correctionMux);

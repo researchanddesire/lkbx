@@ -28,6 +28,13 @@ namespace Keys {
         // The dashboard's session that had ended when the owner's offer took
         // its place, until that one is over (utils/ownerSession.h, Aside).
         constexpr char aside[] = "aside";
+        // Settings > Bluetooth Only (services/bluetoothOnly.h).
+        constexpr char bluetoothOnly[] = "btOnly";
+        // How much is left of the wearer's own timer and of the day after an
+        // emergency unlock, kept while the box is switched to Bluetooth only
+        // (utils/lostClock.h).
+        constexpr char timerLeft[] = "timerLeft";
+        constexpr char lockoutLeft[] = "lockoutLeft";
     }
 
     namespace Identity {
