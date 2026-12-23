@@ -60,7 +60,8 @@ struct Request {
     char requestedBy[kNameBytes + 1] = "";
 };
 
-// How the owner's last session ended. Stored as a number (owner/lastEnd).
+// How the owner's last session ended. The numbers are stored with its id
+// (owner/lastSession), so they stay as they are.
 enum class End : std::uint8_t {
     NONE = 0,
     DECLINED = 1,   // the wearer declined the offer
