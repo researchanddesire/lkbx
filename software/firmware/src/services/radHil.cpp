@@ -18,6 +18,7 @@
 #include <esp_partition.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <hal/usb_serial_jtag_ll.h>
 #if __has_include("mqtt.h")
 #include "mqtt.h"
 #define RAD_HIL_LOCKBOX_MQTT
@@ -49,8 +50,53 @@ extern "C" esp_err_t esp_crt_bundle_attach(void *conf);
 #endif
 #include "radPerf.h"
 #include "radPerfTasks.h"
+#include "utils/consoleDrain.h"
 
 namespace {
+// A health record has the USB console to itself until its last byte has reached
+// the PC. The Arduino core's driver (HWCDC, 2.0.17) sends the queue in packets of
+// 64 bytes from an interrupt on one core, and every write closes the packet that
+// is being filled. A log written on the other core at that moment cuts the packet
+// short: the driver throws the rest of its bytes away and answers that everything
+// was written. In 161 counted restarts that cut pieces of 7 to 62 bytes out of 5
+// boot records, each time as the Wi-Fi task logged its connection beside them
+// (rad-app#2961). An ordinary log can still lose a piece this way.
+//
+// Recursive, because the driver itself logs when a write runs into its time
+// limit.
+StaticSemaphore_t consoleTurnBuffer;
+SemaphoreHandle_t consoleTurn = nullptr;
+
+class ConsoleTurn {
+  public:
+    ConsoleTurn() { xSemaphoreTakeRecursive(consoleTurn, portMAX_DELAY); }
+    ~ConsoleTurn() { xSemaphoreGiveRecursive(consoleTurn); }
+    ConsoleTurn(const ConsoleTurn&) = delete;
+    ConsoleTurn& operator=(const ConsoleTurn&) = delete;
+};
+
+// The driver's interrupt found the PC gone for a moment, dropped its request and
+// is not raised again. As HWCDC::write does it: an empty packet first, then the
+// interrupt that follows once the PC has taken it. Masked meanwhile, because an
+// interrupt that fills a packet at this moment would lose the rest of it.
+void restartConsole() {
+    usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+    usb_serial_jtag_ll_txfifo_flush();
+    usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+}
+
+// Caller holds the turn.
+void waitUntilConsoleSent() {
+    static ConsoleDrain drain;
+    const bool empty = drain.wait(
+        kRadHilConsoleBytes,
+        []() { return static_cast<size_t>(Serial.availableForWrite()); },
+        []() { vTaskDelay(1); }, restartConsole);
+    // The last packet leaves the queue before the PC has taken it, and raises one
+    // more interrupt when it does.
+    if (empty) vTaskDelay(2);
+}
+
 // Arduino 2's log_printf uses the ROM character writer, bypassing the serial
 // driver's mutex. Route both Arduino and IDF task logs through the same buffered
 // writer as health records. Keep every log (including faults) intact.
@@ -62,14 +108,17 @@ int serialLog(const char* format, va_list arguments) {
     va_end(copy);
     if (count < 0) return count;
     if (static_cast<size_t>(count) < sizeof(local)) {
+        const ConsoleTurn turn;
         return Serial.write(reinterpret_cast<const uint8_t*>(local), count);
     }
     auto* expanded = static_cast<char*>(malloc(static_cast<size_t>(count) + 1));
     if (!expanded) {
+        const ConsoleTurn turn;
         Serial.print("\nRAD_HEALTH log allocation failed\n");
         return -1;
     }
     vsnprintf(expanded, static_cast<size_t>(count) + 1, format, arguments);
+    const ConsoleTurn turn;
     const int written = Serial.write(reinterpret_cast<const uint8_t*>(expanded), count);
     free(expanded);
     return written;
@@ -85,10 +134,13 @@ void emitHealth(const char* format, ...) {
     const int count = vsnprintf(frame + 1, sizeof(frame) - 1, format, arguments);
     va_end(arguments);
     if (count > 0 && static_cast<size_t>(count) < sizeof(frame) - 1) {
+        const ConsoleTurn turn;
+        waitUntilConsoleSent();
         if (Serial.write(reinterpret_cast<const uint8_t*>(frame), count + 1) !=
             static_cast<size_t>(count + 1)) {
             Serial.print("\nRAD_HEALTH incomplete serial write\n");
         }
+        waitUntilConsoleSent();
     }
 }
 std::atomic<uint32_t> progressMs{0};
@@ -269,6 +321,7 @@ extern "C" int __wrap_log_printf(const char* format, ...) {
 
 void radHilStart() {
     if (bootId != 0) return;
+    consoleTurn = xSemaphoreCreateRecursiveMutexStatic(&consoleTurnBuffer);
     esp_log_set_vprintf(serialLog);
     bootId = esp_random();
     if (bootId == 0) bootId = 1;

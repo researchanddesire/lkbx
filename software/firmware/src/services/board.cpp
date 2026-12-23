@@ -17,6 +17,7 @@
 #include "magnetics.h"
 #include "nimble.h"
 #include "owner.h"
+#include "radHil.h"
 #include "services/helpers/initMQTT.h"
 #include "settings.h"
 #include "sleep.h"
@@ -96,7 +97,7 @@ void initBoard() {
 #ifdef VERSIONDEV
     constexpr size_t txBytes = 4096; // A full worst-case RLE screen row plus logs.
 #else
-    constexpr size_t txBytes = 2048;
+    constexpr size_t txBytes = kRadHilConsoleBytes;
 #endif
     if (Serial.setTxBufferSize(txBytes) != txBytes) abort();
     Serial.setTxTimeoutMs(1000);
