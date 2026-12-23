@@ -108,10 +108,11 @@ inline uint64_t storedSleepDelayMs(const StoredSleepDeadlines &s, uint64_t now,
     return soonerSleepDelayMs(timerDelay, breakDelay);
 }
 
-// How long a box that holds a session of its owner sleeps in one go. A box
-// that loses its clock goes on with the time left it last wrote down, and it
-// cannot write in deep sleep. So it wakes this often for the note alone, with
-// its screen dark, and sleeps on (services/sleep.cpp sleepOnAfterNote).
+// How long a box sleeps in one go that holds a session of its owner, runs a
+// local timer or is in the emergency lockout. A box that loses its clock goes
+// on with the time left it last wrote down, and it cannot write in deep sleep.
+// So it wakes this often for the note alone, with its screen dark, and sleeps
+// on (services/sleep.cpp sleepOnAfterNote).
 constexpr uint64_t kNoteWakeMs = 4ULL * 60ULL * 60ULL * 1000ULL;
 
 struct SleepLeg {

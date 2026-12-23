@@ -174,7 +174,7 @@ inline bool acceptExpiredTimer(bool localOnly) {
     lockboxGetTimeOfDay(&tv, nullptr);
     const uint64_t now = uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
     // An extension may have arrived since the Ready page was drawn.
-    const bool ready = end != 0 && end <= now &&
+    const bool ready = end != 0 && lostClock::timeIsUp(end, now) &&
         preferences.getString(Keys::Session::lockState, "") != Str::Protocol::PENDING &&
         !preferences.getBool(Keys::Session::isFrozen, false);
     preferences.end();

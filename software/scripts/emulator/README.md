@@ -75,6 +75,7 @@ setup page on every start, so every scenario presses Enter there first.
 | `failed-unlock` | the shortest timer, with a paddle that sticks before the deadline; ends on the error page | the motor pushes, nothing moves, the box presses the paddle home and shows the error page; leaves that box's flash |
 | `locked-box` | home menu, timer page, Enter; ends eight seconds into the lock | leaves the flash of a box that holds a confirmed lock, for scenarios that start after it |
 | `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
+| `setup-network` | the Wi-Fi setup page of a first start, left alone until its network has closed; then Enter twice, the first time on the dark screen | the page says that its network is off instead of keeping the QR code, and a touch opens the network again. It takes seven and a half minutes of firmware time, so pull requests don't play it: start the workflow by hand with `scenarios: setup-network` |
 
 ### Write a scenario
 
@@ -93,7 +94,8 @@ setup page on every start, so every scenario presses Enter there first.
 A step waits for a milestone (`after`; `nth`, `timeout_ms`), then runs its actions `at` milliseconds
 of firmware time later: `press` (held ms; `which`: `enter` or `back`; `times`, `gap_ms`;
 `retry_until` repeats a press the firmware did not take, as the first press after 30 s idle only
-wakes the screen), `encoder` (counts) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`,
+wakes the screen), `encoder` (counts; unlike the real dial
+it does not light a dark screen) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`,
 `usb`, `paddle` (`stuck`: it stays where it is and the motor stalls; `free`), `end`. `label` puts an event into the run, `chapter` a chapter. Milestones: `hello`,
 `calibration`, `motor calibration`, `welcome`, `wifi setup`, `menu`, `timer page`, `locking`,
 `locked`, `ready to unlock`, `lock menu`, `motor lock`, `motor unlock`, `restart`; a scenario can

@@ -19,6 +19,7 @@
 #include "../services/wm.h"
 #include "services/deviceIdentity.h"
 #include "services/eventLog.h"
+#include "services/localEnds.h"
 #include "services/owner.h"
 #include "../utils/RecusiveMutex.h"
 #include "../utils/StateLogger.h"
@@ -97,6 +98,8 @@ class LKBX {
     // it drew.
     bool drawNotice(const char *title, const String &body, const Action &right,
                     const Action &left);
+    // The buttons of the Wi-Fi setup page on the screen.
+    setupHints::Hints wifiSetupHints();
     void drawAskAnswer();
     // The newest question: its number and what it asks (nextAskOrder). Only
     // the newest question may answer; an older one's result is dropped.
@@ -666,32 +669,20 @@ class LKBX {
                         preferences.end();
                     }
 
-                    struct timeval tv{};
-                    lockboxGetTimeOfDay(&tv, nullptr);
-                    uint64_t currentDatetimeMs = ((uint64_t)tv.tv_sec) * 1000 +
-                                                 ((uint64_t)tv.tv_usec) / 1000;
-
 #ifdef SHORT_E_BLOCK
                     // if short timeouts are enabled, then the emergency unlock
                     // will brick the device for 1 minute
-                    uint64_t emergencyEndDatetimeMs = currentDatetimeMs + 60000;
+                    constexpr uint64_t kLockoutMs = 60000;
 #else
                     // else, 24 hours.
-                    uint64_t emergencyEndDatetimeMs =
-                        currentDatetimeMs + 86400000;
+                    constexpr uint64_t kLockoutMs = 86400000;
 #endif
-
+                    localEnds::startLockoutLocked(kLockoutMs);
                     preferences.begin(Keys::base, false);
-                    preferences.putBool(Keys::Base::isEBlocked, true);
-                    preferences.putULong64(Keys::Base::emergencyEnd,
-                                           emergencyEndDatetimeMs);
                     preferences.putString(Keys::Base::emergencySession,
                                           endedSession);
                     preferences.end();
                     xSemaphoreGive(preferencesMutex);
-
-                    ESP_LOGD(EMERGENCY_TAG, "emergencyEndDatetimeMs: %llu",
-                             emergencyEndDatetimeMs);
                 }
                 eventLog::recordEmergency();
             };
@@ -1276,8 +1267,11 @@ class LKBX {
     // page. Safe from any task.
     void reportActivitySoon() { logger.stateChangeMessagePending = true; }
     // Shown over the Wi-Fi setup page when its portal could not be opened,
-    // so the page does not offer a network that is not there.
+    // or has closed by itself, so the page does not offer a network that is
+    // not there. drawWifiSetup brings the QR code back.
     void drawWifiSetupUnavailable();
+    void drawWifiSetupClosed();
+    void drawWifiSetup();
 
     BufferedDisplay &display;
     AiEsp32RotaryEncoder &encoder;

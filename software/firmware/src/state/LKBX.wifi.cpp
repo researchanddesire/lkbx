@@ -490,6 +490,7 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
     }
 
     AuthResponse response;
+    bool timeJustRead = false;
     while (!response.valid) {
         if (WiFiClass::status() != WL_CONNECTED) {
             if (bootPending) {
@@ -502,6 +503,17 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
             continue;
         }
         bootHttpDone = true;
+        // A box that lost its clock and started without a network has not had
+        // the time yet. On a clock at 1970 no certificate is valid, so every
+        // sign-in would fail until the next start: the time comes first. A
+        // start that finds a network has asked in the steps before this one.
+        if (!bootPending && !isWallClockSet()) {
+            timeJustRead = updateTime();
+            if (!timeJustRead) {
+                vTaskDelay(AUTH_RETRY_MS / portTICK_PERIOD_MS);
+                continue;
+            }
+        }
         for (int attempt = 0; attempt < AUTH_MAX_ATTEMPTS; attempt++) {
             response = getAuthToken();
             if (response.valid || response.rejected || response.rateLimited)
@@ -655,7 +667,7 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
         // and reconcile the current server session once connectivity returns.
         if (returningDevice || !bootPending) {
             while (!mqttConnected) vTaskDelay(AUTH_RETRY_MS / portTICK_PERIOD_MS);
-            updateTime();
+            if (!timeJustRead) updateTime();
             SyncOutcome outcome;
             const SyncResult reconciled = syncState(&outcome);
             if (outcome.freezeChanged) bumpFreezeDisplayVersion();
