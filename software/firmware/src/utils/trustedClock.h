@@ -8,6 +8,11 @@
 // (software/scripts/test_clock_sources.py).
 int lockboxGetTimeOfDay(struct timeval* tv, void* timezone = nullptr);
 time_t lockboxTime(time_t* out = nullptr);
+// The first thing at every start, before anything reads the clock. The system
+// clock runs on through a restart, with the hint of a time check that was cut
+// short still on it. This puts the box's own clock back, as if there had been
+// no check.
+void settleClockAfterRestart();
 void clearNetworkTimeHint();
 uint64_t networkTimeHintMs();
 bool beginTlsClockBootstrap(uint64_t hintMs);
