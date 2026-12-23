@@ -108,4 +108,23 @@ inline uint64_t storedSleepDelayMs(const StoredSleepDeadlines &s, uint64_t now,
     return soonerSleepDelayMs(timerDelay, breakDelay);
 }
 
+// How long a box that holds a session of its owner sleeps in one go. A box
+// that loses its clock goes on with the time left it last wrote down, and it
+// cannot write in deep sleep. So it wakes this often for the note alone, with
+// its screen dark, and sleeps on (services/sleep.cpp sleepOnAfterNote).
+constexpr uint64_t kNoteWakeMs = 4ULL * 60ULL * 60ULL * 1000ULL;
+
+struct SleepLeg {
+    uint64_t wakeAfterMs = 0;  // zero sleeps until a press
+    bool forNote = false;
+};
+
+// The next stretch of a sleep of `wakeDelayMs`, in the terms of
+// storedSleepDelayMs.
+inline SleepLeg nextSleepLeg(uint64_t wakeDelayMs, bool keepsTime) {
+    if (!keepsTime || (wakeDelayMs != 0 && wakeDelayMs <= kNoteWakeMs))
+        return {wakeDelayMs, false};
+    return {kNoteWakeMs, true};
+}
+
 #endif

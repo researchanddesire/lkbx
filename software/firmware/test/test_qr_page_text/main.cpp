@@ -12,6 +12,7 @@
 #include "../../src/ui/lockoutTimeLine.h"
 #include "../../src/ui/offerText.h"
 #include "../../src/ui/ownerText.h"
+#include "../../src/utils/ownerSession.h"
 #include "fontMetrics.h"
 
 // rad-app#3409: two first-setup error titles were wider than the screen, so
@@ -907,11 +908,14 @@ constexpr std::uint64_t MINUTE_MS = 60000;
 constexpr std::uint64_t HOUR_MS = 60 * MINUTE_MS;
 constexpr std::uint64_t DAY_MS = 24 * HOUR_MS;
 
+// Offered by the app under the name the wearer allowed, if `app` is empty.
 std::string ownerOffer(const std::string& from, const std::string& lockName,
-                       std::uint64_t ms, bool timeShown,
-                       bool emergencyUnlock) {
-    return ownerText::offering(bodyGlyph, from.c_str(), lockName.c_str(), ms,
-                               timeShown, emergencyUnlock);
+                       std::uint64_t ms, bool timeShown, bool emergencyUnlock,
+                       const std::string& app = "") {
+    return ownerText::offering(bodyGlyph,
+                               (app.empty() ? from : app).c_str(),
+                               from.c_str(), lockName.c_str(), ms, timeShown,
+                               emergencyUnlock);
 }
 
 void test_the_owners_offer_says_what_the_wearer_agrees_to() {
@@ -926,9 +930,43 @@ void test_the_owners_offer_says_what_the_wearer_agrees_to() {
         ownerOffer("Sam", "Weekend", time, true, false).c_str());
     // A session that hides its timer does not give the time away here.
     TEST_ASSERT_EQUAL_STRING(
-        "Sam wants to lock this box for a hidden time. Emergency unlock is "
-        "OFF: only the app can open the box sooner, or add time.",
+        "Sam wants to lock this box for a hidden time. You can open it with "
+        "emergency unlock. Cancels in 5 min if not answered.",
+        ownerOffer("Sam", "", time, false, true).c_str());
+    // Whoever cannot open the box in an emergency has to know the limit.
+    TEST_ASSERT_EQUAL_STRING(
+        "Sam wants to lock this box for a hidden time, 7 days at most. "
+        "Emergency unlock is OFF: only the app can open the box sooner, or "
+        "add time.",
         ownerOffer("Sam", "", time, false, false).c_str());
+    TEST_ASSERT_EQUAL_UINT64(7 * DAY_MS, ownerSession::kLockedInMaxMs);
+}
+
+// The app gives a name with every offer. The wearer allowed another one.
+void test_the_owners_offer_names_the_app_the_wearer_allowed() {
+    const std::uint64_t time = 3 * DAY_MS + 4 * HOUR_MS;
+    TEST_ASSERT_EQUAL_STRING(
+        "Sam via Companion wants to lock this box for 3 days 4 h "
+        "(\"Weekend\"). You can open it with emergency unlock. Cancels in 5 "
+        "min if not answered.",
+        ownerOffer("Sam", "Weekend", time, true, true, "Companion").c_str());
+    // No name with the offer, or one that cannot be read.
+    for (const char* from : {"", "  ", "\xE2\x9C\xA8"}) {
+        TEST_ASSERT_EQUAL_STRING(
+            "The app via Companion wants to lock this box for 3 days 4 h. You "
+            "can open it with emergency unlock. Cancels in 5 min if not "
+            "answered.",
+            ownerOffer(from, "", time, true, true, "Companion").c_str());
+    }
+    // A long name leaves the allowed one its place.
+    for (const bool emergencyUnlock : {true, false}) {
+        const std::string text =
+            ownerOffer(std::string(32, widestAdvance()), "", time, true,
+                       emergencyUnlock, "Companion");
+        TEST_ASSERT_TRUE_MESSAGE(
+            text.find(" via Companion wants") != std::string::npos,
+            text.c_str());
+    }
 }
 
 void test_an_offer_never_says_less_time_than_it_takes() {
@@ -969,16 +1007,19 @@ void test_every_offer_of_the_owner_fits_its_page() {
                                 ? Str::Screen::OWNER_OFFER_EMERGENCY_ON
                                 : Str::Screen::OWNER_OFFER_EMERGENCY_OFF);
             for (const std::string& from : names) {
-                for (const std::string& lockName : names) {
-                    const std::string text = ownerOffer(
-                        from, lockName, time, timeShown, emergencyUnlock);
-                    assertNoticeFits(text);
-                    // A long name is cut, never the terms.
-                    TEST_ASSERT_TRUE_MESSAGE(
-                        text.size() > terms.size() &&
-                            text.compare(text.size() - terms.size(),
-                                         terms.size(), terms) == 0,
-                        text.c_str());
+                for (const std::string& app : names) {
+                    for (const std::string& lockName : names) {
+                        const std::string text =
+                            ownerOffer(from, lockName, time, timeShown,
+                                       emergencyUnlock, app);
+                        assertNoticeFits(text);
+                        // A long name is cut, never the terms.
+                        TEST_ASSERT_TRUE_MESSAGE(
+                            text.size() > terms.size() &&
+                                text.compare(text.size() - terms.size(),
+                                             terms.size(), terms) == 0,
+                            text.c_str());
+                    }
                 }
                 // An ordinary name is there in full.
                 if (from.size() < 32) {
@@ -1025,6 +1066,7 @@ int main(int, char**) {
     RUN_TEST(test_an_owner_without_a_readable_name_is_the_app);
     RUN_TEST(test_the_owners_offer_says_what_the_wearer_agrees_to);
     RUN_TEST(test_an_offer_never_says_less_time_than_it_takes);
+    RUN_TEST(test_the_owners_offer_names_the_app_the_wearer_allowed);
     RUN_TEST(test_every_offer_of_the_owner_fits_its_page);
     return UNITY_END();
 }

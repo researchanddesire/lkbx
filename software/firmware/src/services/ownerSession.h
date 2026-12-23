@@ -98,15 +98,41 @@ bool dropEndedLocked();
 // False while the box is locked for one.
 bool dropLocked();
 
+// The wearer of a box that is locked for the owner gets emergency unlock back.
+void allowEmergencyUnlockLocked();
+
 // --- Its time ---
 
+// The box writes down how much time is left until the end, with every change of
+// the end, at every start and every ten minutes in between (kNoteEveryMs). That
+// is what a box goes on with that has lost its clock: its clock counts from 1970
+// then, and says nothing about an end on a real date.
+
 // Once, before anything can set the clock. Settles what a loss of power
-// interrupted, and starts the stored duration again when the clock is gone.
+// interrupted, and puts the times in order when the clock is gone.
 void checkAtStart();
 
-// The clock jumped by `jumpMs` (utils/clockCorrection.cpp). True when a stored
-// time changed.
-bool moveTimesLocked(std::int64_t jumpMs, bool madeInThisRun);
+// The clock jumped by these, one after the other (utils/clockCorrection.cpp).
+// `moved` says whether a stored time changed. False when flash did not take
+// the new times: the jumps stand, and the caller comes back with them.
+bool moveTimesLocked(const std::int64_t *jumpsMs, std::size_t count,
+                     bool madeInThisRun, bool &moved);
+
+// Whether the box is locked for the owner, so that it keeps the note up to
+// date while it sleeps, too (services/sleep.cpp).
+bool keepsTime();
+
+// Whether the session goes on with the time from the note, because the clock
+// its end was made on is gone. For the locked page.
+bool missesClockLocked();
+
+// Writes the note now. False when flash or the settings did not take it.
+bool noteTime();
+
+// The note every ten minutes, from the activity log task. The first comes five
+// seconds after the start, in case that did not get its own written, and one
+// that failed is tried again as soon.
+void serviceTime();
 
 #else
 
@@ -126,8 +152,17 @@ inline void paddleOpened() {}
 inline bool tidy() { return false; }
 inline bool dropEndedLocked() { return false; }
 inline bool dropLocked() { return true; }
+inline void allowEmergencyUnlockLocked() {}
 inline void checkAtStart() {}
-inline bool moveTimesLocked(std::int64_t, bool) { return false; }
+inline bool moveTimesLocked(const std::int64_t *, std::size_t, bool,
+                            bool &moved) {
+    moved = false;
+    return true;
+}
+inline bool keepsTime() { return false; }
+inline bool missesClockLocked() { return false; }
+inline bool noteTime() { return true; }
+inline void serviceTime() {}
 
 #endif
 

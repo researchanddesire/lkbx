@@ -856,74 +856,190 @@ void test_the_longest_status_is_known() {
 
 // --- The clock ---
 
-void test_a_box_that_kept_its_clock_changes_nothing() {
+// A session as accept() stores it.
+Times acceptedAt(std::uint64_t nowMs, std::uint64_t durationMs) {
     Times times;
-    times.lockStart = kNow;
-    times.lockEnd = kNow + 2 * kHour;
-    times.breakLast = kNow + kHour;
-    // Right after the wearer accepted, later, and after the end.
-    for (std::uint64_t nowMs :
-         {kNow, kNow + kHour, kNow + 2 * kHour, kNow + 9 * kHour}) {
-        TEST_ASSERT_FALSE(restartAfterClockLoss(times, 2 * kHour, nowMs));
-    }
-    TEST_ASSERT_TRUE(times.lockEnd == kNow + 2 * kHour);
-    TEST_ASSERT_FALSE(times.clockLost);
-    // Accepted on a clock that was never set, and only restarted since.
-    times.lockStart = kUnset;
-    times.lockEnd = kUnset + 2 * kHour;
-    TEST_ASSERT_FALSE(restartAfterClockLoss(times, 2 * kHour, kUnset + kHour));
+    times.lockStart = nowMs;
+    times.lockEnd = nowMs + durationMs;
+    times.timeLeft = durationMs;
+    return times;
 }
 
-void test_a_lost_clock_starts_the_duration_again() {
-    Times times;
-    times.lockStart = kNow;
-    times.lockEnd = kNow + 2 * kHour;
+void test_a_box_that_kept_its_clock_changes_nothing() {
+    // Accepted on a real date, and on a clock that was never set.
+    for (std::uint64_t startMs : {kNow, kUnset}) {
+        Times times = acceptedAt(startMs, 2 * kHour);
+        times.breakLast = startMs;
+        const std::uint64_t end = times.lockEnd;
+        // Right after the wearer accepted, later, and after the end. The note
+        // is ten minutes old, or four hours after deep sleep.
+        for (std::uint64_t ran : {0 * kHour, 1 * kHour, 2 * kHour, 9 * kHour}) {
+            for (std::uint64_t later : {0 * kHour, 10 * kMinuteMs, 4 * kHour}) {
+                noteTimeLeft(times, startMs + ran);
+                TEST_ASSERT_FALSE(restartAfterClockLoss(
+                    times, 2 * kHour, startMs + ran + later));
+            }
+        }
+        TEST_ASSERT_TRUE(times.lockEnd == end);
+        TEST_ASSERT_FALSE(times.clockLost);
+    }
+}
+
+void test_a_lost_clock_goes_on_with_the_time_that_was_left() {
+    Times times = acceptedAt(kNow, 2 * kHour);
+    noteTimeLeft(times, kNow + 90 * kMinuteMs);
+    TEST_ASSERT_TRUE(times.timeLeft == 30 * kMinuteMs);
     TEST_ASSERT_TRUE(restartAfterClockLoss(times, 2 * kHour, kUnset));
     TEST_ASSERT_TRUE(times.lockStart == kUnset);
-    TEST_ASSERT_TRUE(times.lockEnd == kUnset + 2 * kHour);
+    TEST_ASSERT_TRUE(times.lockEnd == kUnset + 30 * kMinuteMs);
     TEST_ASSERT_TRUE(times.keptStart == kNow);
     TEST_ASSERT_TRUE(times.keptEnd == kNow + 2 * kHour);
     TEST_ASSERT_TRUE(times.clockLost);
     TEST_ASSERT_TRUE(times.breakStart == 0);
     TEST_ASSERT_TRUE(times.breakLast == 0);
 
-    // It ends after that time, and not again after a mere restart.
-    TEST_ASSERT_FALSE(restartAfterClockLoss(times, 2 * kHour, kUnset + kHour));
-    // Without power once more, the end on the real date is still kept.
-    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 2 * kHour, kUnset - 1));
-    TEST_ASSERT_TRUE(times.lockEnd == kUnset - 1 + 2 * kHour);
+    // It ends after that time, and does not start again with the box.
+    noteTimeLeft(times, kUnset + 10 * kMinuteMs);
+    TEST_ASSERT_FALSE(
+        restartAfterClockLoss(times, 2 * kHour, kUnset + 12 * kMinuteMs));
+    // Without power once more. The end on the real date is still kept.
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 2 * kHour, kUnset));
+    TEST_ASSERT_TRUE(times.lockEnd == kUnset + 20 * kMinuteMs);
+    TEST_ASSERT_TRUE(times.keptStart == kNow);
     TEST_ASSERT_TRUE(times.keptEnd == kNow + 2 * kHour);
 }
 
-// The owner had set one more hour at the end. That hour starts again, not the
-// first duration.
-void test_the_duration_set_last_starts_again() {
-    Times times;
-    times.lockStart = kNow;
-    times.lockEnd = kNow + kDayMs;
-    setTimeLeft(times, kHour, kNow + 23 * kHour);
-    TEST_ASSERT_TRUE(times.lockEnd == kNow + kDayMs);
-    TEST_ASSERT_TRUE(restartAfterClockLoss(times, kHour, kUnset));
-    TEST_ASSERT_TRUE(times.lockEnd == kUnset + kHour);
+// The box tells a second loss by the end alone, because its clock is at 1970
+// before and after it. The time from the note is always the shorter one.
+void test_every_lost_clock_is_noticed() {
+    for (std::uint64_t ran = 0; ran <= 2 * kHour; ran += 10 * kMinuteMs) {
+        Times times = acceptedAt(kUnset, 2 * kHour);
+        noteTimeLeft(times, kUnset + ran);
+        const std::uint64_t left = times.timeLeft;
+        // A start takes a while, and the clock runs meanwhile.
+        const std::uint64_t startMs = kUnset / 2;
+        TEST_ASSERT_TRUE(restartAfterClockLoss(times, 2 * kHour, startMs));
+        TEST_ASSERT_TRUE(times.lockEnd == startMs + left);
+        // The box never had the time, so there is no real end to go back to.
+        TEST_ASSERT_TRUE(times.keptEnd == 0);
+    }
 }
 
-void test_a_break_starts_again_with_the_clock() {
-    Times times;
-    times.lockStart = kNow;
-    times.lockEnd = kNow + 5 * kHour;
+// Nothing but the note says how much was left, so a box without one goes on
+// with everything the owner had set.
+void test_a_missing_note_counts_as_the_whole_duration() {
+    for (std::uint64_t noted : {std::uint64_t{0}, 3 * kHour, UINT64_MAX}) {
+        Times times = acceptedAt(kNow, 2 * kHour);
+        times.timeLeft = noted;
+        TEST_ASSERT_TRUE(restartAfterClockLoss(times, 2 * kHour, kUnset));
+        TEST_ASSERT_TRUE(times.lockEnd == kUnset + 2 * kHour);
+    }
+}
+
+// The owner had set one more hour at the end. That hour counts from then on,
+// not what was left before.
+void test_the_time_set_last_counts() {
+    for (std::uint64_t set : {kHour, 30 * kHour}) {
+        Times times = acceptedAt(kNow, kDayMs);
+        noteTimeLeft(times, kNow + 23 * kHour);
+        setTimeLeft(times, set, kNow + 23 * kHour);
+        TEST_ASSERT_TRUE(times.lockEnd == kNow + 23 * kHour + set);
+        TEST_ASSERT_TRUE(restartAfterClockLoss(times, set, kUnset));
+        TEST_ASSERT_TRUE(times.lockEnd == kUnset + set);
+    }
+}
+
+// Seven days are the limit without emergency unlock because nobody but the
+// owner opens such a box, and the owner's app may be gone for good. So the time
+// runs out by itself, also for a wearer who cannot get the box onto Wi-Fi and
+// whose battery is empty now and then.
+void test_an_empty_battery_now_and_then_does_not_keep_the_wearer_in() {
+    constexpr std::uint64_t kWeek = 7 * kDayMs;
+    constexpr std::uint64_t kOneCharge = 6 * kDayMs;
+    std::uint64_t nowMs = kNow;
+    Times times = acceptedAt(nowMs, kWeek);
+    std::uint64_t lockedMs = 0;
+    for (int charge = 0; charge < 5 && times.lockEnd > nowMs; ++charge) {
+        // The box runs for six days, or until its time is up, and writes down
+        // what is left on the way.
+        const std::uint64_t ran =
+            std::min(kOneCharge, times.lockEnd - nowMs);
+        for (std::uint64_t at = 0; at < ran; at += 4 * kHour) {
+            noteTimeLeft(times, nowMs + at);
+        }
+        lockedMs += ran;
+        nowMs += ran;
+        if (times.lockEnd <= nowMs) break;
+        // The battery is empty. Charged, the box starts at 1970.
+        nowMs = kUnset;
+        restartAfterClockLoss(times, kWeek, nowMs);
+    }
+    // A day more for what the box had not stored yet.
+    TEST_ASSERT_TRUE_MESSAGE(
+        lockedMs <= kWeek + kDayMs,
+        (std::to_string(lockedMs / kDayMs) + " days locked in").c_str());
+}
+
+// Holding the lock button switches the box off. A new break each time would
+// keep it open for as long as the wearer likes.
+void test_a_break_goes_on_with_what_was_left_of_it() {
+    Times times = acceptedAt(kNow, 5 * kHour);
     times.breakStart = kNow + kHour;
     times.breakLast = kNow + kHour + kMinuteMs;
     TEST_ASSERT_TRUE(restartAfterClockLoss(times, 5 * kHour, kUnset));
     TEST_ASSERT_TRUE(times.breakStart == kUnset);
     TEST_ASSERT_TRUE(times.breakLast == kUnset);
+    TEST_ASSERT_TRUE(times.breakUsed == kMinuteMs);
+    // Two more minutes of it, and off again.
+    times.breakLast = kUnset + 2 * kMinuteMs;
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 5 * kHour, kUnset));
+    TEST_ASSERT_TRUE(times.breakUsed == 3 * kMinuteMs);
+    // A start that lost power half way had written one of the two.
+    times.breakStart = kNow + kHour;
+    times.breakLast = kUnset;
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 5 * kHour, kUnset));
+    times.breakStart = kUnset;
+    times.breakLast = kNow + kHour;
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 5 * kHour, kUnset));
+    TEST_ASSERT_TRUE(times.breakUsed == 3 * kMinuteMs);
+}
+
+void test_the_wait_for_the_next_break_goes_on() {
+    constexpr std::uint64_t kEvery = 3 * kHour;
+    // No break yet: the wait counts from the start of the lock.
+    Times times = acceptedAt(kNow, 9 * kHour);
+    noteTimeLeft(times, kNow + kHour);
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 9 * kHour, kUnset, kEvery));
+    TEST_ASSERT_TRUE(times.breakLast == 0);
+    TEST_ASSERT_TRUE(times.breakFrom == kUnset + 2 * kHour);
+    // Off again half an hour later.
+    noteTimeLeft(times, kUnset + 30 * kMinuteMs);
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 9 * kHour, kUnset, kEvery));
+    TEST_ASSERT_TRUE(times.breakFrom == kUnset + 90 * kMinuteMs);
+    // And after that time was up.
+    noteTimeLeft(times, kUnset + 2 * kHour);
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 9 * kHour, kUnset, kEvery));
+    TEST_ASSERT_TRUE(times.breakFrom == kUnset);
+
+    // From the end of the last break.
+    times = acceptedAt(kNow, 9 * kHour);
+    times.breakLast = kNow + 4 * kHour;
+    noteTimeLeft(times, kNow + 5 * kHour);
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 9 * kHour, kUnset, kEvery));
+    TEST_ASSERT_TRUE(times.breakLast == 0);
+    TEST_ASSERT_TRUE(times.breakFrom == kUnset + 2 * kHour);
+
+    // Never longer than the owner set it, whatever is stored.
+    times = acceptedAt(kNow, 9 * kHour);
+    times.breakLast = kNow + 8 * kHour;
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 9 * kHour, kUnset, kEvery));
+    TEST_ASSERT_TRUE(times.breakFrom == kUnset + kEvery);
 }
 
 // A clock that is a little behind a real date is not a lost one. The session
 // still never lasts longer than it was set to.
 void test_a_clock_set_back_does_not_make_a_session_longer() {
-    Times times;
-    times.lockStart = kNow;
-    times.lockEnd = kNow + 2 * kHour;
+    Times times = acceptedAt(kNow, 2 * kHour);
     TEST_ASSERT_TRUE(
         restartAfterClockLoss(times, 2 * kHour, kNow - 3 * kSecondMs));
     TEST_ASSERT_TRUE(times.lockEnd == kNow - 3 * kSecondMs + 2 * kHour);
@@ -933,11 +1049,10 @@ void test_a_clock_set_back_does_not_make_a_session_longer() {
 }
 
 void test_the_real_end_counts_again_when_the_time_is_back() {
-    Times times;
-    times.lockStart = kNow;
-    times.lockEnd = kNow + 5 * kHour;
-    times.breakLast = kNow + kHour;
-    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 5 * kHour, kUnset));
+    Times times = acceptedAt(kNow, 5 * kHour);
+    TEST_ASSERT_TRUE(
+        restartAfterClockLoss(times, 5 * kHour, kUnset, 2 * kHour));
+    TEST_ASSERT_TRUE(times.breakFrom == kUnset + 2 * kHour);
     const std::int64_t jump = static_cast<std::int64_t>(kNow + 3 * kHour);
     TEST_ASSERT_TRUE(correctTimes(times, jump, false));
     TEST_ASSERT_TRUE(times.lockStart == kNow);
@@ -945,19 +1060,77 @@ void test_the_real_end_counts_again_when_the_time_is_back() {
     TEST_ASSERT_TRUE(times.keptStart == 0);
     TEST_ASSERT_TRUE(times.keptEnd == 0);
     TEST_ASSERT_FALSE(times.clockLost);
-    // The wait after a break counts from when the box came back.
-    TEST_ASSERT_TRUE(times.breakLast == kNow + 3 * kHour + kUnset);
+    // The wait for the next break goes on by the clock that was set.
+    TEST_ASSERT_TRUE(times.breakLast == 0);
+    TEST_ASSERT_TRUE(times.breakFrom == kNow + 3 * kHour + kUnset + 2 * kHour);
     // Nothing is left to correct.
     TEST_ASSERT_FALSE(correctTimes(times, 2 * kSecondMs, false));
+    // Flash took only some of the times: the same jump again moves the rest.
+    times.lockEnd = kUnset + kHour;
+    TEST_ASSERT_TRUE(correctTimes(times, jump, true));
+    TEST_ASSERT_TRUE(times.lockStart == kNow);
+    TEST_ASSERT_TRUE(times.lockEnd == kNow + 3 * kHour + kUnset + kHour);
+}
+
+// The clock is set first, and the end follows a moment later. A box that starts
+// again in between has a real date and an end from 1970, which has not passed.
+void test_an_end_that_has_not_followed_the_clock_has_not_passed() {
+    TEST_ASSERT_TRUE(sameClock(kNow, kNow + kHour));
+    TEST_ASSERT_TRUE(sameClock(kUnset, 0));
+    TEST_ASSERT_FALSE(sameClock(kUnset, kNow));
+    TEST_ASSERT_TRUE(timeIsUp(kNow, kNow));
+    TEST_ASSERT_TRUE(timeIsUp(kUnset, kUnset + 1));
+    TEST_ASSERT_FALSE(timeIsUp(kNow + 1, kNow));
+    TEST_ASSERT_FALSE(timeIsUp(kUnset + 2 * kHour, kNow));
+
+    Stored box = ownersBox();
+    box.lockEnd = kUnset + 2 * kHour;
+    TEST_ASSERT_TRUE(State::LOCKED == stateOf(box, kNow));
+    TEST_ASSERT_TRUE(State::READY == stateOf(box, kUnset + 2 * kHour));
+
+    // A session that began on a real date has its end back at once.
+    Times times = acceptedAt(kNow, 5 * kHour);
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 5 * kHour, kUnset));
+    noteTimeLeft(times, kUnset + kHour);
+    const std::uint64_t backMs = kNow + 2 * kHour;
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 5 * kHour, backMs));
+    TEST_ASSERT_TRUE(times.lockStart == kNow);
+    TEST_ASSERT_TRUE(times.lockEnd == kNow + 5 * kHour);
+    TEST_ASSERT_TRUE(times.keptEnd == 0);
+    TEST_ASSERT_FALSE(times.clockLost);
+    // Any other goes on with the time from the note.
+    times = acceptedAt(kUnset, 5 * kHour);
+    noteTimeLeft(times, kUnset + kHour);
+    TEST_ASSERT_TRUE(restartAfterClockLoss(times, 5 * kHour, backMs));
+    TEST_ASSERT_TRUE(times.lockStart == backMs);
+    TEST_ASSERT_TRUE(times.lockEnd == backMs + 4 * kHour);
+    TEST_ASSERT_FALSE(times.clockLost);
+}
+
+void test_the_note_says_how_much_is_left() {
+    Times times = acceptedAt(kNow, 2 * kHour);
+    noteTimeLeft(times, kNow + kHour);
+    TEST_ASSERT_TRUE(times.timeLeft == kHour);
+    // 0 would stand for a note that is missing.
+    for (std::uint64_t ran : {2 * kHour, 3 * kHour}) {
+        noteTimeLeft(times, kNow + ran);
+        TEST_ASSERT_TRUE(times.timeLeft == 1);
+    }
+    // An end on another clock says nothing about it.
+    times.timeLeft = kHour;
+    noteTimeLeft(times, kUnset);
+    TEST_ASSERT_TRUE(times.timeLeft == kHour);
+    times = acceptedAt(kUnset, 2 * kHour);
+    noteTimeLeft(times, kNow);
+    TEST_ASSERT_TRUE(times.timeLeft == 2 * kHour);
 }
 
 void test_time_set_after_the_clock_was_lost_replaces_the_old_end() {
-    Times times;
-    times.lockStart = kNow;
-    times.lockEnd = kNow + 5 * kHour;
+    Times times = acceptedAt(kNow, 5 * kHour);
     TEST_ASSERT_TRUE(restartAfterClockLoss(times, 5 * kHour, kUnset));
     setTimeLeft(times, kHour, kUnset + kMinuteMs);
     TEST_ASSERT_FALSE(times.clockLost);
+    TEST_ASSERT_TRUE(times.timeLeft == kHour);
     const std::int64_t jump = static_cast<std::int64_t>(kNow + 9 * kHour);
     TEST_ASSERT_TRUE(correctTimes(times, jump, false));
     TEST_ASSERT_TRUE(times.lockEnd ==
@@ -965,23 +1138,24 @@ void test_time_set_after_the_clock_was_lost_replaces_the_old_end() {
 }
 
 void test_times_from_a_clock_that_was_never_set_move_with_it() {
-    Times times;
-    times.lockStart = kUnset;
-    times.lockEnd = kUnset + 2 * kHour;
-    times.breakStart = kUnset + kMinuteMs;
     const std::int64_t jump = static_cast<std::int64_t>(kNow);
     // Also when the box has restarted since the wearer accepted.
-    TEST_ASSERT_TRUE(correctTimes(times, jump, false));
-    TEST_ASSERT_TRUE(times.lockStart == kNow + kUnset);
-    TEST_ASSERT_TRUE(times.lockEnd == kNow + kUnset + 2 * kHour);
-    TEST_ASSERT_TRUE(times.breakStart == kNow + kUnset + kMinuteMs);
-    TEST_ASSERT_TRUE(times.breakLast == 0);
+    for (bool madeInThisRun : {false, true}) {
+        Times times = acceptedAt(kUnset, 2 * kHour);
+        times.breakStart = kUnset + kMinuteMs;
+        TEST_ASSERT_TRUE(correctTimes(times, jump, madeInThisRun));
+        TEST_ASSERT_TRUE(times.lockStart == kNow + kUnset);
+        TEST_ASSERT_TRUE(times.lockEnd == kNow + kUnset + 2 * kHour);
+        TEST_ASSERT_TRUE(times.breakStart == kNow + kUnset + kMinuteMs);
+        TEST_ASSERT_TRUE(times.breakLast == 0);
+        TEST_ASSERT_TRUE(times.breakFrom == 0);
+        // The jump is made once.
+        TEST_ASSERT_FALSE(correctTimes(times, jump, madeInThisRun));
+    }
 }
 
 void test_a_small_correction_moves_only_the_times_of_this_run() {
-    Times times;
-    times.lockStart = kNow;
-    times.lockEnd = kNow + 2 * kHour;
+    Times times = acceptedAt(kNow, 2 * kHour);
     const std::int64_t back = -4000;
     TEST_ASSERT_FALSE(correctTimes(times, back, false));
     TEST_ASSERT_TRUE(times.lockEnd == kNow + 2 * kHour);
@@ -1047,11 +1221,17 @@ int main() {
     RUN_TEST(test_the_status_says_whether_the_wearer_can_get_out);
     RUN_TEST(test_the_longest_status_is_known);
     RUN_TEST(test_a_box_that_kept_its_clock_changes_nothing);
-    RUN_TEST(test_a_lost_clock_starts_the_duration_again);
-    RUN_TEST(test_the_duration_set_last_starts_again);
-    RUN_TEST(test_a_break_starts_again_with_the_clock);
+    RUN_TEST(test_a_lost_clock_goes_on_with_the_time_that_was_left);
+    RUN_TEST(test_every_lost_clock_is_noticed);
+    RUN_TEST(test_a_missing_note_counts_as_the_whole_duration);
+    RUN_TEST(test_the_time_set_last_counts);
+    RUN_TEST(test_an_empty_battery_now_and_then_does_not_keep_the_wearer_in);
+    RUN_TEST(test_a_break_goes_on_with_what_was_left_of_it);
+    RUN_TEST(test_the_wait_for_the_next_break_goes_on);
     RUN_TEST(test_a_clock_set_back_does_not_make_a_session_longer);
     RUN_TEST(test_the_real_end_counts_again_when_the_time_is_back);
+    RUN_TEST(test_an_end_that_has_not_followed_the_clock_has_not_passed);
+    RUN_TEST(test_the_note_says_how_much_is_left);
     RUN_TEST(test_time_set_after_the_clock_was_lost_replaces_the_old_end);
     RUN_TEST(test_times_from_a_clock_that_was_never_set_move_with_it);
     RUN_TEST(test_a_small_correction_moves_only_the_times_of_this_run);

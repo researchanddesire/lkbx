@@ -176,33 +176,39 @@ Times readTimes() {
     times.keptStart = preferences.getULong64(Keys::Session::keptStart, 0);
     times.keptEnd = preferences.getULong64(Keys::Session::keptEnd, 0);
     times.clockLost = preferences.getBool(Keys::Session::clockLost, false);
+    times.timeLeft = preferences.getULong64(Keys::Session::timeLeft, 0);
+    times.breakUsed = preferences.getULong64(Keys::Session::breakUsed, 0);
+    times.breakFrom = preferences.getULong64(Keys::Session::breakFrom, 0);
     return times;
 }
 
-// Writes what changed. Power can go in between, so the kept end is written
-// before the end that replaces it, and removed after the end is back.
+// Writes what changed. Power can go at any write, and the next start finds the
+// times as far as they got. So the end comes last: what replaces it is there by
+// then, the kept end, the note and the mark. The kept end is removed after the
+// end is back. What was used of a break is forgotten when power goes between
+// its two writes, never counted twice.
 bool storeTimes(const Times &before, const Times &times) {
     const auto put = [](const char *key, std::uint64_t from,
                         std::uint64_t to) {
         return from == to || preferences.putULong64(key, to) > 0;
     };
-    bool stored = true;
-    if (times.keptEnd != 0) {
-        stored = put(Keys::Session::keptStart, before.keptStart,
-                     times.keptStart) &&
-                 put(Keys::Session::keptEnd, before.keptEnd, times.keptEnd);
-    }
-    stored = stored &&
-             put(Keys::Session::lockStart, before.lockStart,
-                 times.lockStart) &&
-             put(Keys::Session::lockEnd, before.lockEnd, times.lockEnd) &&
-             put(Keys::Session::breakStart, before.breakStart,
-                 times.breakStart) &&
-             put(Keys::Session::breakLast, before.breakLast,
-                 times.breakLast) &&
-             (before.clockLost == times.clockLost ||
-              preferences.putBool(Keys::Session::clockLost,
-                                  times.clockLost) > 0);
+    const auto mark = [&before, &times](bool lost) {
+        return before.clockLost == times.clockLost || times.clockLost != lost ||
+               preferences.putBool(Keys::Session::clockLost, lost) > 0;
+    };
+    const bool stored =
+        (times.keptEnd == 0 ||
+         (put(Keys::Session::keptStart, before.keptStart, times.keptStart) &&
+          put(Keys::Session::keptEnd, before.keptEnd, times.keptEnd))) &&
+        put(Keys::Session::timeLeft, before.timeLeft, times.timeLeft) &&
+        mark(true) &&
+        put(Keys::Session::breakFrom, before.breakFrom, times.breakFrom) &&
+        put(Keys::Session::breakLast, before.breakLast, times.breakLast) &&
+        put(Keys::Session::breakUsed, before.breakUsed, times.breakUsed) &&
+        put(Keys::Session::breakStart, before.breakStart, times.breakStart) &&
+        put(Keys::Session::lockStart, before.lockStart, times.lockStart) &&
+        put(Keys::Session::lockEnd, before.lockEnd, times.lockEnd) &&
+        mark(false);
     if (stored && times.keptEnd == 0 && before.keptEnd != 0) {
         preferences.remove(Keys::Session::keptEnd);
         preferences.remove(Keys::Session::keptStart);
@@ -210,19 +216,31 @@ bool storeTimes(const Times &before, const Times &times) {
     return stored;
 }
 
-void restartTimesAfterClockLoss(const Stored &box) {
+// Puts the times in order when the clock is gone (restartAfterClockLoss), and
+// writes down what is left until the end. False when flash did not take it:
+// the caller comes back for it.
+bool settleTimes(const Stored &box, std::uint64_t nowMs) {
     preferences.begin(Keys::session, false);
     const Times before = readTimes();
     Times times = before;
-    if (restartAfterClockLoss(
-            times, box.duration,
-            static_cast<std::uint64_t>(currentWallClockMs()))) {
-        storeTimes(before, times);
-        ESP_LOGW(OWNER_SESSION_TAG,
-                 "The clock went back: the owner's session starts its stored "
-                 "duration again");
-    }
+    const bool restarted = restartAfterClockLoss(
+        times, box.duration, nowMs,
+        preferences.getULong64(Keys::Session::breakReg, 0));
+    // The break page stamps this as well, while it is up.
+    if (box.onBreak && times.breakStart != 0) times.breakLast = nowMs;
+    noteTimeLeft(times, nowMs);
+    const bool stored = storeTimes(before, times);
     preferences.end();
+    if (restarted) {
+        ESP_LOGW(OWNER_SESSION_TAG,
+                 "The clock went back: the owner's session goes on with the "
+                 "time that was left");
+    }
+    if (!stored) {
+        ESP_LOGE(OWNER_SESSION_TAG,
+                 "Could not write down the time left; trying again");
+    }
+    return stored;
 }
 
 // --- What a command changes ---
@@ -423,9 +441,14 @@ bool accept() {
         lockbox::security::localTimerDeadline(nowMs, box.duration, end);
     if (accepted) {
         // The end goes in first and is read back, as for a local timer: this
-        // lock must have one.
+        // lock must have one. So must the time left, which is all a box that
+        // loses its clock has to go by.
         preferences.begin(Keys::session, false);
         accepted =
+            preferences.putULong64(Keys::Session::timeLeft, box.duration) >
+                0 &&
+            preferences.getULong64(Keys::Session::timeLeft, 0) ==
+                box.duration &&
             preferences.putULong64(Keys::Session::lockEnd, end) > 0 &&
             preferences.getULong64(Keys::Session::lockEnd, 0) == end &&
             preferences.putULong64(Keys::Session::lockStart,
@@ -513,6 +536,14 @@ bool dropLocked() {
     return removeLocked(box);
 }
 
+void allowEmergencyUnlockLocked() {
+    if (!holdsLocked()) return;
+    preferences.begin(Keys::session, false);
+    if (!preferences.getBool(Keys::Session::isEUnlock, true))
+        preferences.putBool(Keys::Session::isEUnlock, true);
+    preferences.end();
+}
+
 void checkAtStart() {
     xSemaphoreTake(preferencesMutex, portMAX_DELAY);
     const Stored box = readLocked();
@@ -523,7 +554,7 @@ void checkAtStart() {
         // It goes on the screen again, unless it was on its way out.
         if (noted) removeLocked(box);
     } else if (ownersSession && box.locked) {
-        restartTimesAfterClockLoss(box);
+        settleTimes(box, static_cast<std::uint64_t>(currentWallClockMs()));
     } else if (ownersSession) {
         // Accepted without getting as far as the lock, or opened.
         if (!noted) noteLocked(box.id, End::DECLINED);
@@ -536,19 +567,64 @@ void checkAtStart() {
     xSemaphoreGive(preferencesMutex);
 }
 
-bool moveTimesLocked(std::int64_t jumpMs, bool madeInThisRun) {
+bool moveTimesLocked(const std::int64_t *jumpsMs, std::size_t count,
+                     bool madeInThisRun, bool &moved) {
+    moved = false;
     preferences.begin(Keys::session, false);
     const Times before = readTimes();
     Times times = before;
-    const bool changed = correctTimes(times, jumpMs, madeInThisRun);
-    if (changed) storeTimes(before, times);
+    for (std::size_t i = 0; i < count; i++) {
+        moved |= correctTimes(times, jumpsMs[i], madeInThisRun);
+    }
+    noteTimeLeft(times, static_cast<std::uint64_t>(currentWallClockMs()));
+    const bool stored = storeTimes(before, times);
     preferences.end();
-    if (changed) {
+    if (!stored) {
+        ESP_LOGE(OWNER_SESSION_TAG, "Could not move the end of the session");
+        return false;
+    }
+    if (moved) {
         ESP_LOGI(OWNER_SESSION_TAG, "Moved the end of the session: %llu -> %llu",
                  static_cast<unsigned long long>(before.lockEnd),
                  static_cast<unsigned long long>(times.lockEnd));
     }
-    return changed;
+    return true;
+}
+
+bool keepsTime() {
+    // Without the settings it may be: the box only wakes once too often then.
+    if (!takePreferences()) return true;
+    const bool keeps = holdsLocked() && preferences.getLockedState();
+    xSemaphoreGive(preferencesMutex);
+    return keeps;
+}
+
+bool missesClockLocked() {
+    if (!holdsLocked()) return false;
+    preferences.begin(Keys::session);
+    // Only a box that had the time gets its end back when it is online.
+    const bool misses = preferences.getULong64(Keys::Session::keptEnd, 0) != 0;
+    preferences.end();
+    return misses;
+}
+
+bool noteTime() {
+    if (!takePreferences()) return false;
+    const Stored box = readLocked();
+    const bool noted =
+        box.read &&
+        (!box.locked || holderOf(box) != Holder::OWNER ||
+         settleTimes(box, static_cast<std::uint64_t>(currentWallClockMs())));
+    xSemaphoreGive(preferencesMutex);
+    return noted;
+}
+
+void serviceTime() {
+    static std::uint32_t lookedAt = millis();
+    static std::uint32_t waitMs = kNoteAgainMs;
+    if (static_cast<std::uint32_t>(millis() - lookedAt) < waitMs) return;
+    lookedAt = millis();
+    waitMs = noteTime() ? kNoteEveryMs : kNoteAgainMs;
 }
 
 }  // namespace ownerSession

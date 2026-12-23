@@ -251,8 +251,14 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                                 lkbx->confirmServerClear();
                                 break;
                             }
-                            if (clearState() != SyncResult::NO_CHANGE &&
-                                !lockoutStays) {
+                            const SyncResult cleared = clearState();
+                            if (cleared == SyncResult::FAILED) {
+                                ESP_LOGW(MQTT_TAG,
+                                         "Could not clear the session -- "
+                                         "asking the dashboard");
+                                lkbx->confirmServerClear();
+                            } else if (cleared == SyncResult::UNLOCKED &&
+                                       !lockoutStays) {
                                 lkbx->sm->process_event(Unlock{});
                             }
                             break;

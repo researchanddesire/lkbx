@@ -17,6 +17,12 @@ struct SleepFake {
     uint64_t timerUs = 0;
     std::vector<int> panelCommands;
     std::function<void()> duringPanelSleep;
+    // What woke the box, and what its settings say then.
+    int wakeCause = 0;
+    uint64_t savedDelayMs = 0;
+    bool keepsTime = false;
+    bool noteFails = false;
+    int notes = 0;
 };
 inline SleepFake sleepFake;
 constexpr int HIGH = 1, LOW = 0, OUTPUT = 1;
@@ -53,3 +59,11 @@ struct DisplayFake {
     }
 };
 inline DisplayFake display;
+namespace ownerSession {
+inline bool keepsTime() { return sleepFake.keepsTime; }
+inline bool noteTime() {
+    ++sleepFake.notes;
+    return !sleepFake.noteFails;
+}
+}  // namespace ownerSession
+inline uint64_t savedTimerSleepDelayMs() { return sleepFake.savedDelayMs; }

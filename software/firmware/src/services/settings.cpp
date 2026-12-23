@@ -30,7 +30,7 @@ bool LockboxPreferences::getSessionTiming(SessionTiming& timing) {
         cachedTiming.lockStart = getULong64(Keys::Session::lockStart, 0);
         cachedTiming.lockEnd = getULong64(Keys::Session::lockEnd, 0);
         cachedTiming.breakStart = getULong64(Keys::Session::breakStart, 0);
-        cachedTiming.breakMax = getULong64(Keys::Session::breakMax, 0);
+        cachedTiming.breakMax = getBreakLength();
         cachedTiming.breakActive = getBool(Keys::Session::isActiveBreak, false);
         cachedTiming.frozen = getBool(Keys::Session::isFrozen, false);
         cachedTiming.frozenAt = getULong64(Keys::Session::frozenAt, 0);
@@ -45,6 +45,13 @@ bool LockboxPreferences::getSessionTiming(SessionTiming& timing) {
 
 String LockboxPreferences::getStoredString(const char* key) {
     return storedStringOrEmpty(*this, key);
+}
+
+uint64_t LockboxPreferences::getBreakLength() {
+    const uint64_t length = getULong64(Keys::Session::breakMax, 0);
+    if (!lockbox::security::kOwnerControlEnabled) return length;
+    const uint64_t used = getULong64(Keys::Session::breakUsed, 0);
+    return used < length ? length - used : 0;
 }
 
 size_t LockboxPreferences::putBool(const char* key, bool value) {

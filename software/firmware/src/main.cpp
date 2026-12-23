@@ -12,6 +12,7 @@
 #include "services/ina.h"
 #include "services/machine.h"
 #include "services/mqtt.h"
+#include "services/sleep.h"
 #include "state/LKBX.h"
 #include "utils/memory.h"
 
@@ -55,6 +56,7 @@ static void print_wakeup_reason() {
 // Weak linkage: test builds override these with their own setup()/loop().
 // PIO_UNIT_TESTING is unreliable with the arduino+espidf combined framework.
 __attribute__((weak)) void setup() {
+    sleepOnAfterNote();
     initBoard();
     radHilStart();
 

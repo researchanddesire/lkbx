@@ -34,12 +34,17 @@ bool fits(GlyphOf glyphOf, const std::string& text) {
     return lines > 0 && lines <= MAX_LINES;
 }
 
+template <typename GlyphOf>
+std::string nameOf(GlyphOf glyphOf, const char* app) {
+    const std::string name = offerText::clean(app);
+    return offerText::visible(glyphOf, name) ? name : DEFAULT_APP;
+}
+
 // before + the app's name + after.
 template <typename GlyphOf>
 std::string naming(GlyphOf glyphOf, const char* before, const char* app,
                    const char* after) {
-    std::string name = offerText::clean(app);
-    if (!offerText::visible(glyphOf, name)) name = DEFAULT_APP;
+    const std::string name = nameOf(glyphOf, app);
     const auto text = [&](size_t keep) {
         return before + offerText::shortened(name, keep) + after;
     };
@@ -71,25 +76,42 @@ inline std::string lockTime(std::uint64_t ms) {
 }
 
 // The owner offers a lock. The wearer decides on this page, so it says for how
-// long, and whether they can open the box in an emergency. The lock's own name
-// is on it when everything fits with it.
+// long, or for how long at most, and whether they can open the box in an
+// emergency. `from` is a name the app gives with every offer. The name the
+// wearer allowed stands beside it when it is another one. The lock's own name
+// is on the page when everything fits with it.
 template <typename GlyphOf>
-std::string offering(GlyphOf glyphOf, const char* from, const char* lockName,
-                     std::uint64_t durationMs, bool timeShown,
-                     bool emergencyUnlock) {
+std::string offering(GlyphOf glyphOf, const char* app, const char* from,
+                     const char* lockName, std::uint64_t durationMs,
+                     bool timeShown, bool emergencyUnlock) {
+    const std::string allowed = nameOf(glyphOf, app);
+    const std::string offers = nameOf(glyphOf, from);
     const std::string wants =
         Str::Screen::OWNER_OFFER_WANTS +
-        (timeShown ? lockTime(durationMs) : Str::Screen::OWNER_OFFER_HIDDEN);
+        (timeShown         ? lockTime(durationMs)
+         : emergencyUnlock ? Str::Screen::OWNER_OFFER_HIDDEN
+                           : Str::Screen::OWNER_OFFER_HIDDEN_LIMIT);
     const std::string emergency = emergencyUnlock
                                       ? Str::Screen::OWNER_OFFER_EMERGENCY_ON
                                       : Str::Screen::OWNER_OFFER_EMERGENCY_OFF;
+    const auto who = [&](size_t keep) {
+        const std::string name = offerText::shortened(offers, keep);
+        return offers == allowed ? name
+                                 : name + Str::Screen::OWNER_OFFER_VIA +
+                                       offerText::shortened(allowed, keep);
+    };
+    size_t keep = std::min(std::max(offerText::characters(offers),
+                                    offerText::characters(allowed)),
+                           offerText::LONGEST);
     const std::string name = offerText::clean(lockName);
     if (offerText::visible(glyphOf, name)) {
-        const std::string named = offerText::clean(from) + wants + " (\"" +
-                                  name + "\")" + emergency;
+        const std::string named =
+            who(keep) + wants + " (\"" + name + "\")" + emergency;
         if (fits(glyphOf, named)) return named;
     }
-    return naming(glyphOf, "", from, (wants + emergency).c_str());
+    // Both names get shorter together, the longer one first.
+    while (keep > 1 && !fits(glyphOf, who(keep) + wants + emergency)) keep--;
+    return who(keep) + wants + emergency;
 }
 
 }  // namespace ownerText

@@ -181,7 +181,7 @@ Only a build with owner control has any of this (`kOwnerControlEnabled` in `BleC
 
 | Step | Who | What happens |
 |------|-----|--------------|
-| `owner.claim` | The app, on a paired link | The box asks on its screen whether that app may control it. Only on an unlocked box with no session and no owner |
+| `owner.claim` | The app, on a paired link | The box asks on its screen whether that app may control it. Only on an unlocked box with no session and no owner, and not within a minute after somebody said No |
 | Allow | Someone at the box, with its button | The box makes 32 random bytes and hands them to the connection that asked, once |
 | `owner.confirm` | The app, signed with the new key | Only now is the key stored (NVS `owner/key`). A lost answer, another phone or two minutes without it leaves the box without an owner |
 | `owner.release`, or Settings > Remove Owner | The owner, or someone at the box | The key is erased. Only on an unlocked box with no session |
@@ -211,7 +211,7 @@ The owner offers a session with `owner.session`; the wearer accepts it on the bo
 
 - The first session wins and only the one who started it changes or ends it. While the box holds the owner's, the dashboard's word for the box is not applied, and the box tells the dashboard that another app uses it.
 - A session of the dashboard that has ended on the box, while the dashboard has not answered that yet, does not hold the owner up. The box sets it aside for the time of the owner's session and goes on with it afterwards: it reports the end again and still refuses that session.
-- The offer says whether the wearer has emergency unlock, and the wearer sees that before accepting. Without it a session has an end at most seven days ahead. During the session the owner can only switch it on.
-- Every time is a duration, never a date: the box may have no clock that was ever set. A box that lost all power starts the stored duration again and says in the status that it lost its clock.
+- The offer says whether the wearer has emergency unlock, and which app it is from, and the wearer sees that before accepting: Accept counts once the page has been on the screen for a second. Without it a session has an end at most seven days ahead. During the session the owner can only switch it on.
+- Every time is a duration, never a date: the box may have no clock that was ever set. The box writes down how much is left: with every change of the end, at every start, every ten minutes while it is awake, before deep sleep and every four hours in it. A box that has lost all power goes on with that, says on the locked page and in the status that it lost its clock, and has the real end back as soon as it has the time. What was used of a break counts on, and so does the wait for the next one.
 - When the time is up the box shows Ready to unlock, the status says `ready`, and the wearer opens the box with a press. A hidden timer ends the same way: nothing on the box or in the status tells its end before that.
 - `owner.status` says how the last session ended (declined, timeout, timer, owner, emergency), so an app that was away knows.

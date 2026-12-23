@@ -129,6 +129,9 @@ void load() {
         stored && preferences.getBytes(Keys::Owner::key, key, sizeof(key)) ==
                       sizeof(key);
     preferences.end();
+    // Nobody can open the box from afar any more, so the wearer has to be able
+    // to.
+    if (stored && !read) ownerSession::allowEmergencyUnlockLocked();
     xSemaphoreGive(preferencesMutex);
 
     std::lock_guard<std::mutex> lock(ownerMutex);
@@ -251,8 +254,13 @@ Result ask(JsonObjectConst args, const bleUpdate::BoxState& box) {
     {
         std::lock_guard<std::mutex> lock(ownerMutex);
         if (verdict != ownerPolicy::Verdict::allowed) return refusal(verdict);
+        const std::uint32_t nowMs = millis();
+        if (claim.pausing(nowMs)) {
+            return Result::failure(
+                "busy", "Someone has just said no; ask again in a minute");
+        }
         if (!claim.ask(radBleServer.currentRequestConnection(), app.c_str(),
-                       millis())) {
+                       nowMs)) {
             return Result::failure("busy", "Another app is asking");
         }
     }

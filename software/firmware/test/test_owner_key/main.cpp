@@ -11,6 +11,10 @@
 #include <sstream>
 #include <string>
 
+// The library's own parser: this environment has its sources, but does not
+// build it (lib_ignore in platformio.ini).
+#include "../../.pio/libdeps/test/RadBLE/src/RadBleRequest.h"
+
 using namespace lockbox::owner;
 using lockbox::security::base64UrlDecode;
 
@@ -119,6 +123,7 @@ void test_limits_and_labels_match_the_protocol() {
     TEST_ASSERT_EQUAL(limits["signatureTailBytes"].as<int>(),
                       kSignatureTailBytes);
     TEST_ASSERT_EQUAL(limits["claimTimeoutMs"].as<int>(), Claim::kAnswerMs);
+    TEST_ASSERT_EQUAL(limits["claimPauseMs"].as<int>(), Claim::kPauseMs);
     TEST_ASSERT_EQUAL(limits["challengeTtlMs"].as<int>(),
                       Challenges::kLifetimeMs);
     TEST_ASSERT_EQUAL(limits["challengeTtlMs"].as<int>(), Claim::kConfirmMs);
@@ -262,6 +267,38 @@ void test_only_a_signature_at_the_very_end_counts() {
     TEST_ASSERT_TRUE(check(plain + message) == CommandCheck::BAD_SIGNATURE);
     TEST_ASSERT_TRUE(challenges.check(keys, {kPhone, 14, true, nullptr, 0}, 0) ==
                      CommandCheck::UNSIGNED);
+}
+
+// A signature stands for one request. A message with two of them runs neither,
+// also when the signature covers both.
+void test_a_signature_over_two_requests_runs_neither() {
+    const Keys keys = testKeys();
+    const std::string challenge = protocol["vectors"]["challenge"];
+    const std::string first =
+        R"({"v":1,"id":60,"op":"session.apply","path":"owner.session","lease":7,)"
+        R"("args":{"action":"unlock",)"
+        R"("sessionId":"5f0f1c1e-0000-4000-8000-000000000001"}})";
+    const std::string second =
+        R"({"v":1,"id":51,"op":"control.acquire","path":"","args":{"ttlMs":30000})";
+    for (const char* between : {".", "", " "}) {
+        const std::string message =
+            signedCommand(keys, first + between + second);
+        TEST_ASSERT_TRUE(message.size() <= kMaxMessageBytes);
+
+        JsonDocument document;
+        const radble::RequestCheck request = radble::parseRequestEnvelope(
+            document, reinterpret_cast<const std::uint8_t*>(message.data()),
+            message.size(), nullptr, false, false, 1, 1);
+        Challenges challenges;
+        issueTestChallenge(challenges, kPhone, 0);
+        const bool runs =
+            request.ok &&
+            challenges.check(keys,
+                             commandFrom(message, request.id, kPhone,
+                                         request.spelledOut),
+                             0) == CommandCheck::ACCEPTED;
+        TEST_ASSERT_FALSE_MESSAGE(runs, document["op"] | "");
+    }
 }
 
 void test_the_client_writes_id_operation_and_path() {
@@ -513,9 +550,61 @@ void test_one_question_at_a_time() {
     TEST_ASSERT_FALSE(claim.allow(key, readMs));
     TEST_ASSERT_FALSE(claim.refuse(readMs));
 
-    // Once it is answered, anyone may ask.
-    TEST_ASSERT_TRUE(claim.ask(kOther, "Second", 7));
+    // Once the pause after the no is over, anyone may ask.
+    TEST_ASSERT_TRUE(claim.ask(kOther, "Second", readMs + Claim::kPauseMs));
     TEST_ASSERT_EQUAL_STRING("Second", claim.name());
+}
+
+// Someone who says no is left alone for a while, whatever the app does.
+void test_after_a_no_the_box_does_not_ask_for_a_minute() {
+    std::uint8_t key[kKeyBytes];
+    testKey(key);
+    // Across the rollover of the clock too.
+    for (const std::uint32_t start : {std::uint32_t(0), 0xFFFFFF00u}) {
+        // A yes that is taken back is a no as well.
+        for (const bool saidYes : {false, true}) {
+            Claim claim;
+            TEST_ASSERT_FALSE(claim.pausing(start));
+            TEST_ASSERT_TRUE(claim.ask(kPhone, "App", start));
+            const std::uint32_t readMs = show(claim, start);
+            if (saidYes) TEST_ASSERT_TRUE(claim.allow(key, readMs));
+            TEST_ASSERT_FALSE(claim.pausing(readMs));
+            TEST_ASSERT_TRUE(claim.refuse(readMs));
+
+            const std::uint32_t last = readMs + Claim::kPauseMs - 1;
+            for (const std::uint32_t nowMs : {readMs, last}) {
+                TEST_ASSERT_TRUE(claim.pausing(nowMs));
+                TEST_ASSERT_FALSE(claim.ask(kPhone, "App", nowMs));
+                TEST_ASSERT_FALSE(claim.ask(kOther, "Other", nowMs));
+                TEST_ASSERT_TRUE(claim.state() == Claim::State::REFUSED);
+            }
+            // The phone leaves and comes back under a new number.
+            claim.drop(kPhone);
+            claim.clear();
+            claim.ownerChanged();
+            claim.expire(last);
+            TEST_ASSERT_TRUE(claim.pausing(last));
+            TEST_ASSERT_FALSE(claim.ask(kOther, "App", last));
+
+            TEST_ASSERT_FALSE(claim.pausing(last + 1));
+            TEST_ASSERT_TRUE(claim.ask(kOther, "App", last + 1));
+            TEST_ASSERT_TRUE(claim.state() == Claim::State::WAITING);
+            // A new question starts afresh: nobody has said no to it.
+            TEST_ASSERT_FALSE(claim.pausing(last + 1));
+        }
+    }
+}
+
+// Nobody saw the question, or the phone left: that is no answer.
+void test_only_a_no_makes_the_next_question_wait() {
+    Claim claim;
+    TEST_ASSERT_TRUE(claim.ask(kPhone, "App", 0));
+    claim.expire(Claim::kAnswerMs);
+    TEST_ASSERT_TRUE(claim.state() == Claim::State::EXPIRED);
+    TEST_ASSERT_FALSE(claim.refuse(Claim::kAnswerMs));
+    TEST_ASSERT_TRUE(claim.ask(kOther, "Other", Claim::kAnswerMs));
+    claim.drop(kOther);
+    TEST_ASSERT_TRUE(claim.ask(kPhone, "App", Claim::kAnswerMs));
 }
 
 // The question can come up under a finger that is already on its way down.
@@ -693,6 +782,7 @@ int main() {
     RUN_TEST(test_every_vector_is_accepted_once);
     RUN_TEST(test_a_changed_message_is_refused);
     RUN_TEST(test_only_a_signature_at_the_very_end_counts);
+    RUN_TEST(test_a_signature_over_two_requests_runs_neither);
     RUN_TEST(test_the_client_writes_id_operation_and_path);
     RUN_TEST(test_another_key_is_refused);
     RUN_TEST(test_a_status_never_passes_as_a_command);
@@ -703,6 +793,8 @@ int main() {
     RUN_TEST(test_only_sixteen_bytes_are_a_nonce);
     RUN_TEST(test_the_way_to_a_confirmed_key);
     RUN_TEST(test_one_question_at_a_time);
+    RUN_TEST(test_after_a_no_the_box_does_not_ask_for_a_minute);
+    RUN_TEST(test_only_a_no_makes_the_next_question_wait);
     RUN_TEST(test_a_question_is_read_before_it_is_answered);
     RUN_TEST(test_a_yes_can_be_taken_back_until_the_app_confirms);
     RUN_TEST(test_nothing_comes_between_the_confirm_and_the_flash);

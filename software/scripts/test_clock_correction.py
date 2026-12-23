@@ -32,6 +32,8 @@ using portMUX_TYPE = int;
 #define ESP_LOGW(tag, ...) (void)(tag)
 #define ESP_LOGE(tag, ...) (void)(tag)
 #define ESP_LOGD(tag, ...) (void)(tag)
+extern int64_t monotonicUs;
+inline uint32_t millis() { return uint32_t(monotonicUs / 1000); }
 '''
 
 FAKE_TIMER = r'''

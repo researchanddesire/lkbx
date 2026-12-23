@@ -73,6 +73,30 @@ class TheDashboardsWord(unittest.TestCase):
                     self.assertLess(held, body.index(change), name)
 
 
+    def test_a_clear_that_could_not_be_done_opens_nothing(self):
+        """Without the settings nobody has looked whose session it is. So the
+        box stays as it is and asks the dashboard again."""
+        clear = block(read("utils/syncState.h"),
+                      "static SyncResult clearState(")
+        self.assertIn(
+            "return SyncResult::FAILED;",
+            block(clear, "if (xSemaphoreTake(preferencesMutex"))
+        sync = block(read("services/helpers/initMQTT.h"),
+                     "if (message.type == MessageType::SYNC)")
+        self.assertIn("const SyncResult cleared = clearState();", sync)
+        failed = block(sync, "if (cleared == SyncResult::FAILED)")
+        self.assertIn("confirmServerClear();", failed)
+        self.assertNotIn("process_event", failed)
+        self.assertIn("Unlock{}",
+                      block(sync, "if (cleared == SyncResult::UNLOCKED &&"))
+        answer = block(read("utils/syncState.h"),
+                       "static SyncResult applySessionResponse(")
+        self.assertRegex(
+            answer,
+            r"const SyncResult result = clearState\(\);\s*"
+            r"if \(outcome && result == SyncResult::UNLOCKED\)")
+
+
 class TheReports(unittest.TestCase):
     def test_a_report_never_names_the_owners_session(self):
         """The dashboard does not know it, and an empty id would stand for the
@@ -106,16 +130,30 @@ class TheOffer(unittest.TestCase):
         self.assertEqual(
             re.findall(r'"acceptLock"_s \+ buttonPress\[(\w+)\]', table),
             ["acceptShownOffer"])
-        self.assertIn("return o.offerShown && acceptOfferedLockSession();",
-                      block(table, "auto acceptShownOffer ="))
+        self.assertRegex(
+            block(table, "auto acceptShownOffer ="),
+            r"return offerReadable\(o\.offerShownMs, millis\(\)\) &&\s*"
+            r"acceptOfferedLockSession\(\);")
         page = block(read("state/LKBX.BasicPages.cpp"),
                      "void LKBX::drawAcceptLock(")
-        self.assertIn("offerShown = drawNotice(", block(page, "if (byOwner)"))
+        self.assertRegex(
+            block(page, "if (byOwner)"),
+            r"const bool shown = drawNotice\([^;]*;\s*"
+            r"offerShownMs = offerShownAt\(shown, millis\(\)\);")
         # Drawn again until it is.
         self.assertIn(
-            '!(sm->is("acceptLock"_s) && offerShown)',
+            '!(sm->is("acceptLock"_s) && offerShownMs != 0)',
             block(read("state/LKBX.acceptLock.cpp"),
                   "void LKBX::checkOfferedLock("))
+
+    def test_an_offer_waits_until_it_can_have_been_read(self):
+        """The page can come up under a finger that is already on its way down,
+        and it may be about a week without emergency unlock. The question of a
+        new owner takes a yes only after a second on the screen for the same
+        reason (Claim::kReadMs, lib/LockboxSecurity/src/OwnerClaim.h). An offer
+        that replaces another one has to be read again too."""
+        rule = block(read("state/LKBX.h"), "auto acceptShownOffer =")
+        self.assertRegex(rule, r"kReadMs|[sS]hownMs|[rR]eadable|millis\(\)")
 
     def test_the_owners_offer_has_its_own_way_to_be_accepted(self):
         body = block(read("state/Actions.h"), "auto acceptOfferedLockSession =")
@@ -153,6 +191,13 @@ class TheStart(unittest.TestCase):
         checked = body.index("ownerSession::checkAtStart()")
         self.assertLess(body.index("boxOwner::load()"), checked)
         self.assertLess(checked, body.index("initNimble("))
+
+    def test_an_owner_key_that_is_gone_leaves_the_wearer_a_way_out(self):
+        """No app can sign for such a box, so nobody can open it from afar."""
+        body = block(read("services/owner.cpp"), "void load(")
+        self.assertIn(
+            "if (stored && !read) ownerSession::allowEmergencyUnlockLocked();",
+            body)
 
 
 if __name__ == "__main__":

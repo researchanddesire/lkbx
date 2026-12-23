@@ -21,7 +21,7 @@ void LKBX::checkOfferedLock() {
     // Retry when the state machine reaches a screen that handles offers, and
     // when the display was too busy for the page.
     if (!id.isEmpty() && savedState == Str::Protocol::PENDING &&
-        !(sm->is("acceptLock"_s) && offerShown)) {
+        !(sm->is("acceptLock"_s) && offerShownMs != 0)) {
         // The dashboard's offer (services/eventLog), or the owner's.
         eventLog::SourceScope offerSource(byOwner
                                               ? eventLog::EventSource::bluetooth

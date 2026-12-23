@@ -187,8 +187,9 @@ class LKBX {
     std::mutex pairingPollStart;
     MissingTask pairingWatch;
     void checkOfferedLock();
-    // Whether the page of the offer made it onto the screen (drawAcceptLock).
-    std::atomic<bool> offerShown{false};
+    // When the page of the offer made it onto the screen (drawAcceptLock,
+    // utils/offeredLock.h).
+    std::atomic<uint32_t> offerShownMs{0};
     void repeatDecisionReport(const char *state, const String &sessionId);
     uint32_t offerStartedMs = 0;
     String offerSessionId;
@@ -534,7 +535,8 @@ class LKBX {
                 o.drawAcceptLock();
             };
             auto acceptShownOffer = [](LKBX &o) {
-                return o.offerShown && acceptOfferedLockSession();
+                return offerReadable(o.offerShownMs, millis()) &&
+                       acceptOfferedLockSession();
             };
             auto declineLockAction = [](LKBX &o) {
                 const String id = declineOfferedLockSession();

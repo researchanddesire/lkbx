@@ -13,6 +13,7 @@ STORE_TEST = r'''
 #include <cassert>
 #include <cstring>
 #include <ctime>
+#include <random>
 #include <string>
 
 #include "Arduino.h"
@@ -42,11 +43,19 @@ time_t lockboxTime(time_t* out) {
 
 namespace {
 constexpr int64_t kSecond = 1000, kMinute = 60 * kSecond, kHour = 60 * kMinute;
+constexpr int64_t kDay = 24 * kHour;
 constexpr int64_t kNow = 1797950000000;  // December 2026
 
 // --- The box around the service ---
 
 void pass(int64_t ms) { wallMs += ms; monotonicUs += ms * 1000; }
+// The same for a box that is awake: its activity log task runs all the time.
+void run(int64_t ms) {
+  for (; ms > 0; ms -= kMinute) {
+    pass(ms < kMinute ? ms : kMinute);
+    serviceTime();
+  }
+}
 
 // The box starts. A clock of 0 is a full loss of power; otherwise the clock
 // went on (a restart, or a wake from deep sleep).
@@ -589,49 +598,76 @@ void removingTheOwner() {
 }
 
 // A full loss of power, without Wi-Fi: the box cannot know how long it was
-// off. The stored duration starts again, and the status says so.
+// off. It goes on with the time that was left when it last wrote it down, ten
+// minutes ago at most, and the status says so.
 void theClockIsLost() {
   newBox(kNow);
-  Request request = offer("s-1", 5 * 24 * kHour);
-  assert(send(request) == Verdict::GO && accept());
-  lockConfirmed();
+  lockFor(5 * kDay);
   const uint64_t end = read().lockEnd;
-  pass(2 * 24 * kHour);
+  run(2 * kDay);
+  int64_t before = left();
 
   start(0);
-  assert(holds() && read().clockLost);
-  assert(left() == 5 * 24 * kHour);
+  assert(holds() && read().clockLost && missesClockLocked());
+  assert(left() >= before && left() <= before + 10 * kMinute);
   // A restart in between keeps the clock and the time.
+  before = left();
   pass(kHour);
   start(wallMs);
-  assert(left() == 5 * 24 * kHour - kHour - 4 * kSecond);
+  assert(left() == before - kHour - 4 * kSecond);
 
   // The dashboard's time brings the real end back.
-  setClock(kNow + 3 * 24 * kHour);
-  assert(read().lockEnd == end && !read().clockLost);
+  setClock(kNow + 3 * kDay);
+  assert(read().lockEnd == end && !read().clockLost && !missesClockLocked());
   assert(number(Keys::Session::keptEnd) == 0);
 
   // It can be over by then.
+  before = left();
   start(0);
-  assert(left() == 5 * 24 * kHour);
-  setClock(kNow + 9 * 24 * kHour);
+  assert(left() == before);
+  setClock(kNow + 9 * kDay);
   assert(read().lockEnd == end && stateOf(read(), wallMs) == State::READY);
 
-  // Twice without power.
-  start(0);
-  pass(kHour);
-  start(0);
-  assert(left() == 5 * 24 * kHour && read().clockLost);
-  setClock(kNow + 3 * 24 * kHour);
-  assert(read().lockEnd == end);
+  // Again and again without power: no time comes back.
+  newBox(kNow);
+  lockFor(5 * kDay);
+  before = left();
+  for (int losses = 0; losses < 20; losses++) {
+    run(3 * kHour);
+    start(0);
+    assert(read().clockLost);
+    assert(left() <= before - 3 * kHour + 10 * kMinute);
+    before = left();
+  }
+  assert(before <= 5 * kDay - 20 * (3 * kHour - 10 * kMinute));
+  setClock(kNow + 3 * kDay);
+  assert(left() == 2 * kDay + 4 * kSecond);
 
-  // The owner sets the time while the clock is lost: that counts, and what
-  // was before does not come back.
+  // The owner sets the time while the clock is lost: that counts, also after
+  // the next loss, and what was before does not come back.
+  for (const int64_t set : {kHour, 6 * kDay}) {
+    start(0);
+    assert(send(setTime(set)) == Verdict::GO);
+    assert(!read().clockLost && !missesClockLocked() && left() == set);
+    run(20 * kMinute);
+    before = left();
+    start(0);
+    assert(read().clockLost && left() >= before);
+    assert(left() <= before + 10 * kMinute);
+    before = left();
+    setClock(kNow + 3 * kDay);
+    assert(left() == before - kSecond);
+  }
+
+  // Without a note nothing says what was left: the whole duration then.
+  newBox(kNow);
+  lockFor(5 * kDay);
+  run(2 * kDay);
+  preferences.begin(Keys::session);
+  preferences.remove(Keys::Session::timeLeft);
+  preferences.end();
   start(0);
-  assert(send(setTime(kHour)) == Verdict::GO);
-  assert(!read().clockLost && left() == kHour);
-  setClock(kNow + 3 * 24 * kHour);
-  assert(left() == kHour - kSecond);
+  assert(left() == 5 * kDay && number(Keys::Session::timeLeft) == 5 * kDay);
 }
 
 // A box that has never been online counts from 1970.
@@ -640,17 +676,185 @@ void theClockWasNeverSet() {
   pass(kMinute);
   lockFor(3 * kHour);
   assert(left() == 3 * kHour && !read().clockLost);
-  pass(kHour);
+  run(kHour);
   start(wallMs);
-  assert(left() == 2 * kHour - 4 * kSecond && !read().clockLost);
+  const int64_t rest = left();
+  assert(rest == 2 * kHour - 4 * kSecond && !read().clockLost);
   // Off and on: no real end is known.
   start(0);
-  assert(left() == 3 * kHour && read().clockLost);
+  assert(left() == rest && read().clockLost && !missesClockLocked());
   assert(number(Keys::Session::keptEnd) == 0);
   pass(kHour);
   const int64_t before = left();
   setClock(kNow);
   assert(left() == before - kSecond);
+}
+
+// The break the box is on is not over sooner or later for it, and a wait for
+// the next one goes on.
+void theClockIsLostAroundABreak() {
+  Request request = offer("s-1", 5 * kDay);
+  request.breakEnabled = true;
+  request.breakMax = 30 * kMinute;
+  request.breakRegularity = 12 * kHour;
+  const auto used = [] {
+    return number(Keys::Session::breakUsed) +
+           number(Keys::Session::breakLast) -
+           number(Keys::Session::breakStart);
+  };
+
+  newBox(kNow);
+  assert(send(request) == Verdict::GO && accept());
+  lockConfirmed();
+  run(5 * kHour);
+  start(0);
+  // The wait counts from the start of the lock.
+  int64_t wait = number(Keys::Session::breakFrom) - wallMs;
+  assert(wait >= 7 * kHour - kMinute && wait <= 7 * kHour + 10 * kMinute);
+
+  run(wait);
+  assert(send(command(Action::BREAK, "s-1")) == Verdict::GO);
+  // LKBX::startBreakTimer, and what the break page writes while it is up.
+  setFlag(Keys::base, Keys::Base::lockHeld, false);
+  setFlag(Keys::session, Keys::Session::isActiveBreak, true);
+  setNumber(Keys::Session::breakStart, wallMs);
+  for (int losses = 1; losses <= 3; losses++) {
+    for (int stamps = 0; stamps < 60; stamps++) {
+      pass(5 * kSecond);
+      setNumber(Keys::Session::breakLast, wallMs);
+    }
+    start(0);
+    assert(read().onBreak && used() == static_cast<uint64_t>(losses * 5 * kMinute));
+  }
+  // Asleep nobody stamps the break: the box does when it wakes for the note.
+  pass(10 * kMinute);
+  assert(noteTime());
+  start(0);
+  assert(used() == static_cast<uint64_t>(25 * kMinute));
+  // The time comes back: a break on two clocks is still the same break.
+  setClock(kNow + kDay);
+  assert(used() == static_cast<uint64_t>(25 * kMinute));
+  assert(number(Keys::Session::breakStart) >= ownerSession::kSetClockFromMs);
+
+  // The break ends some minutes after the last note, and the clock is lost
+  // before the next one: the wait is never longer than the owner said.
+  pass(9 * kMinute);
+  setFlag(Keys::session, Keys::Session::isActiveBreak, false);
+  setNumber(Keys::Session::breakStart, 0);
+  setNumber(Keys::Session::breakLast, wallMs);
+  start(0);
+  wait = number(Keys::Session::breakFrom) - wallMs;
+  assert(wait >= 12 * kHour - 10 * kMinute && wait <= 12 * kHour);
+}
+
+// Everything a box can go through, in any order. It never opens before the
+// real end, and a wearer who leaves it alone is never held longer than for
+// the owner's time and ten minutes for every loss of power (four hours for a
+// box in deep sleep). When it has the time again it has the real end again.
+void anythingInAnyOrder() {
+  for (unsigned seed = 0; seed < 400; seed++) {
+    std::mt19937 dice(seed);
+    const auto below = [&dice](int64_t n) {
+      return static_cast<int64_t>(dice() % static_cast<uint64_t>(n));
+    };
+    int64_t real = kNow + below(kDay);  // the time out there
+    const bool online = below(4) != 0;  // before the lock
+    newBox(online ? real : 0);
+    real += 4 * kSecond;
+    const int64_t duration = kHour + below(6 * kDay);
+    lockFor(duration);
+    int64_t realEnd = real + duration;
+    int64_t mostLeft = duration;        // while the box has power
+    bool endIsReal = online;            // the box had it on a real date
+    uint64_t knownEnd = read().lockEnd;
+    bool clockLost = false;
+
+    const auto fail = [&](const char* what) {
+      std::fprintf(stderr, "seed %u: %s (left %lld, at most %lld)\n", seed,
+                   what, static_cast<long long>(left()),
+                   static_cast<long long>(mostLeft));
+      assert(false);
+    };
+    const auto check = [&] {
+      if (!holds() || !flag(Keys::base, Keys::Base::isLocked))
+        fail("lost its lock");
+      if (timeIsUp(read().lockEnd, wallMs) && real < realEnd - 5 * kSecond)
+        fail("opens early");
+      if (left() > (mostLeft > 0 ? mostLeft : 0) + 5 * kSecond &&
+          !(isWallClockSet() && endIsReal && read().lockEnd == knownEnd))
+        fail("holds too long");
+      if (missesClockLocked() && !clockLost)
+        fail("waits for a time that it has");
+    };
+    const auto powerCut = [&](int64_t unnoted) {
+      real += below(3) == 0 ? below(2 * kDay) : below(kHour);
+      start(0);
+      real += 4 * kSecond;
+      mostLeft += unnoted;
+      clockLost = true;
+    };
+    for (int step = 0; step < 40; step++) {
+      const int64_t minutes = 1 + below(below(3) == 0 ? 600 : 30);
+      switch (below(6)) {
+        case 0:  // awake
+          run(minutes * kMinute);
+          real += minutes * kMinute;
+          mostLeft -= minutes * kMinute;
+          break;
+        case 1:  // deep sleep, four hours at most
+          real += (minutes % 240) * kMinute;
+          mostLeft -= (minutes % 240) * kMinute;
+          pass((minutes % 240) * kMinute);
+          if (below(3) == 0) {
+            powerCut((minutes % 240) * kMinute + 10 * kMinute);
+          } else {
+            start(wallMs);
+            real += 4 * kSecond;
+          }
+          break;
+        case 2:
+          powerCut(10 * kMinute);
+          break;
+        case 3: {  // power goes again during the start, at any write
+          real += below(kHour);
+          resetClockCorrectionForTest();
+          wallMs = 4 * kSecond;
+          monotonicUs = 4 * kSecond * 1000;
+          preferences.writesLeft = static_cast<int>(below(12));
+          try {
+            checkAtStart();
+          } catch (const Preferences::PowerLoss&) {
+          }
+          powerCut(10 * kMinute);
+          break;
+        }
+        case 4:  // online for a moment
+          setClock(real + kSecond);
+          real += kSecond;
+          clockLost = false;
+          if (endIsReal) {
+            if (read().lockEnd != knownEnd) fail("another end");
+          } else {
+            knownEnd = read().lockEnd;
+            realEnd = static_cast<int64_t>(knownEnd);
+            endIsReal = true;
+          }
+          if (left() > 0 || mostLeft > 0) mostLeft = left();
+          break;
+        case 5: {  // the owner sets the time
+          const int64_t time = kMinute + below(6 * kDay);
+          if (send(setTime(time)) != Verdict::GO) fail("refuses the time");
+          realEnd = real + time;
+          mostLeft = time;
+          endIsReal = isWallClockSet();
+          knownEnd = read().lockEnd;
+          clockLost = false;
+          break;
+        }
+      }
+      check();
+    }
+  }
 }
 
 // The clock moves while the box is on: the time left does not change.
@@ -714,12 +918,71 @@ void busyPreferences() {
   assert(send(setTime(kHour)) == Verdict::NOT_STORED);
   preferences.failWrite = false;
   assert(left() == 3 * kHour);
+
+  // What is left could not be written down: that is not forgotten.
+  pass(kMinute);
+  assert(noteTime());
+  const uint64_t noted = number(Keys::Session::timeLeft);
+  assert(noted == static_cast<uint64_t>(3 * kHour - kMinute));
+  pass(kMinute);
+  preferences.failWrite = true;
+  assert(!noteTime());
+  preferences.failWrite = false;
+  preferencesBusy = true;
+  assert(!noteTime());
+  preferencesBusy = false;
+  assert(number(Keys::Session::timeLeft) == noted);
+  assert(noteTime());
+  assert(number(Keys::Session::timeLeft) == noted - kMinute);
+  // It is tried again within seconds, not after ten minutes.
+  pass(10 * kMinute);
+  preferences.failWrite = true;
+  serviceTime();
+  preferences.failWrite = false;
+  pass(5 * kSecond);
+  serviceTime();
+  assert(number(Keys::Session::timeLeft) == static_cast<uint64_t>(left()));
+}
+
+// A box whose key cannot be read obeys nobody from afar.
+void aLostKeyLeavesTheWearerAWayOut() {
+  newBox(kNow);
+  allowEmergencyUnlockLocked();
+  assert(!sessionStored());
+  lockFor(3 * kHour);
+  assert(!read().emergencyUnlock);
+  allowEmergencyUnlockLocked();
+  assert(read().emergencyUnlock && holds());
+
+  // Nobody else's session is changed.
+  newBox(kNow);
+  setText(Keys::session, Keys::Session::sessionId, "theirs");
+  setText(Keys::session, Keys::Session::lockState, "locked");
+  setFlag(Keys::session, Keys::Session::isEUnlock, false);
+  setFlag(Keys::base, Keys::Base::isLocked, true);
+  allowEmergencyUnlockLocked();
+  assert(!read().emergencyUnlock);
+}
+
+// As the break page leaves them in flash.
+void tenMinutesOfABreak() {
+  setFlag(Keys::base, Keys::Base::lockHeld, false);
+  setFlag(Keys::session, Keys::Session::isActiveBreak, true);
+  setNumber(Keys::Session::breakStart, wallMs);
+  pass(10 * kMinute);
+  setNumber(Keys::Session::breakLast, wallMs);
 }
 
 // Power goes at every single write of a session, with and without the clock.
 // Whatever is left in flash, the box starts as something it can go on from.
 void powerGoesAtAnyWrite() {
-  struct Step { const char* name; void (*before)(); void (*run)(); };
+  // What is left of the lock afterwards is never less than `least`.
+  struct Step {
+    const char* name;
+    void (*before)();
+    void (*run)();
+    int64_t least = 2 * kHour - kMinute;
+  };
   static const Step steps[] = {
       {"offer", [] {}, [] { send(offer()); }},
       {"offer after a session of the dashboard's",
@@ -741,7 +1004,9 @@ void powerGoesAtAnyWrite() {
       {"decline", [] { send(offer()); }, [] { end(End::DECLINED); tidy(); }},
       {"remove the owner", [] { send(offer()); }, [] { dropLocked(); }},
       {"longer", [] { lockFor(3 * kHour); }, [] { send(setTime(9 * kHour)); }},
-      {"shorter", [] { lockFor(3 * kHour); }, [] { send(setTime(kHour)); }},
+      {"shorter", [] { lockFor(3 * kHour); }, [] { send(setTime(kHour)); },
+       -kMinute},
+      {"note", [] { lockFor(3 * kHour); pass(kMinute); }, [] { noteTime(); }},
       {"unlock", [] { lockFor(3 * kHour); },
        [] {
          send(command(Action::UNLOCK, "s-1"), true);
@@ -752,13 +1017,23 @@ void powerGoesAtAnyWrite() {
       {"emergency", [] { lockFor(3 * kHour); },
        [] { endLocked(End::EMERGENCY); motorOpens(); paddleOpened(); tidy(); }},
       {"the clock is lost", [] { lockFor(3 * kHour); },
-       [] { wallMs = 0; checkAtStart(); }},
+       [] { wallMs = 4 * kSecond; checkAtStart(); }},
+      {"the clock is lost again",
+       [] { lockFor(3 * kHour); start(0); run(20 * kMinute); },
+       [] { wallMs = 4 * kSecond; checkAtStart(); }},
+      {"the clock is lost during a break",
+       [] { lockFor(3 * kHour); tenMinutesOfABreak(); },
+       [] { wallMs = 4 * kSecond; checkAtStart(); }, kHour},
       {"the clock comes back",
        [] { lockFor(3 * kHour); start(0); },
        [] { setClock(kNow + kHour); }},
+      {"the clock comes back during a break",
+       [] { lockFor(3 * kHour); tenMinutesOfABreak(); start(0); },
+       [] { setClock(kNow + kHour); }, kHour},
   };
   for (const Step& step : steps) {
     for (const int64_t clock : {kNow + kHour, int64_t(0)}) {
+      int forgotten = 0;
       for (int writes = 0;; ++writes) {
         newBox(kNow);
         step.before();
@@ -785,6 +1060,21 @@ void powerGoesAtAnyWrite() {
           complain(holds() && same(box.id, "s-1"));
           complain(box.lockEnd != 0 && left() <= 9 * kHour);
           complain(left() <= static_cast<int64_t>(box.duration));
+          complain(left() >= step.least);
+          // All of these locks began with the time set.
+          complain(clock != 0 || box.clockLost);
+          complain(number(Keys::Session::timeLeft) ==
+                   static_cast<uint64_t>(left() > 0 ? left() : 1));
+          // Ten minutes of the break are used, also without the clock. A
+          // power cut can forget them at one write, and never adds to them.
+          if (box.onBreak && clock == 0) {
+            const uint64_t used = number(Keys::Session::breakUsed) +
+                                  number(Keys::Session::breakLast) -
+                                  number(Keys::Session::breakStart);
+            if (used == 0) ++forgotten;
+            complain(used == static_cast<uint64_t>(10 * kMinute) ||
+                     (used == 0 && forgotten == 1));
+          }
           complain(send(command(Action::UNLOCK, "s-1"), true) == Verdict::GO);
         } else if (holds()) {
           // An open box holds an offer or nothing.
@@ -863,9 +1153,12 @@ int main() {
   theDashboardsEndedSessionWaits();
   removingTheOwner();
   theClockIsLost();
+  theClockIsLostAroundABreak();
   theClockWasNeverSet();
+  anythingInAnyOrder();
   theClockIsCorrected();
   busyPreferences();
+  aLostKeyLeavesTheWearerAWayOut();
   powerGoesAtAnyWrite();
   powerGoesWhileTheOfferBesideALockEnds();
 }

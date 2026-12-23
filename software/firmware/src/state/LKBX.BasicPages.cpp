@@ -343,6 +343,7 @@ void LKBX::drawBreakEndRequest(const String& requestedBy) {
 void LKBX::drawAcceptLock() {
     String name;
     String requestedBy;
+    String app;
     bool byOwner = false;
     uint64_t duration = 0;
     bool timeShown = true;
@@ -355,6 +356,7 @@ void LKBX::drawAcceptLock() {
         if (lockbox::security::kOwnerControlEnabled &&
             preferences.isKey(Keys::Session::ownerApp)) {
             byOwner = true;
+            app = preferences.getStoredString(Keys::Session::ownerApp);
             duration = preferences.getULong64(Keys::Session::duration, 0);
             timeShown = preferences.getBool(Keys::Session::isTimeDisp, true);
             emergencyUnlock = preferences.getBool(Keys::Session::isEUnlock,
@@ -367,13 +369,14 @@ void LKBX::drawAcceptLock() {
         // From the box's owner (services/ownerSession.h). It can switch
         // emergency unlock off, so nobody accepts it before this page is on
         // the screen (checkOfferedLock tries again).
-        offerShown = drawNotice(
+        const bool shown = drawNotice(
             Str::Screen::ACCEPT_LOCK_TITLE,
-            ownerText::offering(freeSans9Glyph, requestedBy.c_str(),
-                                name.c_str(), duration, timeShown,
-                                emergencyUnlock)
+            ownerText::offering(freeSans9Glyph, app.c_str(),
+                                requestedBy.c_str(), name.c_str(), duration,
+                                timeShown, emergencyUnlock)
                 .c_str(),
             {Str::Action::ACCEPT}, {Str::Action::DECLINE});
+        offerShownMs = offerShownAt(shown, millis());
         return;
     }
     const std::string description =
@@ -381,7 +384,7 @@ void LKBX::drawAcceptLock() {
     drawQRCode(Str::Screen::ACCEPT_LOCK_TITLE, description.c_str(),
                Str::Url::DOCS_QUICK_START, Str::Label::INFO,
                {Str::Action::ACCEPT}, {Str::Action::DECLINE});
-    offerShown = true;
+    offerShownMs = offerShownAt(true, millis());
 }
 
 void LKBX::drawVoteQR() {

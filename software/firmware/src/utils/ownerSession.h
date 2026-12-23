@@ -60,6 +60,20 @@ struct Request {
     char requestedBy[kNameBytes + 1] = "";
 };
 
+// 2000-01-01. A clock that was never set counts up from 1970.
+constexpr std::uint64_t kSetClockFromMs = 946684800000ULL;
+
+// Whether two times are from the same kind of clock. The end and the clock are
+// not for a moment when the box gets its time: the clock is at a real date
+// then, and the end still counts from 1970 until it has followed.
+inline bool sameClock(std::uint64_t a, std::uint64_t b) {
+    return (a >= kSetClockFromMs) == (b >= kSetClockFromMs);
+}
+
+inline bool timeIsUp(std::uint64_t lockEnd, std::uint64_t nowMs) {
+    return lockEnd <= nowMs && sameClock(lockEnd, nowMs);
+}
+
 // How the owner's last session ended. The numbers are stored with its id
 // (owner/lastSession), so they stay as they are.
 enum class End : std::uint8_t {
@@ -114,8 +128,8 @@ struct Stored {
     std::uint64_t lockEnd = 0;
     bool emergencyUnlock = true;
     bool timeDisplay = true;
-    // The box lost its clock during the session and started the stored
-    // duration again.
+    // The box lost its clock during the session and went on with the time that
+    // was left when it last wrote it down.
     bool clockLost = false;
 
     // The owner's last session that ended.
@@ -210,7 +224,8 @@ inline Verdict decide(const Request &request, const Stored &box,
                        : Verdict::GO;
         case Action::BREAK:
             if (box.onBreak) return Verdict::DONE;
-            return box.lockEnd <= now.ms ? Verdict::TIME_IS_UP : Verdict::GO;
+            return timeIsUp(box.lockEnd, now.ms) ? Verdict::TIME_IS_UP
+                                                 : Verdict::GO;
         case Action::BREAK_END:
             if (!box.onBreak) return Verdict::NOT_ON_BREAK;
             return box.breakEnding ? Verdict::DONE : Verdict::GO;
@@ -329,7 +344,7 @@ inline State stateOf(const Stored &box, std::uint64_t nowMs) {
     }
     if (box.phase == Phase::OFFERED) return State::OFFERED;
     if (box.onBreak) return State::BREAK;
-    return box.lockEnd <= nowMs ? State::READY : State::LOCKED;
+    return timeIsUp(box.lockEnd, nowMs) ? State::READY : State::LOCKED;
 }
 
 inline const char *stateText(State state) {
@@ -416,6 +431,14 @@ struct Times {
     std::uint64_t lockEnd = 0;
     std::uint64_t breakStart = 0;
     std::uint64_t breakLast = 0;
+    // What was left until lockEnd when the box last wrote it down
+    // (noteTimeLeft). No clock is needed to read it.
+    std::uint64_t timeLeft = 0;
+    // What the clock took with it: how much of the break the box is on was
+    // used before, and when the wait for the next break is over. The second
+    // stands in for breakLast, until the next break.
+    std::uint64_t breakUsed = 0;
+    std::uint64_t breakFrom = 0;
     // The start and end from before the clock was lost, for when the
     // dashboard's time comes back.
     std::uint64_t keptStart = 0;
@@ -423,48 +446,117 @@ struct Times {
     bool clockLost = false;
 };
 
-// 2000-01-01. A clock that was never set counts up from 1970.
-constexpr std::uint64_t kSetClockFromMs = 946684800000ULL;
+// How often the box writes down the time left while it is awake, and how soon
+// it tries again when that failed (services/ownerSession.h serviceTime). A box
+// in deep sleep wakes for it as well, less often (utils/timerSleep.h).
+constexpr std::uint32_t kNoteEveryMs = 10 * kMinuteMs;
+constexpr std::uint32_t kNoteAgainMs = 5 * kSecondMs;
 
-// Looked at once, when the box starts. The time left is never more than the
-// duration that was set last: when it is, the clock went back.
+// Called with every change of the end, at every start and every ten minutes.
+// Never 0, which would stand for a note that is missing. An end that has not
+// followed the clock yet says nothing, so the note stays as it is.
+inline void noteTimeLeft(Times &times, std::uint64_t nowMs) {
+    if (!sameClock(times.lockEnd, nowMs)) return;
+    times.timeLeft = times.lockEnd > nowMs ? times.lockEnd - nowMs : 1;
+}
+
+// A note that is missing or cannot be read counts as the whole duration, which
+// no session exceeds.
+inline std::uint64_t notedTimeLeft(const Times &times,
+                                   std::uint64_t durationMs) {
+    return times.timeLeft != 0 && times.timeLeft < durationMs ? times.timeLeft
+                                                              : durationMs;
+}
+
+// Looked at when the box starts: the time left is the smaller of what the clock
+// says and what the box last wrote down.
 //
-// That is a box that lost all power. Its clock is at 1970 and it does not know
-// how long it was off, so the time left cannot be told any more. Without Wi-Fi
-// nothing sets the clock again, and an end on a real date would never come. So
-// the box starts the stored duration again and the status says so. When the
-// time comes back, the kept end counts again (correctTimes).
+// More by the clock means that the clock went back. That is a box that lost all
+// power: its clock is at 1970, and an end on a real date would never come. It
+// does not know how long it was off, so it goes on with the time from the note,
+// and the status says so. A stamp from the future says the same, for a box that
+// lost power again before it got as far as a new note. When the time comes
+// back, the kept end counts again (correctTimes). A box that started again
+// before that was stored has the time, and an end from 1970: the kept end
+// counts then too, or the note.
+//
+// A break the box is on goes on with what was left of it, and so does the wait
+// for the next one, which is `breakEveryMs` from the start of the lock or the
+// end of the last break.
 //
 // True when the times changed and have to be stored.
 inline bool restartAfterClockLoss(Times &times, std::uint64_t durationMs,
-                                  std::uint64_t nowMs) {
-    if (times.lockEnd <= nowMs + durationMs) return false;
-    if (nowMs < kSetClockFromMs) {
-        if (times.lockEnd >= kSetClockFromMs) {
+                                  std::uint64_t nowMs,
+                                  std::uint64_t breakEveryMs = 0) {
+    const std::uint64_t left = notedTimeLeft(times, durationMs);
+    const bool tooFar = times.lockEnd > nowMs + left;
+    const bool neverSet = nowMs < kSetClockFromMs;
+    const bool realEnd = times.lockEnd >= kSetClockFromMs;
+    const bool fromTheFuture =
+        neverSet && (times.lockStart > nowMs || times.breakStart > nowMs ||
+                     times.breakLast > nowMs);
+    const bool timeIsBack = !neverSet && !realEnd;
+    if (!tooFar && !fromTheFuture && !timeIsBack) return false;
+    if (neverSet || timeIsBack) {
+        if (realEnd) times.keptEnd = times.lockEnd;
+        // A start that lost power half way has kept it already.
+        if (realEnd && times.lockStart >= kSetClockFromMs)
             times.keptStart = times.lockStart;
-            times.keptEnd = times.lockEnd;
+        if (times.breakStart != 0) {
+            // Stamped every few seconds of a break, so the difference is what
+            // was used of it. Two clocks say nothing: a start that lost power
+            // half way had written one of the two.
+            if (times.breakLast > times.breakStart &&
+                sameClock(times.breakLast, times.breakStart))
+                times.breakUsed += times.breakLast - times.breakStart;
+            times.breakStart = nowMs;
+            times.breakLast = nowMs;
+        } else {
+            const std::uint64_t from =
+                times.breakLast != 0   ? times.breakLast + breakEveryMs
+                : times.breakFrom != 0 ? times.breakFrom
+                                       : times.lockStart + breakEveryMs;
+            // The moment of the note, on the clock the end is from. A wait on
+            // another clock was carried over by a start that lost power half
+            // way.
+            const std::uint64_t noted =
+                !sameClock(from, times.lockEnd) ? nowMs
+                : times.lockEnd > left          ? times.lockEnd - left
+                                                : 0;
+            const std::uint64_t wait = from > noted ? from - noted : 0;
+            times.breakFrom =
+                nowMs + (wait < breakEveryMs ? wait : breakEveryMs);
+            times.breakLast = 0;
         }
         times.lockStart = nowMs;
-        // A break the box is on starts again as well, and so does the wait
-        // for the next one after a break that has ended.
-        if (times.breakStart != 0) times.breakStart = nowMs;
-        if (times.breakLast != 0) times.breakLast = nowMs;
-        times.clockLost = true;
+        times.clockLost = neverSet;
     }
-    times.lockEnd = nowMs + durationMs;
+    if (timeIsBack && times.keptEnd != 0) {
+        times.lockStart = times.keptStart;
+        times.lockEnd = times.keptEnd;
+        times.keptStart = 0;
+        times.keptEnd = 0;
+    } else if (tooFar || timeIsBack) {
+        times.lockEnd = nowMs + left;
+    }
     return true;
 }
 
 // The clock was set and jumped by `jumpMs`. A time moves with it when it was
 // taken from a clock that was never set, or in this run of the box
 // (`madeInThisRun`); a real date from before is right as it is
-// (utils/clockCorrection.h has the same rule for a local timer).
+// (utils/clockCorrection.h has the same rule for a local timer). A real date
+// that meets the jump from a clock that was never set has made it already:
+// flash took only some of the times when they were moved the first time.
 //
 // True when the times changed and have to be stored.
 inline bool correctTimes(Times &times, std::int64_t jumpMs,
                          bool madeInThisRun) {
+    const bool fromNeverSet =
+        jumpMs >= static_cast<std::int64_t>(kSetClockFromMs);
     const auto moved = [&](std::uint64_t time) -> std::uint64_t {
-        if (time == 0 || (!madeInThisRun && time >= kSetClockFromMs))
+        if (time == 0 || (time >= kSetClockFromMs &&
+                          (!madeInThisRun || fromNeverSet)))
             return time;
         const std::int64_t result = static_cast<std::int64_t>(time) + jumpMs;
         return result > 0 ? static_cast<std::uint64_t>(result) : 1;
@@ -472,6 +564,7 @@ inline bool correctTimes(Times &times, std::int64_t jumpMs,
     const Times before = times;
     times.breakStart = moved(times.breakStart);
     times.breakLast = moved(times.breakLast);
+    times.breakFrom = moved(times.breakFrom);
     if (times.keptEnd != 0) {
         times.lockStart = times.keptStart;
         times.lockEnd = times.keptEnd;
@@ -485,7 +578,8 @@ inline bool correctTimes(Times &times, std::int64_t jumpMs,
     return times.lockStart != before.lockStart ||
            times.lockEnd != before.lockEnd ||
            times.breakStart != before.breakStart ||
-           times.breakLast != before.breakLast;
+           times.breakLast != before.breakLast ||
+           times.breakFrom != before.breakFrom;
 }
 
 // The owner sets the time left to `durationMs`, which has passed parse(). That
@@ -493,6 +587,7 @@ inline bool correctTimes(Times &times, std::int64_t jumpMs,
 inline void setTimeLeft(Times &times, std::uint64_t durationMs,
                         std::uint64_t nowMs) {
     times.lockEnd = nowMs + durationMs;
+    times.timeLeft = durationMs;
     times.keptStart = 0;
     times.keptEnd = 0;
     times.clockLost = false;

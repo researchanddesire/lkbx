@@ -482,13 +482,13 @@ static void writeCountdownBand(GFXcanvas1 &canvas,
         canvas.getTextBounds(text, 0, 0, &x, &y, &w, &h);
     };
 
-    if (band.held()) {
+    if (band.twoLines()) {
         auto writeCentered = [&](const char *text, int baseline) {
             canvas.setCursor((Display::WIDTH - w) / 2 - x, baseline);
             canvas.println(text);
         };
         measure(band.line, &FreeSans9pt7b);
-        if (band.layout == Layout::HELD_TIME) {
+        if (band.layout != Layout::HELD_TEXT) {
             // A plain, legible face, bold where it fits. The scan font's
             // 32-pixel digits previously overlapped the 17-pixel freeze label.
             measure(band.line, &FreeSansBold12pt7b);
@@ -569,6 +569,9 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     // A session of the box's owner has its end from the box's own clock, so
     // its time shows on a box that has never been online too.
     bool ownersSession = ownerSession::holds();
+    // It also goes on when the box loses its clock, with the time the box had
+    // written down, and the page says so.
+    bool clockLost = false;
     bool displayElapsedTime = false;
     // Chaster freeze: "Frozen by Chaster" holds the countdown at frozenAt. The
     // anchor is a server epoch, so the paused value is identical after a reboot;
@@ -667,6 +670,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
                         Keys::Session::displayElapsedTime, false);
                     readHeldReason();
                     preferences.end();
+                    clockLost = ownerSession::missesClockLocked();
                     xSemaphoreGive(preferencesMutex);
                     asksDashboard = asksDashboardBeforeUnlock();
                     ownersSession = ownerSession::holds();
@@ -809,9 +813,10 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             // A hidden timer reads "Time Hidden" whatever the clock; an
             // unverified clock asks for Wi-Fi only while Wi-Fi is down
             // (ui/timeLine.h, rad-app#3414).
+            const bool wifiUp = WiFiClass::status() == WL_CONNECTED;
             const timeLine::Shows shows = timeLine::choose(
                 isTimeDisp, isTimeSynced || (ownersSession && !isEmergencyBlocked),
-                WiFiClass::status() == WL_CONNECTED);
+                wifiUp);
             const char *timeStr = timeLine::fixedText(shows);
             if (timeStr == nullptr) {
                 timeStr = formatTimeString(displayElapsedTime ? elapsedTimeMs
@@ -823,6 +828,11 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             // lockout page always uses it: its line sits under the
             // description, in a band the larger face's digits would fill.
             const bool isNotice = timeLine::isNotice(shows);
+            if (clockLost && !isEmergencyBlocked) {
+                next.write(Layout::NOTED_TIME, timeStr,
+                           timeLine::clockLostText(wifiUp));
+                return next;
+            }
             Layout layout = Layout::TIME;
             if (isEmergencyBlocked) {
                 layout =

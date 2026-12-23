@@ -9,6 +9,7 @@
 #include "memoryDiag.h"
 #include "memoryWatch.h"
 #include "mqtt.h"
+#include "ownerSession.h"
 #include "tasks/TaskParams.h"
 #include "wm.h"
 
@@ -35,6 +36,9 @@ void initActivityLogTask() {
                     // A station that is up while nothing gets through is
                     // looked into, and in the end the box restarts itself.
                     serviceNetworkRecovery();
+                    // How much time is left of an owner's session, for a box
+                    // that loses its clock.
+                    ownerSession::serviceTime();
                     // The memory picture, once a minute, for the log.
                     serviceMemoryWatch();
                     serviceMemoryDiag();

@@ -129,6 +129,12 @@ namespace Keys {
         constexpr char clockLost[] = "clockLost";
         constexpr char keptStart[] = "keptStart";
         constexpr char keptEnd[] = "keptEnd";
+        // What such a box goes on with: the time left until the end when it
+        // last wrote that down, how much of the break it is on was used
+        // before, and when the next break is due.
+        constexpr char timeLeft[] = "timeLeft";
+        constexpr char breakUsed[] = "breakUsed";
+        constexpr char breakFrom[] = "breakFrom";
     }
 }
 

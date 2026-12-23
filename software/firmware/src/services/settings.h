@@ -33,6 +33,9 @@ class LockboxPreferences : public Preferences {
     // the key is missing, without the Arduino core's error line
     // (utils/storedString.h). The key's namespace must be open.
     String getStoredString(const char* key);
+    // session/breakMax, less what the box had used of the break when it lost
+    // its clock (utils/ownerSession.h). The namespace must be open.
+    uint64_t getBreakLength();
     size_t putBool(const char* key, bool value);
     size_t putULong64(const char* key, uint64_t value);
     size_t putString(const char* key, const char* value);

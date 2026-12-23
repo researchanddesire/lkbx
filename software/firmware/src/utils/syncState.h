@@ -339,28 +339,31 @@ inline FreezeState readStoredFreezeLocked() {
     return stored;
 }
 
+// Ends the stored session. FAILED when the settings were not to be had: then
+// nothing has ended, and nobody has looked whose session it is.
 static SyncResult clearState() {
-    // clear settings
-    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-        if (ownerSession::storedLocked()) {
-            // Not the dashboard's to end.
-            xSemaphoreGive(preferencesMutex);
-            return SyncResult::NO_CHANGE;
-        }
-        preferences.begin(Keys::session, false);
-        preferences.clear();
-        preferences.end();
-
-        preferences.begin(Keys::base, false);
-        preferences.putBool(Keys::Base::isLocked, false);
-        preferences.putBool(Keys::Base::isLockTimer, false);
-        // No lock is stored, so none is held (utils/heldLock.h).
-        if (preferences.getBool(Keys::Base::lockHeld, false)) {
-            preferences.putBool(Keys::Base::lockHeld, false);
-        }
-        preferences.end();
-        xSemaphoreGive(preferencesMutex);
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE) {
+        ESP_LOGE(SYNC_STATE_TAG, "Failed to acquire preferencesMutex in clearState");
+        return SyncResult::FAILED;
     }
+    if (ownerSession::storedLocked()) {
+        // Not the dashboard's to end.
+        xSemaphoreGive(preferencesMutex);
+        return SyncResult::NO_CHANGE;
+    }
+    preferences.begin(Keys::session, false);
+    preferences.clear();
+    preferences.end();
+
+    preferences.begin(Keys::base, false);
+    preferences.putBool(Keys::Base::isLocked, false);
+    preferences.putBool(Keys::Base::isLockTimer, false);
+    // No lock is stored, so none is held (utils/heldLock.h).
+    if (preferences.getBool(Keys::Base::lockHeld, false)) {
+        preferences.putBool(Keys::Base::lockHeld, false);
+    }
+    preferences.end();
+    xSemaphoreGive(preferencesMutex);
     ESP_LOGD(SYNC_STATE_TAG, "Cleared settings");
     return SyncResult::UNLOCKED;
 }
@@ -708,7 +711,7 @@ static SyncResult applySessionResponse(int httpResponseCode,
         const bool lockoutStays = emergencyLockoutOutlastsClear(recordRead);
         if (!recordRead) return SyncResult::FAILED;
         const SyncResult result = clearState();
-        if (outcome && result != SyncResult::NO_CHANGE) {
+        if (outcome && result == SyncResult::UNLOCKED) {
             outcome->effect =
                 lockoutStays ? SyncEffect::NONE : SyncEffect::MOTOR_UNLOCK;
         }

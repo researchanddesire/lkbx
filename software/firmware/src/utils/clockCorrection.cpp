@@ -305,17 +305,22 @@ bool processPendingLocalTimerClockCorrections() {
         // The end of the owner's session is not the only time that moves, and
         // not every time moves by the same rule (utils/ownerSession.h
         // correctTimes).
-        bool moved = false;
+        const bool madeInThisRun = createdMonotonicMs != 0;
+        int64_t jumps[kMaxCorrectionEvents]{};
+        size_t count = 0;
         for (uint8_t i = 0; i < pendingCount; i++) {
-            const bool madeInThisRun = createdMonotonicMs != 0;
             if (madeInThisRun &&
                 createdMonotonicMs > pending[i].eventMonotonicMs) {
                 continue;
             }
-            moved |= ownerSession::moveTimesLocked(pending[i].jumpMs,
-                                                   madeInThisRun);
+            jumps[count++] = pending[i].jumpMs;
         }
+        bool moved = false;
+        const bool stored = ownerSession::moveTimesLocked(
+            jumps, count, madeInThisRun, moved);
         xSemaphoreGive(preferencesMutex);
+        // What flash did not take is still pending at the next look.
+        if (!stored) return false;
         finishCorrections(latestSeen, moved);
         return moved;
     }

@@ -249,6 +249,12 @@ namespace Str {
         // (ui/timeLine.h).
         constexpr char CLOCK_FOR_TIME[] PROGMEM =
             "Time shows once the clock is set";
+        // Under the time left of the owner's session once the box has lost
+        // its clock (ownerSession::missesClockLocked), without Wi-Fi and with.
+        constexpr char CLOCK_LOST_WIFI[] PROGMEM =
+            "Clock lost. Connect Wi-Fi to set it.";
+        constexpr char CLOCK_LOST_WAIT[] PROGMEM =
+            "Clock lost. Waiting for the time.";
         // Shown instead of the countdown while a Chaster freeze holds the
         // session. The optional reason is drawn beneath it.
         constexpr char FROZEN_BY_CHASTER[] PROGMEM = "Frozen by Chaster";
@@ -362,12 +368,16 @@ namespace Str {
             "Some paired devices could not be forgotten. Go back and try "
             "again.";
 
-        // The offer of an app that controls the box: "<name> wants to lock
-        // this box for <time>" and what the wearer can do about it
-        // (ui/ownerText.h).
+        // The offer of an app that controls the box: "<name> via <app> wants
+        // to lock this box for <time>" and what the wearer can do about it
+        // (ui/ownerText.h). Without emergency unlock no lock takes longer than
+        // seven days (kLockedInMaxMs, utils/ownerSession.h).
+        constexpr char OWNER_OFFER_VIA[] PROGMEM = " via ";
         constexpr char OWNER_OFFER_WANTS[] PROGMEM =
             " wants to lock this box for ";
         constexpr char OWNER_OFFER_HIDDEN[] PROGMEM = "a hidden time";
+        constexpr char OWNER_OFFER_HIDDEN_LIMIT[] PROGMEM =
+            "a hidden time, 7 days at most";
         constexpr char OWNER_OFFER_EMERGENCY_ON[] PROGMEM =
             ". You can open it with emergency unlock. Cancels in 5 min if not "
             "answered.";

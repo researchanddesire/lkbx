@@ -35,6 +35,9 @@ class Claim {
     // The question comes up over a menu someone may be pressing through, so
     // it takes a yes only once it has been on the screen for this long.
     static constexpr std::uint32_t kReadMs = 1000;
+    // After a no the box does not ask again for this long, whichever phone
+    // wants it to.
+    static constexpr std::uint32_t kPauseMs = 60000;
 
     State state() const { return state_; }
     const char* name() const { return name_; }
@@ -44,11 +47,19 @@ class Claim {
     // The box got or lost its owner: a page that says so is out of date.
     void ownerChanged() { ++revision_; }
 
-    // An app asks. False while another phone's question is open; the phone
-    // that asked may start again at any time, for it may have lost an answer.
+    // Someone has just said no. A phone that leaves and comes back finds the
+    // same answer.
+    bool pausing(std::uint32_t nowMs) const {
+        return saidNo_ && nowMs - saidNoMs_ < kPauseMs;
+    }
+
+    // An app asks. False while another phone's question is open, and for a
+    // while after a no. The phone that asked may start again at any time, for
+    // it may have lost an answer.
     bool ask(std::uint16_t connection, const char* name, std::uint32_t nowMs) {
-        if (state_ == State::STORING) return false;
+        if (state_ == State::STORING || pausing(nowMs)) return false;
         if (isOpen() && connection != connection_) return false;
+        saidNo_ = false;
         forgetKey();
         std::strncpy(name_, name, kNameBytes);
         name_[kNameBytes] = '\0';
@@ -87,6 +98,8 @@ class Claim {
         expire(nowMs);
         if (!isOpen()) return false;
         forgetKey();
+        saidNo_ = true;
+        saidNoMs_ = nowMs;
         enter(State::REFUSED, nowMs);
         return true;
     }
@@ -172,11 +185,13 @@ class Claim {
     char name_[kNameBytes + 1] = "";
     std::uint32_t sinceMs_ = 0;
     std::uint32_t shownMs_ = 0;
+    std::uint32_t saidNoMs_ = 0;
     std::uint32_t revision_ = 0;
     std::uint16_t connection_ = 0;
     State state_ = State::NONE;
     bool onScreen_ = false;
     bool handedOver_ = false;
+    bool saidNo_ = false;
 };
 
 // What a read of owner.claim calls it (protocol/lkbx-owner-v1.json,
