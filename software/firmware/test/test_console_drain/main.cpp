@@ -8,18 +8,24 @@ void tearDown() {}
 namespace {
 constexpr size_t kQueue = 2048;
 
-// A queue the PC empties by `perMs` bytes in every millisecond that passes.
+// A queue the PC empties by `perMs` bytes in every millisecond that passes,
+// unless the driver has stopped sending.
 struct Console {
     size_t queued;
     size_t perMs;
+    uint32_t stopsAfterMs = UINT32_MAX;
     uint32_t paused = 0;
+    uint32_t restarts = 0;
 
     bool wait(ConsoleDrain& drain) {
         return drain.wait(
             kQueue, [this]() { return kQueue - queued; },
             [this]() {
-                ++paused;
-                queued -= queued < perMs ? queued : perMs;
+                if (paused++ < stopsAfterMs) queued -= queued < perMs ? queued : perMs;
+            },
+            [this]() {
+                ++restarts;
+                stopsAfterMs = UINT32_MAX;
             });
     }
 };
@@ -40,6 +46,17 @@ void test_the_wait_ends_when_the_last_byte_has_left() {
     TEST_ASSERT_TRUE(console.wait(drain));
     TEST_ASSERT_EQUAL_UINT32(7, console.paused);
     TEST_ASSERT_EQUAL(0, console.queued);
+    TEST_ASSERT_EQUAL_UINT32(0, console.restarts);
+}
+
+// Seen on the R2: the driver stopped in the middle of a record, the wait ran out,
+// and the log that started it again cut the record.
+void test_a_driver_that_stopped_sending_is_started_again() {
+    ConsoleDrain drain;
+    Console console{400, 64, 3};
+    TEST_ASSERT_TRUE(console.wait(drain));
+    TEST_ASSERT_EQUAL_UINT32(1, console.restarts);
+    TEST_ASSERT_LESS_THAN_UINT32(ConsoleDrain::kStillMs + 10, console.paused);
 }
 
 void test_a_queue_nobody_reads_is_given_up() {
@@ -77,6 +94,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_an_empty_queue_is_not_waited_for);
     RUN_TEST(test_the_wait_ends_when_the_last_byte_has_left);
+    RUN_TEST(test_a_driver_that_stopped_sending_is_started_again);
     RUN_TEST(test_a_queue_nobody_reads_is_given_up);
     RUN_TEST(test_a_queue_nobody_reads_is_waited_for_once);
     RUN_TEST(test_a_reader_that_comes_back_is_waited_for_again);
