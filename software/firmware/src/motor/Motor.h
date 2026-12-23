@@ -1,17 +1,14 @@
 #ifndef LOCKBOX_MOTOR_H
 #define LOCKBOX_MOTOR_H
 
-#include <Adafruit_INA219.h>
-
 #include "Arduino.h"
 #include "constants/Pins.h"
+#include "services/ina.h"
 #include "services/settings.h"
 
 class Motor {
     // A motor must have a ina219 sensor to measure the current
 
-    // float array of 3 current measurements
-    float current[3] = {0, 0, 0};
     bool isInverted = false;
 
   private:
@@ -31,7 +28,7 @@ class Motor {
     int lockId = 0;
     uint32_t lockCount = 0;
     uint32_t unlockCount = 0;
-    Adafruit_INA219 *ina = nullptr;
+    PowerSensor *ina = nullptr;
 
     void calibrate(bool force = false);
     void syncToState();

@@ -13,6 +13,7 @@
 #include "services/display.h"
 #include "services/hardwareHealth.h"
 #include "services/ntp.h"
+#include "services/rad_ble.h"
 #include "structs/Version.h"
 #include "ui/Animation.h"
 #include "ui/countdownFrame.h"
@@ -305,6 +306,8 @@ void LKBX::delayTask(void *pvParameters) {
         plkbx->serviceBlePairing();
         // The Wi-Fi network a phone sent during first setup.
         serviceLegacyBle();
+        // A box that stopped advertising without a client starts again.
+        serviceBleAdvertising();
 
         vTaskDelay(100 / portTICK_PERIOD_MS);
     }
