@@ -196,6 +196,7 @@ struct Page {
     bool locked = true;    // the stored lock
     bool readable = true;  // whether that could be read (isStoredLockEnded)
     bool ready = true;   // the session is at its end and nothing holds it
+    bool offered = true;  // the stored session is an unanswered offer
     int pressedHome = 0;
     int paddleOpens = 0;
     int unlocks = 0;
@@ -213,6 +214,7 @@ struct Fixture {
             return p.readable && !p.locked;
         };
         auto isReadyToUnlock = [](Page& p) { return p.locked && p.ready; };
+        auto isLockOffered = [](Page& p) { return p.offered; };
         auto movePaddleToLock = [](Page& p) { ++p.pressedHome; };
         auto movePaddleToUnlock = [](Page& p) { ++p.paddleOpens; };
         auto clearActiveBreak = [](Page&) {};
@@ -541,6 +543,13 @@ void test_the_error_page_keeps_its_buttons() {
     machine.set_current_states("locking.errorUnlock"_s);
     TEST_ASSERT_TRUE(machine.process_event(LockOffered{}));
     TEST_ASSERT_TRUE(machine.is("acceptLock"_s));
+    TEST_ASSERT_EQUAL_INT(1, page.paddleOpens);
+
+    // An offer that has been answered opens nothing (rad-app#3630).
+    page.offered = false;
+    machine.set_current_states("locking.errorUnlock"_s);
+    TEST_ASSERT_FALSE(machine.process_event(LockOffered{}));
+    TEST_ASSERT_TRUE(machine.is("locking.errorUnlock"_s));
     TEST_ASSERT_EQUAL_INT(1, page.paddleOpens);
 }
 

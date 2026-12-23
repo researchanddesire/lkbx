@@ -22,6 +22,7 @@ struct Box {
     int upToDate = 0;     // "You're up to date!" drawn
     int checkFailed = 0;  // "Update Check Failed" drawn
     int paddleOpens = 0;
+    bool offered = true;  // the stored session is an unanswered offer
 };
 
 struct Fixture {
@@ -29,6 +30,7 @@ struct Fixture {
         auto isError = [](ErrorT expected) {
             return [expected](const auto& e) { return e.error == expected; };
         };
+        auto isLockOffered = [](Box& b) { return b.offered; };
         auto markBootHttpDone = [](Box&) {};
         auto drawNoUpdateQR = [](Box& b) { ++b.upToDate; };
         auto drawUpdateCheckFailed = [](Box& b) { ++b.checkFailed; };
@@ -215,6 +217,13 @@ void test_a_lock_offer_and_a_pushed_update_still_reach_the_page() {
     TEST_ASSERT_EQUAL_INT(2, box.checks);
 
     machine.process_event(resultOf(Outcome::NO_ANSWER));
+    // An offer that has been answered opens nothing (rad-app#3630).
+    box.offered = false;
+    machine.process_event(LockOffered{});
+    TEST_ASSERT_TRUE(machine.is("update.checkFailed"_s));
+    TEST_ASSERT_EQUAL_INT(0, box.paddleOpens);
+
+    box.offered = true;
     machine.process_event(LockOffered{});
     TEST_ASSERT_TRUE(machine.is("acceptLock"_s));
     TEST_ASSERT_EQUAL_INT(1, box.paddleOpens);
