@@ -316,6 +316,12 @@ namespace Str {
         constexpr char WIFI_SETUP_UNAVAILABLE_DESC[] PROGMEM =
             "Wi-Fi setup could not be opened just now. Leave this page and "
             "try again.";
+        // The same page after its setup network has closed by itself.
+        constexpr char WIFI_SETUP_CLOSED_TITLE[] PROGMEM =
+            "Wi-Fi Setup Closed";
+        constexpr char WIFI_SETUP_CLOSED_DESC[] PROGMEM =
+            "The 'Lockbox Setup' network is switched off now. Turn the dial "
+            "to switch it on again.";
 
         // The timer page could not be drawn, or the timer's end could not be
         // saved. The box does not lock.

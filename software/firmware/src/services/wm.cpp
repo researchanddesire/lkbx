@@ -21,6 +21,7 @@
 #include "services/serverOnline.h"
 #include "tasks/TaskStart.h"
 #include "utils/networkRecovery.h"
+#include "utils/setupNetwork.h"
 #include "utils/stationKeeper.h"
 
 WiFiManager wm;
@@ -146,7 +147,7 @@ void initWM() {
     wm.setCaptivePortalEnable(true);
     wm.setClass(Str::Wifi::WM_CLASS);
     wm.setConfigPortalBlocking(false);
-    wm.setConfigPortalTimeout(400);
+    wm.setConfigPortalTimeout(setupNetwork::kUnattendedS);
     wm.setSaveConfigCallback(
         []() { lkbx->sm->process_event(WifiConnected{}); });
 }
@@ -159,8 +160,15 @@ std::atomic<uint32_t> portalEntries{0};
 // The portal task exists. Set by the activity log task before it creates the
 // task, cleared by the task as it ends.
 std::atomic<bool> portalTaskAlive{false};
+// The portal closed by itself while its page was up. Set by the portal task as
+// it ends, cleared by the activity log task once the page has been left or
+// gets a new portal. The last touch that portal has seen is set before it.
+std::atomic<bool> portalClosedItself{false};
+std::atomic<uint32_t> portalClosedTouch{0};
 // The entry the activity log task last acted on. Only that task touches it.
 uint32_t portalEntryHandled = 0;
+// The page without its network, as the activity log task last left it.
+ClosedSetupPage closedPage;
 
 // The portal task is created right after the MQTT client has closed its
 // connection, which returns its TLS session to the heap over a moment, so
@@ -171,11 +179,27 @@ constexpr int kPortalTaskAttemptsBesideClient = 4;
 constexpr int kPortalTaskAttempts = 8;
 constexpr uint32_t kPortalTaskWaitMs = 250;
 
+// A touch lights the page and starts the network's time limit over. The page
+// must be dark again before that limit is over.
+static_assert(PSEUDO_SLEEP_TIMEOUT < setupNetwork::kUnattendedS * 1000,
+              "a lit Wi-Fi setup page must still have its network");
+
 bool onWifiSetupPage() {
     return lkbx->sm->is("init.preflight.wifiSetup"_s) ||
            lkbx->sm->is("pairing.wifi"_s) || lkbx->sm->is("lockMenu.wifi"_s) ||
            lkbx->sm->is("emergency.wifi"_s) || lkbx->sm->is("wmConfig"_s) ||
            lkbx->sm->is("update.wifi"_s);
+}
+
+// A setup page has the Wi-Fi mode to itself from the moment it is entered: its
+// portal is about to open, open or closing. Once the portal has closed by
+// itself that is over, although the page is still up: the station keeper and
+// the network recovery then work as on any other page. A box that was offline
+// needs them, because closing the portal leaves its station off.
+bool setupPageHoldsWifi() {
+    return portalTaskAlive.load() ||
+           portalEntries.load() != portalEntryHandled ||
+           (onWifiSetupPage() && !portalClosedItself.load());
 }
 
 // Runs the portal for one entry into a Wi-Fi setup page. The MQTT client was
@@ -197,15 +221,22 @@ void processWifiTask(void *pvParameters) {
         wm.process();
     }
 
-    // WiFiManager closes the portal by itself after its timeout while the
-    // page can stay on the screen. Nothing needs the memory then, and a box
-    // left on this page must not stay off the broker.
-    bool mqttResumed = false;
+    // WiFiManager closes the portal by itself when nobody has used it for a
+    // while, or when Exit was pressed on the phone, and the page can stay on
+    // the screen. This task has nothing left to do then: a box left on this
+    // page must not stay off the broker, and it gets the memory back. The
+    // activity log task takes the page over (serviceClosedPage).
+    OpenSetupNetwork network(lastTouch);
     while (pageStillOpen()) {
+        wm.setConfigPortalTimeout(network.timeLimitS(lastTouch));
         wm.process();
-        if (!mqttResumed && !wm.getConfigPortalActive()) {
-            resumeMqttAfterPortal();
-            mqttResumed = true;
+        if (!wm.getConfigPortalActive()) {
+            // Joining a network closes it as well, and has left the page.
+            if (pageStillOpen()) {
+                portalClosedTouch.store(network.touchedMs());
+                portalClosedItself.store(true);
+            }
+            break;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -218,7 +249,7 @@ void processWifiTask(void *pvParameters) {
         wm.stopConfigPortal();
         wm.process();
     }
-    if (!mqttResumed) resumeMqttAfterPortal();
+    resumeMqttAfterPortal();
     // The most this task ever needed of its stack, for the rig: Tasks::wifi
     // is sized from this line, and R8 often has no free block much larger
     // than that stack.
@@ -231,17 +262,45 @@ void processWifiTask(void *pvParameters) {
     portalTaskAlive.store(false);
     vTaskDelete(nullptr);
 }
+
+// A setup page whose network has closed by itself: it says so, and a touch of
+// the box opens the network again, as if the page had just been entered
+// (utils/setupNetwork.h).
+void serviceClosedPage() {
+    if (!onWifiSetupPage()) {
+        portalClosedItself.store(false);
+        closedPage.done();
+        return;
+    }
+    if (!closedPage.isClosed()) {
+        ESP_LOGI(WIFI_SETUP_TAG, "The setup network has closed; the page "
+                                 "says so until the box is touched");
+        closedPage.closed(portalClosedTouch.load());
+        lkbx->drawWifiSetupClosed();
+        return;
+    }
+    if (!closedPage.openAgain(lastTouch, millis())) return;
+    ESP_LOGI(WIFI_SETUP_TAG, "The box was touched: opening the setup network "
+                             "again");
+    lkbx->drawWifiSetup();
+    requestWifiPortal();
+}
 }  // namespace
 
 void requestWifiPortal() { portalEntries.fetch_add(1); }
 
 void serviceWifiPortal() {
     const uint32_t entry = portalEntries.load();
-    if (entry == portalEntryHandled) return;
+    if (entry == portalEntryHandled) {
+        if (portalClosedItself.load()) serviceClosedPage();
+        return;
+    }
     // The portal of the entry before is still closing: its task has seen the
     // newer entry and ends. One portal at a time.
     if (portalTaskAlive.load()) return;
     portalEntryHandled = entry;
+    portalClosedItself.store(false);
+    closedPage.done();
     // The page was left before the portal could open.
     if (!onWifiSetupPage()) return;
 
@@ -313,12 +372,8 @@ void serviceWifiStation() {
     // Only the activity log task comes here.
     static StationKeeper keeper;
     const bool connected = WiFi.status() == WL_CONNECTED;
-    // Looked at only while the station is down: a portal that is open, about
-    // to be opened, or still closing owns the Wi-Fi mode.
-    const bool held =
-        !connected &&
-        (portalTaskAlive.load() || portalEntries.load() != portalEntryHandled ||
-         onWifiSetupPage());
+    // Looked at only while the station is down.
+    const bool held = !connected && setupPageHoldsWifi();
     if (!keeper.due(connected, held, millis())) return;
     // Nothing to connect to before the box has been given a network.
     if (!wm.getWiFiIsSaved()) return;
@@ -434,11 +489,8 @@ void serviceNetworkRecovery() {
     in.clientDown = mqttClientCannotStart();
     in.memoryShort =
         internalMemoryWasShort(networkRecovery::kShortageRecentMs);
-    // Looked at only while the box is off the broker: a setup page owns the
-    // Wi-Fi mode, as for the station keeper.
-    in.held = !in.brokerUp &&
-              (portalTaskAlive.load() ||
-               portalEntries.load() != portalEntryHandled || onWifiSetupPage());
+    // Looked at only while the box is off the broker.
+    in.held = !in.brokerUp && setupPageHoldsWifi();
     in.atRest = networkRecoveryPlan.restartWanted() && atRestForRestart();
 
     const bool wasStepped = networkRecoveryPlan.stepped();
