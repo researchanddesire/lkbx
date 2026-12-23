@@ -1,9 +1,53 @@
 #include "ina.h"
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
 #include "constants/LogTags.h"
 
-Adafruit_INA219 ina;
+PowerSensor ina;
 bool inaReady = false;
+
+namespace {
+
+SemaphoreHandle_t sensorMutex = xSemaphoreCreateMutex();
+
+// Holds the sensor for one call. A call is over in a few milliseconds, and in
+// 50 ms per message when the bus does not answer, so the wait has no limit.
+class SensorTurn {
+  public:
+    SensorTurn() { xSemaphoreTake(sensorMutex, portMAX_DELAY); }
+    ~SensorTurn() { xSemaphoreGive(sensorMutex); }
+    SensorTurn(const SensorTurn &) = delete;
+    SensorTurn &operator=(const SensorTurn &) = delete;
+};
+
+}  // namespace
+
+bool PowerSensor::begin(TwoWire *wire) {
+    SensorTurn turn;
+    return sensor.begin(wire);
+}
+
+void PowerSensor::powerSave(bool on) {
+    SensorTurn turn;
+    sensor.powerSave(on);
+}
+
+float PowerSensor::getBusVoltage_V() {
+    SensorTurn turn;
+    return sensor.getBusVoltage_V();
+}
+
+float PowerSensor::getCurrent_mA() {
+    SensorTurn turn;
+    return sensor.getCurrent_mA();
+}
+
+float PowerSensor::getPower_mW() {
+    SensorTurn turn;
+    return sensor.getPower_mW();
+}
 
 void initINA() {
     // Initialize I2C for INA219
