@@ -239,7 +239,16 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                 savedSessionId = preferences.getString(Keys::Session::sessionId, "");
                 savedLockState = preferences.getString(Keys::Session::lockState, "");
                 preferences.end();
+                const bool ownersSession = ownerSession::holdsLocked();
                 xSemaphoreGive(preferencesMutex);
+
+                if (ownersSession) {
+                    // The first session wins (services/ownerSession.h). The
+                    // answer is an activity log, which says who uses the box.
+                    ESP_LOGI(MQTT_TAG, "An app uses the box; ignoring a sync");
+                    lkbx->reportActivitySoon();
+                    return;
+                }
 
                 const String incomingSessionId = doc[Str::Json::SESSION_ID].as<String>();
                 if (isLocalPlay && (incomingSessionId.isEmpty() || incomingSessionId == savedSessionId)) {
@@ -265,8 +274,14 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                                 lkbx->confirmServerClear();
                                 break;
                             }
-                            clearState();
-                            if (!lockoutStays) {
+                            const SyncResult cleared = clearState();
+                            if (cleared == SyncResult::FAILED) {
+                                ESP_LOGW(MQTT_TAG,
+                                         "Could not clear the session -- "
+                                         "asking the dashboard");
+                                lkbx->confirmServerClear();
+                            } else if (cleared == SyncResult::UNLOCKED &&
+                                       !lockoutStays) {
                                 lkbx->sm->process_event(Unlock{});
                             }
                             break;

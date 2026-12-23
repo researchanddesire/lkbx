@@ -29,6 +29,7 @@ enum MenuItemE {
     BLUETOOTH_PAIRING,
     FORGET_BLUETOOTH,
     UNLOCK,
+    REMOVE_OWNER,
 };
 
 // struct for menu item. Assignable, so the lock menu can be assembled at run
@@ -81,6 +82,11 @@ static const MenuItem settingsMenu[] = {
     {MenuItemE::UPDATE, Str::Menu::UPDATE_DEVICE, bitmap_update},
     {MenuItemE::ENROL_IN_ALPHA, Str::Menu::ENROL_IN_ALPHA, researchAndDesireBeaker02},
     {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},
+#if LKBX_OWNER
+    // Last, so the menu of a box without an owner ends before it
+    // (settingsMenuFor).
+    {MenuItemE::REMOVE_OWNER, Str::Menu::REMOVE_OWNER, bitmap_link_broken},
+#endif
 };
 
 static const int numSettingsMenu =
@@ -114,11 +120,19 @@ static const MenuItem lockedMenuNoBreakNoEUnlock[] = {
     {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},
 };
 
-// One of the lock menus above, with its length.
+// One of the menus above, with its length.
 struct MenuList {
     const MenuItem* items;
     int size;
 };
+
+// Settings: Remove Owner only while an app controls the box
+// (services/owner.h).
+inline MenuList settingsMenuFor(bool hasOwner) {
+    const bool leavesOut =
+        lockbox::security::kOwnerControlEnabled && !hasOwner;
+    return {settingsMenu, numSettingsMenu - int(leavesOut)};
+}
 
 // The lock menu for a session's settings: Take A Break only when breaks are
 // allowed, Emergency Unlock only when emergency unlock is allowed
@@ -171,7 +185,14 @@ static const MenuItem voteMenuItem = {MenuItemE::VOTE, Str::Menu::VOTE_LINK,
 static const MenuItem askUnlockMenuItem = {MenuItemE::UNLOCK, Str::Menu::UNLOCK,
                                            bitmap_unlocked};
 
-// Room for the longest lock menu plus the vote and unlock items.
-static constexpr int maxLockedMenuItems = 8;
+// Added to the lock menu, right after Wi-Fi Settings, while an app controls
+// the box: its owner's phone may have to be paired while the box is locked.
+static const MenuItem pairingMenuItem = {MenuItemE::BLUETOOTH_PAIRING,
+                                         Str::Menu::BLUETOOTH_PAIRING,
+                                         bitmap_ble_connect};
+
+// Room for the longest lock menu plus the items above.
+static constexpr int maxLockedMenuItems =
+    lockbox::security::kOwnerControlEnabled ? 9 : 8;
 
 #endif  // LOCKBOX_MENUITEM_H

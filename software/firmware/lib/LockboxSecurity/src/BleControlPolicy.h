@@ -33,6 +33,18 @@ inline constexpr bool kBleControlEnabled = false;
 #endif
 inline constexpr bool kBlePairingRequired = LKBX_BLE_PAIRING != 0;
 
+// Whether an app can become the owner of the box and control it with signed
+// commands (OwnerKey.h, OwnerCommands.h and OwnerClaim.h, services/owner.h).
+// Staging and production builds leave it out for now: they list none of its
+// paths and answer that they do not know them. Development builds have it, and
+// so does a build made with LKBX_OWNER_CONTROL to measure it on the bench.
+#if defined(VERSIONDEV) || defined(LKBX_OWNER_CONTROL)
+#define LKBX_OWNER 1
+#else
+#define LKBX_OWNER 0
+#endif
+inline constexpr bool kOwnerControlEnabled = LKBX_OWNER != 0;
+
 // RAD BLE operations that reach the product's command handler and change
 // nothing on the box.
 constexpr bool bleOperationOnlyReads(std::string_view operation) {

@@ -1,9 +1,14 @@
 #include <unity.h>
+
+#include <initializer_list>
+
+#include "esp_sleep.h"
 #include "sleep_fakes.h"
 #include "../../src/services/sleep.h"
 #include "../../src/services/lastInteraction.h"
 #include "../../src/constants/Pins.h"
 #include "../../src/utils/idleTarget.h"
+#include "../../src/utils/timerSleep.h"
 
 void test_power_blocks_sleep_before_disconnect_or_panel_shutdown() {
     sleepFake.power = true;
@@ -93,6 +98,129 @@ void test_late_serial_wake_restores_panel_and_peripherals() {
     TEST_ASSERT_EQUAL(IdleState::NOT_IDLE, idleState);
 }
 
+// --- A box that writes down the time left of its owner's session ------------
+
+namespace {
+
+constexpr uint64_t kHourMs = 3600000;
+constexpr uint64_t kNoteUs = kNoteWakeMs * 1000;
+
+// The box sleeps with a week to go, and something wakes it.
+void sleepsForAWeekAndWakes(int cause) {
+    sleepFake.keepsTime = true;
+    enterSleep(7 * 24 * kHourMs);
+    TEST_ASSERT_EQUAL(1, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL_UINT64(kNoteUs, sleepFake.timerUs);
+    sleepFake = {};
+    sleepFake.keepsTime = true;
+    sleepFake.savedDelayMs = 7 * 24 * kHourMs - kNoteWakeMs;
+    sleepFake.wakeCause = cause;
+}
+
+}  // namespace
+
+void test_the_time_left_is_written_down_before_the_box_sleeps() {
+    sleepFake.keepsTime = true;
+    int notesBefore = 0;
+    enterSleep(kHourMs, [&]() { notesBefore = sleepFake.notes; });
+    TEST_ASSERT_EQUAL(1, notesBefore);
+    TEST_ASSERT_EQUAL(1, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL_UINT64(kHourMs * 1000, sleepFake.timerUs);
+}
+
+void test_a_note_that_fails_keeps_the_box_up_for_another_round() {
+    sleepFake.keepsTime = true;
+    sleepFake.noteFails = true;
+    bool disconnected = false;
+    enterSleep(kHourMs, [&]() { disconnected = true; });
+    TEST_ASSERT_FALSE(disconnected);
+    TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
+    TEST_ASSERT_TRUE(sleepFake.panelCommands.empty());
+    TEST_ASSERT_EQUAL(IdleState::PSEUDO_SLEEP, idleState);
+}
+
+// Woken for the note alone the box writes it and sleeps on: screen, motor and
+// sensors stay as they were. A press and the cable still wake it.
+void test_a_wake_for_the_note_sleeps_on_in_the_dark() {
+    sleepsForAWeekAndWakes(ESP_SLEEP_WAKEUP_TIMER);
+    sleepOnAfterNote();
+    TEST_ASSERT_EQUAL(1, sleepFake.notes);
+    TEST_ASSERT_EQUAL(1, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL_UINT64(kNoteUs, sleepFake.timerUs);
+    TEST_ASSERT_EQUAL(12, sleepFake.button);
+    TEST_ASSERT_EQUAL(0, sleepFake.buttonLevel);
+    TEST_ASSERT_EQUAL_UINT64(1ULL << Pins::Power::usbDetect, sleepFake.powerMask);
+    TEST_ASSERT_TRUE(sleepFake.panelCommands.empty());
+    TEST_ASSERT_EQUAL(255, sleepFake.brightness);
+    TEST_ASSERT_EQUAL(0, sleepFake.resetLow);
+
+    // So it goes on, and the last stretch ends at the deadline: a start like
+    // any other.
+    sleepFake.savedDelayMs = kHourMs;
+    sleepOnAfterNote();
+    TEST_ASSERT_EQUAL(2, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL_UINT64(kHourMs * 1000, sleepFake.timerUs);
+    sleepOnAfterNote();
+    TEST_ASSERT_EQUAL(2, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL(2, sleepFake.notes);
+}
+
+void test_the_button_that_woke_the_box_before_still_does() {
+    Pins::Buttons::buttonEnter = 46;
+    sleepsForAWeekAndWakes(ESP_SLEEP_WAKEUP_TIMER);
+    // Which button that is comes from the settings, later in the start.
+    Pins::Buttons::buttonEnter = 12;
+    sleepOnAfterNote();
+    TEST_ASSERT_EQUAL(1, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL(Pins::Buttons::buttonBack, sleepFake.button);
+    sleepFake.wakeCause = 0;
+    sleepOnAfterNote();
+}
+
+void test_a_press_the_cable_or_a_restart_starts_the_box() {
+    for (int cause : {ESP_SLEEP_WAKEUP_EXT0, ESP_SLEEP_WAKEUP_EXT1, 0}) {
+        sleepFake = {};
+        sleepsForAWeekAndWakes(cause);
+        sleepOnAfterNote();
+        TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
+        // Nor is the next wake by the timer taken for one of these.
+        sleepFake.wakeCause = ESP_SLEEP_WAKEUP_TIMER;
+        sleepOnAfterNote();
+        TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
+    }
+}
+
+void test_a_note_or_a_wake_that_fails_starts_the_box() {
+    sleepsForAWeekAndWakes(ESP_SLEEP_WAKEUP_TIMER);
+    sleepFake.noteFails = true;
+    sleepOnAfterNote();
+    TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
+
+    sleepFake = {};
+    sleepsForAWeekAndWakes(ESP_SLEEP_WAKEUP_TIMER);
+    sleepFake.wakeError = true;
+    sleepOnAfterNote();
+    TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
+
+    // The settings say that the box has to be up now.
+    sleepFake = {};
+    sleepsForAWeekAndWakes(ESP_SLEEP_WAKEUP_TIMER);
+    sleepFake.savedDelayMs = 1;
+    sleepOnAfterNote();
+    TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
+}
+
+void test_a_box_without_a_time_to_keep_sleeps_in_one_go() {
+    enterSleep(7 * 24 * kHourMs);
+    TEST_ASSERT_EQUAL(1, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL_UINT64(7 * 24 * kHourMs * 1000, sleepFake.timerUs);
+    sleepFake = {};
+    sleepFake.wakeCause = ESP_SLEEP_WAKEUP_TIMER;
+    sleepOnAfterNote();
+    TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL(0, sleepFake.notes);
+}
+
 void runSleepTests() {
     RUN_TEST(test_power_blocks_sleep_before_disconnect_or_panel_shutdown);
     RUN_TEST(test_usb_host_blocks_sleep_even_without_power_sense);
@@ -103,4 +231,11 @@ void runSleepTests() {
     RUN_TEST(test_serial_rx_wakes_every_software_sleep_state);
     RUN_TEST(test_serial_reset_wakes_but_log_transmission_does_not);
     RUN_TEST(test_late_serial_wake_restores_panel_and_peripherals);
+    RUN_TEST(test_the_time_left_is_written_down_before_the_box_sleeps);
+    RUN_TEST(test_a_note_that_fails_keeps_the_box_up_for_another_round);
+    RUN_TEST(test_a_wake_for_the_note_sleeps_on_in_the_dark);
+    RUN_TEST(test_the_button_that_woke_the_box_before_still_does);
+    RUN_TEST(test_a_press_the_cable_or_a_restart_starts_the_box);
+    RUN_TEST(test_a_note_or_a_wake_that_fails_starts_the_box);
+    RUN_TEST(test_a_box_without_a_time_to_keep_sleeps_in_one_go);
 }

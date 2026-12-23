@@ -172,3 +172,46 @@ The signature is verified in constant time before anything is decrypted. A comma
 A device that has never held a key, and has no burned one, processes plain JSON unchanged. Until the stored key and replay ring have loaded from NVS, no command is accepted at all.
 
 Devices drop retained messages on the command topic in both modes. The only commands are `sync` and `reboot`.
+
+## Owner
+
+An app can become the owner of a Lockbox and control it over Bluetooth, with no dashboard and no Wi-Fi. A box has one owner at most. The wire contract, with test vectors, is `protocol/lkbx-owner-v1.json` in [RadBLE](https://github.com/researchanddesire/rad-ble); this library holds its rules, `src/services/owner.cpp` the key.
+
+Only a build with owner control has any of this (`kOwnerControlEnabled` in `BleControlPolicy.h`): development builds, and a bench build made with `-D LKBX_OWNER_CONTROL`. No profile in `platformio.ini` sets it. Every other build answers `unknown_path` on the owner paths.
+
+| Step | Who | What happens |
+|------|-----|--------------|
+| `owner.claim` | The app, on a paired link | The box asks on its screen whether that app may control it. Only on an unlocked box with no session and no owner, and not within a minute after somebody said No |
+| Allow | Someone at the box, with its button | The box makes 32 random bytes and hands them to the connection that asked, once |
+| `owner.confirm` | The app, signed with the new key | Only now is the key stored (NVS `owner/key`). A lost answer, another phone or two minutes without it leaves the box without an owner |
+| `owner.release`, or Settings > Remove Owner | The owner, or someone at the box | The key is erased. Only on an unlocked box with no session |
+
+The key never leaves the box again and is never logged. Forget Bluetooth, a restart and an update keep it; erasing NVS removes it.
+
+An owned box takes only signed requests for everything that is not a read (`OwnerCommands.h`):
+
+- The signature is HMAC-SHA256 over the bytes the box received, under a key derived from the owner key. The box checks it before anything looks at the request, and never rewrites the JSON first.
+- It covers a challenge the box made for this connection. The challenge ends after two minutes, with the next one, or with the connection, so a recorded request is worth nothing later.
+- Under one challenge every request needs a higher `id` than the last one accepted.
+- The box signs the answer to `owner.status` with a second derived key, over a nonce the app sends. No other read proves anything.
+
+Pairing keeps strangers from reading and writing, but two apps on one phone share one paired link: the signature is what tells the owner from the rest. The box itself, its buttons and its menus never need one.
+
+### Sessions of the owner
+
+The owner offers a session with `owner.session`; the wearer accepts it on the box, as an offer from the dashboard. The rules are `utils/ownerSession.h` and `utils/ownerSessionRequest.h`, the flash behind them is `src/services/ownerSession.cpp`.
+
+| The box holds | The owner may |
+|---------------|---------------|
+| Nothing | Offer a session |
+| The owner's offer | Withdraw it (`unlock`) |
+| The owner's session | Set the time left, start or end a break, unlock |
+| A session of the dashboard or of the wearer | Read. Every command answers `busy` |
+| The day after an emergency unlock | Read. An offer answers `invalid_state` |
+
+- The first session wins and only the one who started it changes or ends it. While the box holds the owner's, the dashboard's word for the box is not applied, and the box tells the dashboard that another app uses it.
+- A session of the dashboard that has ended on the box, while the dashboard has not answered that yet, does not hold the owner up. The box sets it aside for the time of the owner's session and goes on with it afterwards: it reports the end again and still refuses that session.
+- The offer says whether the wearer has emergency unlock, and which app it is from, and the wearer sees that before accepting: Accept counts once the page has been on the screen for a second. Without it a session has an end at most seven days ahead. During the session the owner can only switch it on.
+- Every time is a duration, never a date: the box may have no clock that was ever set. The box writes down how much is left: with every change of the end, at every start, every ten minutes while it is awake, before deep sleep and every four hours in it. A box that has lost all power goes on with that, says on the locked page and in the status that it lost its clock, and has the real end back as soon as it has the time. What was used of a break counts on, and so does the wait for the next one.
+- When the time is up the box shows Ready to unlock, the status says `ready`, and the wearer opens the box with a press. A hidden timer ends the same way: nothing on the box or in the status tells its end before that.
+- `owner.status` says how the last session ended (declined, timeout, timer, owner, emergency), so an app that was away knows.

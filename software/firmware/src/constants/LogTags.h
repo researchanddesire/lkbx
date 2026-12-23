@@ -46,5 +46,6 @@ inline constexpr const char* NTP_TASK_TAG = "NTP_TASK";
 inline constexpr const char* IDLE_TAG = "IDLE";
 inline constexpr const char* CLOCK_CORRECTION_TAG = "ClockCorrection";
 inline constexpr const char* EVENT_LOG_TAG = "EventLog";
+inline constexpr const char* OWNER_SESSION_TAG = "OwnerSession";
 
 #endif  // SOFTWARE_LOGTAGS_H

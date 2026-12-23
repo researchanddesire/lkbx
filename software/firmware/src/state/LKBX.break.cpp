@@ -42,9 +42,13 @@ static void stampBreakEnd() {
 // When the break that opens the box now began (utils/breakTiming.h). The
 // caller holds the preferences with the session namespace open.
 static uint64_t newBreakStartLocked(uint64_t now) {
+    // The dashboard knows nothing of the breaks of an owner's session, which
+    // count from the box's own opening (services/ownerSession.h).
+    const uint64_t reported = preferences.isKey(Keys::Session::ownerApp)
+                                  ? 0
+                                  : reportedBreakStart();
     const uint64_t start = breakOpenedAt(
-        reportedBreakStart(),
-        preferences.getULong64(Keys::Session::breakLast, 0),
+        reported, preferences.getULong64(Keys::Session::breakLast, 0),
         preferences.getULong64(Keys::Session::breakMax, 0), now);
     if (start != now) {
         ESP_LOGI(BREAK_TIMER_TAG,
@@ -53,6 +57,27 @@ static uint64_t newBreakStartLocked(uint64_t now) {
                  (now - start) / 1000);
     }
     return start;
+}
+
+// A break begins. The session's namespace is open. What the box remembers of a
+// break it lost its clock on is not this one's (utils/ownerSession.h).
+static void storeBreakStart(uint64_t startMs) {
+    if (lockbox::security::kOwnerControlEnabled) {
+        for (const char *key :
+             {Keys::Session::breakUsed, Keys::Session::breakFrom}) {
+            if (preferences.isKey(key)) preferences.remove(key);
+        }
+    }
+    preferences.putULong64(Keys::Session::breakStart, startMs);
+    preferences.putBool(Keys::Session::isActiveBreak, true);
+}
+
+// When the wearer may take the next break, on a box that lost its clock since
+// the last one (utils/ownerSession.h). 0 when the stored times say it. The
+// session's namespace is open.
+static uint64_t storedBreakFrom() {
+    if (!lockbox::security::kOwnerControlEnabled) return 0;
+    return preferences.getULong64(Keys::Session::breakFrom, 0);
 }
 
 // The break page's work. Its strings are freed when it returns; declared in
@@ -78,6 +103,9 @@ static void runBreakTimer(LKBX *plkbx) {
     // On a Chaster session the box's own deadline ends nothing: Chaster, the
     // keyholder or the wearer ends the break.
     bool chasterControlled = false;
+    // The end of a session of the box's owner was made on the box's own clock
+    // and holds without the dashboard's time (services/ownerSession.h).
+    bool ownersSession = false;
 
     // Whether the break page is still up. Read before the preferences are
     // taken, so this task never waits on the state machine while holding
@@ -92,7 +120,7 @@ static void runBreakTimer(LKBX *plkbx) {
             preferences.getBool(Keys::Session::isActiveBreak, false);
         uint64_t savedBreakStart =
             preferences.getULong64(Keys::Session::breakStart, 0);
-        breakMax = preferences.getULong64(Keys::Session::breakMax, 0);
+        breakMax = preferences.getBreakLength();
         lockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
         chasterControlled =
             preferences.getBool(Keys::Session::chasterControlled, false);
@@ -109,8 +137,7 @@ static void runBreakTimer(LKBX *plkbx) {
         } else if (onBreakPage) {
             // Start new break - persist the start time and set active flag
             breakStart = newBreakStartLocked(currentDatetimeMs);
-            preferences.putULong64(Keys::Session::breakStart, breakStart);
-            preferences.putBool(Keys::Session::isActiveBreak, true);
+            storeBreakStart(breakStart);
             ESP_LOGD(BREAK_TIMER_TAG, "Starting new break at %llu", breakStart);
         } else {
             // The break page was left before this task ran, and leaving it
@@ -119,6 +146,7 @@ static void runBreakTimer(LKBX *plkbx) {
             breakStart = currentDatetimeMs;
         }
         preferences.end();
+        ownersSession = ownerSession::holdsLocked();
         xSemaphoreGive(preferencesMutex);
     }
 
@@ -129,8 +157,7 @@ static void runBreakTimer(LKBX *plkbx) {
         if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) ==
             pdTRUE) {
             preferences.begin(Keys::session, false);
-            preferences.putULong64(Keys::Session::breakStart, breakStart);
-            preferences.putBool(Keys::Session::isActiveBreak, true);
+            storeBreakStart(breakStart);
             preferences.end();
             xSemaphoreGive(preferencesMutex);
         }
@@ -138,8 +165,8 @@ static void runBreakTimer(LKBX *plkbx) {
 
     // Expiry ends a normal break by re-locking into Ready to unlock. A pending
     // dashboard break-end request still waits for the wearer's acceptance.
-    if (breakEndsAtLockWindow(chasterControlled, isTimeSynced, lockEnd,
-                              currentDatetimeMs) &&
+    if (breakEndsAtLockWindow(chasterControlled, isTimeSynced || ownersSession,
+                              lockEnd, currentDatetimeMs) &&
         plkbx->sm->process_event(TimerExpired{})) {
         ESP_LOGW(BREAK_TIMER_TAG,
                  "Lock window ended (lockEnd=%llu) -- ready to unlock",
@@ -163,6 +190,9 @@ static void runBreakTimer(LKBX *plkbx) {
     String displayedRequester;
 
     while (isInCorrectState(plkbx)) {
+        // The times of an owner's session follow the clock when it is set.
+        if (ownersSession) processPendingLocalTimerClockCorrections();
+
         // update the current time.
         lockboxGetTimeOfDay(&tv, nullptr);
         currentDatetimeMs =
@@ -179,8 +209,14 @@ static void runBreakTimer(LKBX *plkbx) {
                 stamped = true;
                 stampedAt = millis();
             }
-            breakMax = preferences.getULong64(Keys::Session::breakMax, 0);
+            breakMax = preferences.getBreakLength();
             //            breakMax = 1000 * 30;  // 30 seconds.
+            if (ownersSession) {
+                // Gone for a moment before the page is, when the break ends.
+                const uint64_t stored =
+                    preferences.getULong64(Keys::Session::breakStart, 0);
+                if (stored != 0) breakStart = stored;
+            }
             lockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
             chasterControlled =
                 preferences.getBool(Keys::Session::chasterControlled, false);
@@ -188,6 +224,7 @@ static void runBreakTimer(LKBX *plkbx) {
             String requestedBy = preferences.getString(Keys::Session::requestedBy, "");
             if (requestedBy.isEmpty()) requestedBy = "Your dashboard";
             preferences.end();
+            ownersSession = ownerSession::holdsLocked();
             xSemaphoreGive(preferencesMutex);
             if (!pageDrawn || requested != endRequested ||
                 (requested && requestedBy != displayedRequester)) {
@@ -204,7 +241,15 @@ static void runBreakTimer(LKBX *plkbx) {
             endRequested = requested;
         }
 
-        if (breakEndsAtLockWindow(chasterControlled, isTimeSynced, lockEnd,
+        // The clock was set a moment ago, and the times have not followed yet.
+        if (ownersSession &&
+            !ownerSession::sameClock(breakStart, currentDatetimeMs)) {
+            vTaskDelay(250 / portTICK_PERIOD_MS);
+            continue;
+        }
+
+        if (breakEndsAtLockWindow(chasterControlled,
+                                  isTimeSynced || ownersSession, lockEnd,
                                   currentDatetimeMs) &&
             plkbx->sm->process_event(TimerExpired{})) {
             ESP_LOGW(BREAK_TIMER_TAG,
@@ -328,9 +373,7 @@ void LKBX::startBreakTimer() {
             lockboxGetTimeOfDay(&tv, nullptr);
             now = ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
 
-            preferences.putULong64(Keys::Session::breakStart,
-                                   newBreakStartLocked(now));
-            preferences.putBool(Keys::Session::isActiveBreak, true);
+            storeBreakStart(newBreakStartLocked(now));
             ESP_LOGD(TASKDEBUG_TAG, "Break flag set synchronously at %llu",
                      now);
         }
@@ -373,13 +416,14 @@ void LKBX::drawBreakCooldown(bool initial) {
     const uint64_t breakReg = preferences.getULong64(Keys::Session::breakReg, 0);
     const uint64_t breakLast = preferences.getULong64(Keys::Session::breakLast, 0);
     const uint64_t lockStart = preferences.getULong64(Keys::Session::lockStart, 0);
+    const uint64_t breakFrom = storedBreakFrom();
     preferences.end();
     xSemaphoreGive(preferencesMutex);
 
     struct timeval tv{};
     lockboxGetTimeOfDay(&tv, nullptr);
     const uint64_t now = uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
-    const uint64_t remaining = breakCooldownRemaining(breakLast, lockStart, breakReg, now);
+    const uint64_t remaining = breakCooldownRemaining(breakLast, lockStart, breakReg, now, breakFrom);
     if (remaining == 0) {
         sm->process_event(Done{});
         return;
@@ -402,6 +446,7 @@ void LKBX::startBreakPreflight() const {
     uint64_t breakLast = 0;
     uint64_t lockStart = 0;
     uint64_t breakReg = 0;
+    uint64_t breakFrom = 0;
     uint64_t currentDatetimeMs;
     struct timeval tv{};
     lockboxGetTimeOfDay(&tv, nullptr);
@@ -418,12 +463,13 @@ void LKBX::startBreakPreflight() const {
         breakLast = preferences.getULong64(Keys::Session::breakLast, 0);
         lockStart = preferences.getULong64(Keys::Session::lockStart, 0);
         breakReg = preferences.getULong64(Keys::Session::breakReg, 0);
+        breakFrom = storedBreakFrom();
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
 
     switch (evaluateBreakPreflight(isBreak, keyholderOnly, breakLast, lockStart,
-                                   breakReg, currentDatetimeMs)) {
+                                   breakReg, currentDatetimeMs, breakFrom)) {
         case BreakPreflight::NOT_ENABLED:
             sm->process_event(Error{.error = ErrorT::BREAK_NOT_ENABLED});
             return;

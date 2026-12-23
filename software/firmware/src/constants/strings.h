@@ -29,6 +29,9 @@ namespace Str {
         constexpr char DONE[] PROGMEM = "Done";
         constexpr char CANCEL[] PROGMEM = "Cancel";
         constexpr char FORGET[] PROGMEM = "Forget";
+        constexpr char ALLOW[] PROGMEM = "Allow";
+        constexpr char REFUSE[] PROGMEM = "Refuse";
+        constexpr char REMOVE[] PROGMEM = "Remove";
     }  // namespace Action
 
     // ── QR / Loading screen text
@@ -246,6 +249,12 @@ namespace Str {
         // (ui/timeLine.h).
         constexpr char CLOCK_FOR_TIME[] PROGMEM =
             "Time shows once the clock is set";
+        // Under the time left of the owner's session once the box has lost
+        // its clock (ownerSession::missesClockLocked), without Wi-Fi and with.
+        constexpr char CLOCK_LOST_WIFI[] PROGMEM =
+            "Clock lost. Connect Wi-Fi to set it.";
+        constexpr char CLOCK_LOST_WAIT[] PROGMEM =
+            "Clock lost. Waiting for the time.";
         // Shown instead of the countdown while a Chaster freeze holds the
         // session. The optional reason is drawn beneath it.
         constexpr char FROZEN_BY_CHASTER[] PROGMEM = "Frozen by Chaster";
@@ -358,6 +367,62 @@ namespace Str {
         constexpr char BLE_FORGET_FAILED_DESC[] PROGMEM =
             "Some paired devices could not be forgotten. Go back and try "
             "again.";
+
+        // The offer of an app that controls the box: "<name> via <app> wants
+        // to lock this box for <time>" and what the wearer can do about it
+        // (ui/ownerText.h). Without emergency unlock no lock takes longer than
+        // seven days (kLockedInMaxMs, utils/ownerSession.h).
+        constexpr char OWNER_OFFER_VIA[] PROGMEM = " via ";
+        constexpr char OWNER_OFFER_WANTS[] PROGMEM =
+            " wants to lock this box for ";
+        constexpr char OWNER_OFFER_HIDDEN[] PROGMEM = "a hidden time";
+        constexpr char OWNER_OFFER_HIDDEN_LIMIT[] PROGMEM =
+            "a hidden time, 7 days at most";
+        constexpr char OWNER_OFFER_EMERGENCY_ON[] PROGMEM =
+            ". You can open it with emergency unlock. Cancels in 5 min if not "
+            "answered.";
+        constexpr char OWNER_OFFER_EMERGENCY_OFF[] PROGMEM =
+            ". Emergency unlock is OFF: only the app can open the box sooner, "
+            "or add time.";
+
+        // An app that controls the box, or asks to (services/owner.h). The
+        // app's name stands between the two parts of a text
+        // (ui/ownerText.h).
+        constexpr char OWNER_ASK_TITLE[] PROGMEM = "Allow App Control?";
+        constexpr char OWNER_ASK_BEFORE[] PROGMEM = "Let ";
+        constexpr char OWNER_ASK_AFTER[] PROGMEM =
+            " control this Lockbox? It can offer you a lock, change its time "
+            "and open the box.";
+        constexpr char OWNER_WAITING_TITLE[] PROGMEM = "App Allowed";
+        constexpr char OWNER_WAITING_BEFORE[] PROGMEM = "Waiting for ";
+        constexpr char OWNER_WAITING_AFTER[] PROGMEM =
+            " to finish. Keep the phone near this Lockbox.";
+        constexpr char OWNER_DONE_TITLE[] PROGMEM = "App Control On";
+        constexpr char OWNER_DONE_AFTER[] PROGMEM =
+            " controls this Lockbox from now on. To end this, choose Remove "
+            "Owner in Settings while the box is unlocked.";
+        constexpr char OWNER_FAILED_TITLE[] PROGMEM = "App Not Added";
+        constexpr char OWNER_FAILED_AFTER[] PROGMEM =
+            " did not finish, so it does not control this Lockbox. Start "
+            "again in the app.";
+        // Add time on Ready to unlock: the dashboard knows nothing of a lock
+        // that such an app started.
+        constexpr char ADD_TIME_TITLE[] PROGMEM = "Add time";
+        constexpr char ADD_TIME_DESC[] PROGMEM =
+            "Scan to add time to this session on your dashboard.";
+        constexpr char OWNER_ADD_TIME_BEFORE[] PROGMEM = "Ask in ";
+        constexpr char OWNER_ADD_TIME_AFTER[] PROGMEM =
+            " for more time. Your dashboard cannot change this lock.";
+        constexpr char OWNER_REMOVE_TITLE[] PROGMEM = "Remove Owner";
+        constexpr char OWNER_REMOVE_AFTER[] PROGMEM =
+            " will no longer control this Lockbox. Its phone stays paired "
+            "until you choose Forget Bluetooth.";
+        constexpr char OWNER_REMOVED_TITLE[] PROGMEM = "Owner Removed";
+        constexpr char OWNER_REMOVED_DESC[] PROGMEM =
+            "No app controls this Lockbox any more.";
+        constexpr char OWNER_REMOVE_FAILED_TITLE[] PROGMEM = "Not Removed";
+        constexpr char OWNER_REMOVE_FAILED_DESC[] PROGMEM =
+            "The app still controls this Lockbox. Go back and try again.";
     }  // namespace Screen
 
     // ── QR label badges
@@ -387,6 +452,7 @@ namespace Str {
         constexpr char PAIRING[] PROGMEM = "Pairing";
         constexpr char BLUETOOTH_PAIRING[] PROGMEM = "Bluetooth Pairing";
         constexpr char FORGET_BLUETOOTH[] PROGMEM = "Forget Bluetooth";
+        constexpr char REMOVE_OWNER[] PROGMEM = "Remove Owner";
         constexpr char UPDATE_DEVICE[] PROGMEM = "Update Device";
         constexpr char ENROL_IN_ALPHA[] PROGMEM = "Enrol in Alpha";
         constexpr char VOTE_LINK[] PROGMEM = "Vote Link";
@@ -457,6 +523,9 @@ namespace Str {
         constexpr char REQUESTED_BY[] PROGMEM = "requestedBy";
         constexpr char BREAK_LAST[] PROGMEM = "breakLast";
         constexpr char BREAK_START[] PROGMEM = "breakStart";
+        // The app that uses the box, "" when none does (state reports and
+        // activity logs of builds with owner control).
+        constexpr char IN_USE_BY[] PROGMEM = "inUseBy";
         constexpr char IS_ACTIVITY_LOG[] PROGMEM = "isActivityLog";
         constexpr char CURRENT_STATE[] PROGMEM = "currentState";
         constexpr char TMR1[] PROGMEM = "tmr1";
@@ -645,6 +714,8 @@ namespace Str {
         constexpr char BACK_LONG[] PROGMEM = "buttonBack, long press";
         constexpr char NIMBLE_WRITE[] PROGMEM = "NimBLE onWrite";
         constexpr char BLE_PAIRING_CODE[] PROGMEM = "Bluetooth pairing code";
+        constexpr char OWNER_QUESTION[] PROGMEM = "app asks for control";
+        constexpr char OWNER_COMMAND[] PROGMEM = "command of the owner's app";
         constexpr char MQTT_DATA[] PROGMEM = "MQTT_EVENT_DATA";
         constexpr char STATE_MACHINE[] PROGMEM = "stateMachine";
         constexpr char UNLOCK_TIMER[] PROGMEM = "UnlockTimer";
