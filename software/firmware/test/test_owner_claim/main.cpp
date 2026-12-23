@@ -194,6 +194,8 @@ struct Context {
     MenuItemE option = MenuItemE::BACK;
     bool releasesItself = false;
     bool readyToUnlock = false;
+    // The stored offer still waits for the wearer's answer.
+    bool lockOffered = true;
 
     int draws = 0;
     int pairingOpens = 0;
@@ -275,6 +277,7 @@ struct Fixture {
             return c.releasesItself;
         };
         auto showsReadyToUnlock = [](Context& c) { return c.readyToUnlock; };
+        auto isLockOffered = [](Context& c) { return c.lockOffered; };
 
         return make_transition_table(
             *"home"_s = "home.idle"_s,
@@ -312,6 +315,15 @@ static void ask(Machine& machine, Context& c) {
     TEST_ASSERT_TRUE(machine.is("ownerClaim"_s));
     TEST_ASSERT_TRUE(c.screen.page() == Page::ASKING);
     c.now += Claim::kReadMs;
+}
+
+// Bluetooth Pairing, opened from the lock menu.
+static void openLockedPairing(Machine& machine, Context& c) {
+    machine.process_event(GoLockMenu{});
+    c.option = MenuItemE::BLUETOOTH_PAIRING;
+    machine.process_event(ButtonPress{});
+    TEST_ASSERT_TRUE(machine.is("lockMenu.pairing"_s));
+    TEST_ASSERT_EQUAL_INT(1, c.pairingOpens);
 }
 
 void test_a_press_on_the_box_gives_it_an_owner() {
@@ -473,6 +485,27 @@ void test_what_takes_the_page_away_takes_the_question_back() {
     }
 }
 
+// The event of an offer can arrive again after the wearer has answered it.
+void test_an_answered_offer_takes_no_page_away() {
+    Context c;
+    c.lockOffered = false;
+    Machine machine{c};
+    ask(machine, c);
+    machine.process_event(LockOffered{});
+    TEST_ASSERT_TRUE(machine.is("ownerClaim"_s));
+    TEST_ASSERT_TRUE(c.claim.state() == State::WAITING);
+    TEST_ASSERT_EQUAL_INT(0, c.paddleOpens);
+
+    Context d;
+    d.lockOffered = false;
+    Machine locked{d};
+    openLockedPairing(locked, d);
+    locked.process_event(LockOffered{});
+    TEST_ASSERT_TRUE(locked.is("lockMenu.pairing"_s));
+    TEST_ASSERT_EQUAL_INT(0, d.breaksCleared);
+    TEST_ASSERT_EQUAL_INT(0, d.paddleOpens);
+}
+
 void test_the_question_comes_up_nowhere_else() {
     Context c;
     Machine machine{c};
@@ -485,14 +518,6 @@ void test_the_question_comes_up_nowhere_else() {
 }
 
 // --- Bluetooth Pairing from the lock menu ---
-
-static void openLockedPairing(Machine& machine, Context& c) {
-    machine.process_event(GoLockMenu{});
-    c.option = MenuItemE::BLUETOOTH_PAIRING;
-    machine.process_event(ButtonPress{});
-    TEST_ASSERT_TRUE(machine.is("lockMenu.pairing"_s));
-    TEST_ASSERT_EQUAL_INT(1, c.pairingOpens);
-}
 
 void test_the_lock_menu_pairs_and_comes_back() {
     for (const bool withBack : {false, true}) {
@@ -599,6 +624,7 @@ int main(int, char**) {
         test_an_app_that_never_confirms_leaves_the_box_without_an_owner);
     RUN_TEST(test_a_busy_display_only_delays_the_page);
     RUN_TEST(test_what_takes_the_page_away_takes_the_question_back);
+    RUN_TEST(test_an_answered_offer_takes_no_page_away);
     RUN_TEST(test_the_question_comes_up_nowhere_else);
     RUN_TEST(test_the_lock_menu_pairs_and_comes_back);
     RUN_TEST(test_retry_opens_a_new_window_from_the_lock_menu);
