@@ -28,6 +28,7 @@
 #include "utils/lastWill.h"
 #include "utils/lockedReport.h"
 #include "utils/serverClear.h"
+#include "utils/syncOrder.h"
 
 // TLS CA certificates for MQTT broker verification
 #ifdef VERSIONDEV
@@ -88,6 +89,8 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
     ParsedMessage message;
     // Whether the held session shows its timer (MQTT_EVENT_DATA only).
     bool timerDisplayed = true;
+    // When the dashboard signed the message, 0 when it is not known.
+    uint64_t signedAtMs = 0;
 
     switch (event->event_id) {
         case MQTT_EVENT_BEFORE_CONNECT:
@@ -175,7 +178,8 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                                        event->retain) !=
                 lockbox::security::FrameResult::complete) break;
             if (!openCloudCommand(mqttTopic, commandFrame()->data(),
-                                  commandFrame()->size(), mqtt_data_string)) {
+                                  commandFrame()->size(), mqtt_data_string,
+                                  signedAtMs)) {
                 commandFrame()->reset();
                 break;
             }
@@ -185,6 +189,25 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
             if (!message.valid) {
                 ESP_LOGE(MQTT_TAG, "Invalid JSON message");
                 break;
+            }
+
+            // A sync the dashboard made before one the box has already taken
+            // changes nothing, and lights no screen (utils/syncOrder.h).
+            if (message.type == MessageType::SYNC) {
+                const syncOrder::Verdict order = syncOrder::tracker.take(
+                    signedAtMs, doc[Str::Json::SESSION_ID] | "");
+                if (order == syncOrder::Verdict::IGNORE) {
+                    ESP_LOGW(MQTT_TAG,
+                             "Ignoring a sync that a newer one has overtaken");
+                    break;
+                }
+                if (order == syncOrder::Verdict::CONFIRM) {
+                    ESP_LOGW(MQTT_TAG,
+                             "A newer sync for another session came first "
+                             "-- asking the dashboard");
+                    lkbx->confirmServerClear();
+                    break;
+                }
             }
 
             // A message lights the screen, except a sync while the session

@@ -23,8 +23,10 @@ void applyAuthCommandKey(const String& commandKey);
 // already accepted once (the replay ring survives reboots and sign-ins). Also
 // false, without a log line, for one of this box's own state reports: the
 // broker returns them on the topic they were published to (utils/ownReports.h).
+// `signedAtMs` receives the time the dashboard signed the command, 0 for plain
+// JSON: messages can overtake each other on the way (utils/syncOrder.h).
 bool openCloudCommand(const char* topic, const char* frame, size_t size,
-                      String& command);
+                      String& command, uint64_t& signedAtMs);
 
 // Seals a state report or activity log for `topic` (r3 with its kind and a
 // nonce on a v2 topic, r2 on the MAC topic), so other broker clients can
