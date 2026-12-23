@@ -24,9 +24,9 @@ struct Result;
 // owner.release or Settings > Remove Owner. Forget Bluetooth, a restart and an
 // update leave it alone; only erasing NVS also removes it.
 //
-// Only a build with owner control (kOwnerControlEnabled) uses any of this.
-// Every caller asks that constant first, so the other builds do not even link
-// it.
+// Only a build with owner control (kOwnerControlEnabled) has any of this. Every
+// caller asks that constant first, and a build that has it off does not link
+// where one forgets to.
 namespace boxOwner {
 
 // Reads the stored key. Once, before Bluetooth starts.

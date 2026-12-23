@@ -763,18 +763,20 @@ void dropPendingChange() {
 // More time comes from whoever started the lock: the dashboard, or the app
 // that controls the box, which the dashboard knows nothing of.
 void LKBX::drawAddTime() {
-    String app;
-    if (kOwnerControlEnabled &&
-        xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
-        app = ownerSession::reportLocked().inUseBy;
-        xSemaphoreGive(preferencesMutex);
-    }
-    if (!app.isEmpty()) {
-        drawNotice(Str::Screen::ADD_TIME_TITLE,
-                   namingApp(Str::Screen::OWNER_ADD_TIME_BEFORE, app.c_str(),
-                             Str::Screen::OWNER_ADD_TIME_AFTER),
-                   Action{.visible = false}, backAction);
-        return;
+    if (kOwnerControlEnabled) {
+        String app;
+        if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            app = ownerSession::reportLocked().inUseBy;
+            xSemaphoreGive(preferencesMutex);
+        }
+        if (!app.isEmpty()) {
+            drawNotice(Str::Screen::ADD_TIME_TITLE,
+                       namingApp(Str::Screen::OWNER_ADD_TIME_BEFORE,
+                                 app.c_str(),
+                                 Str::Screen::OWNER_ADD_TIME_AFTER),
+                       Action{.visible = false}, backAction);
+            return;
+        }
     }
     drawQRCode(Str::Screen::ADD_TIME_TITLE, Str::Screen::ADD_TIME_DESC,
                String(RAD_SERVER) + "/app", "Dashboard",
@@ -910,12 +912,14 @@ void LKBX::drawWelcomePage() {
 
 // Forget Bluetooth and Remove Owner have the two pages below in common: each
 // asks first, then says what came of it.
+#if LKBX_OWNER
 bool LKBX::choseForget() {
     const int chosen = normalizeOption(encoder.readEncoder(), menuSize);
     const MenuItemE item = activeMenu[chosen].id;
-    removesOwner = kOwnerControlEnabled && item == MenuItemE::REMOVE_OWNER;
+    removesOwner = item == MenuItemE::REMOVE_OWNER;
     return removesOwner || item == MenuItemE::FORGET_BLUETOOTH;
 }
+#endif
 
 void LKBX::drawBleForgetConfirm() {
     if (kOwnerControlEnabled && removesOwner) {

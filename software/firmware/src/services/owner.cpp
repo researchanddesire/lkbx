@@ -1,5 +1,7 @@
 #include "services/owner.h"
 
+#if LKBX_OWNER
+
 #include <Arduino.h>
 #include <RadBle.h>
 #include <esp_log.h>
@@ -129,9 +131,9 @@ void load() {
         stored && preferences.getBytes(Keys::Owner::key, key, sizeof(key)) ==
                       sizeof(key);
     preferences.end();
-    // Nobody can open the box from afar any more, so the wearer has to be able
-    // to.
-    if (stored && !read) ownerSession::allowEmergencyUnlockLocked();
+    // Without the key, damaged or gone, nobody can open the box from afar any
+    // more, so the wearer of an owner's lock has to be able to.
+    if (!read) ownerSession::allowEmergencyUnlockLocked();
     xSemaphoreGive(preferencesMutex);
 
     std::lock_guard<std::mutex> lock(ownerMutex);
@@ -372,3 +374,5 @@ bool remove() {
 }
 
 }  // namespace boxOwner
+
+#endif  // LKBX_OWNER

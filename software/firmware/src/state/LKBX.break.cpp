@@ -52,6 +52,14 @@ static void storeBreakStart(uint64_t startMs) {
     preferences.putBool(Keys::Session::isActiveBreak, true);
 }
 
+// When the wearer may take the next break, on a box that lost its clock since
+// the last one (utils/ownerSession.h). 0 when the stored times say it. The
+// session's namespace is open.
+static uint64_t storedBreakFrom() {
+    if (!lockbox::security::kOwnerControlEnabled) return 0;
+    return preferences.getULong64(Keys::Session::breakFrom, 0);
+}
+
 // The break page's work. Its strings are freed when it returns; declared in
 // the task function they never would be, because vTaskDelete does not return
 // (see LKBX::runUnlockTimer).
@@ -374,7 +382,7 @@ void LKBX::drawBreakCooldown(bool initial) {
     const uint64_t breakReg = preferences.getULong64(Keys::Session::breakReg, 0);
     const uint64_t breakLast = preferences.getULong64(Keys::Session::breakLast, 0);
     const uint64_t lockStart = preferences.getULong64(Keys::Session::lockStart, 0);
-    const uint64_t breakFrom = preferences.getULong64(Keys::Session::breakFrom, 0);
+    const uint64_t breakFrom = storedBreakFrom();
     preferences.end();
     xSemaphoreGive(preferencesMutex);
 
@@ -421,7 +429,7 @@ void LKBX::startBreakPreflight() const {
         breakLast = preferences.getULong64(Keys::Session::breakLast, 0);
         lockStart = preferences.getULong64(Keys::Session::lockStart, 0);
         breakReg = preferences.getULong64(Keys::Session::breakReg, 0);
-        breakFrom = preferences.getULong64(Keys::Session::breakFrom, 0);
+        breakFrom = storedBreakFrom();
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }

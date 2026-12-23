@@ -5,6 +5,8 @@
 
 #include <mutex>
 
+#include "BleControlPolicy.h"
+
 extern SemaphoreHandle_t preferencesMutex;
 
 struct SessionTiming {
@@ -47,7 +49,9 @@ class LockboxPreferences : public Preferences {
     bool sessionIdentityCached = false;
     String cachedSessionId;
     String cachedLockState;
+#if LKBX_OWNER
     String cachedOwnerApp;
+#endif
     bool lockedStateCached = false;
     bool cachedLocked = false;
     bool sessionTimingCached = false;

@@ -828,7 +828,8 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             // lockout page always uses it: its line sits under the
             // description, in a band the larger face's digits would fill.
             const bool isNotice = timeLine::isNotice(shows);
-            if (clockLost && !isEmergencyBlocked) {
+            if (lockbox::security::kOwnerControlEnabled && clockLost &&
+                !isEmergencyBlocked) {
                 next.write(Layout::NOTED_TIME, timeStr,
                            timeLine::clockLostText(wifiUp));
                 return next;

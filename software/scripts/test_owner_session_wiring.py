@@ -196,7 +196,7 @@ class TheStart(unittest.TestCase):
         """No app can sign for such a box, so nobody can open it from afar."""
         body = block(read("services/owner.cpp"), "void load(")
         self.assertIn(
-            "if (stored && !read) ownerSession::allowEmergencyUnlockLocked();",
+            "if (!read) ownerSession::allowEmergencyUnlockLocked();",
             body)
 
 

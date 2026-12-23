@@ -73,15 +73,21 @@ bool LockboxPreferences::getSessionIdentity(String& id, String& state,
             ? getString(Keys::Session::sessionId, "") : String();
         cachedLockState = isKey(Keys::Session::lockState)
             ? getString(Keys::Session::lockState, "") : String();
-        if (lockbox::security::kOwnerControlEnabled) {
-            cachedOwnerApp = getStoredString(Keys::Session::ownerApp);
-        }
+#if LKBX_OWNER
+        cachedOwnerApp = getStoredString(Keys::Session::ownerApp);
+#endif
         end();
         sessionIdentityCached = true;
     }
     id = cachedSessionId;
     state = cachedLockState;
-    if (ownerApp != nullptr) *ownerApp = cachedOwnerApp;
+    if (ownerApp != nullptr) {
+#if LKBX_OWNER
+        *ownerApp = cachedOwnerApp;
+#else
+        *ownerApp = "";
+#endif
+    }
     return true;
 }
 

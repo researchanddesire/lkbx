@@ -153,7 +153,9 @@ class LKBX {
                             const Action &left);
     // Remove Owner asks and answers on the pages of Forget Bluetooth. The
     // guard into them notes which of the two was chosen.
+#if LKBX_OWNER
     bool choseForget();
+#endif
     bool removesOwner = false;
     void drawBleForgetConfirm();
     void drawBleForgotten();
@@ -443,7 +445,11 @@ class LKBX {
             auto blePairingCanRetry = [](LKBX &o) { return o.blePairingCanRetry(); };
             auto drawBlePairing = [](LKBX &o) { o.drawBlePairingPage(); };
             auto drawWelcomeBlePairing = [](LKBX &o) { o.drawWelcomeBlePairing(); };
+#if LKBX_OWNER
             auto choseForget = [](LKBX &o) { return o.choseForget(); };
+#else
+            auto choseForget = isOption(MenuItemE::FORGET_BLUETOOTH);
+#endif
             auto drawBleForgetConfirm = [](LKBX &o) { o.drawBleForgetConfirm(); };
             auto forgetBlePairings = [](LKBX &o) { o.forgetBlePairings(); };
             auto drawBleForgotten = [](LKBX &o) { o.drawBleForgotten(); };

@@ -15,7 +15,8 @@ void LKBX::checkOfferedLock() {
     xSemaphoreGive(preferencesMutex);
     if (!loaded) return;
 
-    const bool byOwner = !ownerApp.isEmpty();
+    const bool byOwner =
+        lockbox::security::kOwnerControlEnabled && !ownerApp.isEmpty();
     const uint32_t now = millis();
     // An offer received during boot/calibration can miss its first event.
     // Retry when the state machine reaches a screen that handles offers, and
