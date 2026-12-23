@@ -690,6 +690,21 @@ void theClockWasNeverSet() {
   assert(left() == before - kSecond);
 }
 
+// A timer the wearer started has the same two notes (services/localEnds.h).
+// What one of them left behind is not taken for the owner's.
+void aTimerOfTheWearerLeavesNothingBehind() {
+  newBox(kNow);
+  setNumber(Keys::Session::keptEnd, kNow + 40 * kDay);
+  setNumber(Keys::Session::timeLeft, kMinute);
+  start(0);
+  lockFor(3 * kHour);
+  assert(left() == 3 * kHour && !read().clockLost && !missesClockLocked());
+  assert(number(Keys::Session::timeLeft) == 3 * kHour);
+  assert(number(Keys::Session::keptEnd) == 0);
+  setClock(kNow + kDay);
+  assert(left() == 3 * kHour - kSecond);
+}
+
 // The break the box is on is not over sooner or later for it, and a wait for
 // the next one goes on.
 void theClockIsLostAroundABreak() {
@@ -1155,6 +1170,7 @@ int main() {
   theClockIsLost();
   theClockIsLostAroundABreak();
   theClockWasNeverSet();
+  aTimerOfTheWearerLeavesNothingBehind();
   anythingInAnyOrder();
   theClockIsCorrected();
   busyPreferences();

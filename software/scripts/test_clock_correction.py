@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Play clock corrections with the real clockCorrection.cpp and settings.cpp.
+"""Play clock corrections with the real clockCorrection.cpp, localEnds.cpp and
+settings.cpp.
 
 The preferences are an in-memory fake that outlives a restart, as NVS does;
 the wall clock and the monotonic clock are driven by the test.
@@ -49,6 +50,7 @@ CORRECTION_TEST = r'''
 
 #include "Arduino.h"
 #include "constants/PerferenceKeys.h"
+#include "services/localEnds.h"
 #include "services/settings.h"
 #include "utils/clockCorrection.h"
 #include "utils/trustedClock.h"
@@ -81,6 +83,7 @@ void start(int64_t clockMs) {
   wallMs = clockMs;
   monotonicUs = 0;
   pass(4 * kSecond);
+  localEnds::checkAtStart();
 }
 
 // The dashboard's time arrives, as updateTime() takes it.
@@ -101,6 +104,14 @@ uint64_t storedEnd() {
 
 int64_t left() { return static_cast<int64_t>(storedEnd()) - wallMs; }
 
+// The wearer starts a timer, and the paddle locks.
+void lockFor(uint64_t durationMs) {
+  assert(saveLocalLockTimerDuration(durationMs));
+  preferences.begin(Keys::base);
+  preferences.putBool(Keys::Base::isLocked, true);
+  preferences.end();
+}
+
 void clearPreferences() {
   for (const char* name : {Keys::base, Keys::session}) {
     preferences.begin(name);
@@ -113,18 +124,20 @@ void clearPreferences() {
 void timerOutlivesPowerLoss() {
   clearPreferences();
   start(kNow);
-  assert(saveLocalLockTimerDuration(3 * kHour));
+  lockFor(3 * kHour);
   const uint64_t end = storedEnd();
   assert(end == static_cast<uint64_t>(wallMs + 3 * kHour));
 
+  // Until the time arrives it goes on with what was left.
   start(0);
   assert(!isWallClockSet());
+  assert(left() == 3 * kHour);
   const uint32_t version = localTimerCorrectionVersion();
-  assert(!setClock(kNow + 10 * kMinute));
+  assert(setClock(kNow + 10 * kMinute));
   assert(isWallClockSet());
   assert(storedEnd() == end);
   assert(left() == 3 * kHour + 4 * kSecond - 10 * kMinute);
-  assert(localTimerCorrectionVersion() == version);
+  assert(localTimerCorrectionVersion() == version + 1);
 
   // The correction has been dealt with: it is not looked at again.
   assert(!processPendingLocalTimerClockCorrections());
@@ -132,20 +145,24 @@ void timerOutlivesPowerLoss() {
 
   // The timer ran out while the box had no power.
   start(0);
-  assert(!setClock(kNow + 24 * kHour));
+  assert(setClock(kNow + 24 * kHour));
   assert(storedEnd() == end && left() < 0);
 }
 
 // The clock of a sleeping box drifts; the end of its timer does not.
 void timerOutlivesDrift() {
-  clearPreferences();
-  start(kNow);
-  assert(saveLocalLockTimerDuration(24 * kHour));
-  const uint64_t end = storedEnd();
-  for (int64_t hours : {5, 10, 15}) {
-    start(kNow + hours * kHour - 3 * kMinute);
-    assert(!setClock(kNow + hours * kHour));
-    assert(storedEnd() == end);
+  for (const int64_t drift : {-3 * kMinute, 3 * kMinute}) {
+    clearPreferences();
+    start(kNow);
+    lockFor(24 * kHour);
+    const uint64_t end = storedEnd();
+    for (int64_t hours : {5, 10, 15}) {
+      start(kNow + hours * kHour + drift);
+      assert(!setClock(kNow + hours * kHour));
+      assert(storedEnd() == end);
+      start(wallMs);
+      assert(storedEnd() == end);
+    }
   }
 }
 
@@ -155,7 +172,7 @@ void timerOnUnsetClockMoves() {
   for (const bool restarted : {false, true}) {
     clearPreferences();
     start(0);
-    assert(saveLocalLockTimerDuration(3 * kHour));
+    lockFor(3 * kHour);
     pass(kHour);
     // A restart, or a wake from deep sleep, keeps the clock.
     if (restarted) start(wallMs);
@@ -174,14 +191,14 @@ void timerOfThisRunKeepsItsTime() {
   for (const int64_t jump : {-50 * kMinute, 50 * kMinute}) {
     clearPreferences();
     start(kNow);
-    assert(saveLocalLockTimerDuration(3 * kHour));
+    lockFor(3 * kHour);
     assert(setClock(wallMs + kSecond + jump));
     assert(left() == 3 * kHour - kSecond);
 
     clearPreferences();
     start(kNow);
     assert(!setClock(wallMs + kSecond + jump));
-    assert(saveLocalLockTimerDuration(3 * kHour));
+    lockFor(3 * kHour);
     assert(!processPendingLocalTimerClockCorrections());
     assert(left() == 3 * kHour);
   }
@@ -192,7 +209,7 @@ void timerOfThisRunKeepsItsTime() {
 void busyPreferencesAreTriedAgain() {
   clearPreferences();
   start(0);
-  assert(saveLocalLockTimerDuration(3 * kHour));
+  lockFor(3 * kHour);
   preferencesBusy = true;
   assert(!setClock(kNow));
   preferencesBusy = false;
@@ -203,8 +220,9 @@ void busyPreferencesAreTriedAgain() {
   start(0);
   preferencesBusy = true;
   assert(!setClock(kNow + kHour));
+  assert(storedEnd() != end);
   preferencesBusy = false;
-  assert(!processPendingLocalTimerClockCorrections());
+  assert(processPendingLocalTimerClockCorrections());
   assert(storedEnd() == end);
 }
 
@@ -213,6 +231,7 @@ void dashboardTimerStays() {
   clearPreferences();
   start(kNow);
   preferences.begin(Keys::base);
+  preferences.putBool(Keys::Base::isLocked, true);
   preferences.putBool(Keys::Base::isLockTimer, true);
   preferences.end();
   preferences.begin(Keys::session);
@@ -235,8 +254,8 @@ int main() {
 
 
 def run_with_firmware_clock(test, *flags):
-    """Builds `test` with the firmware's settings, clock correction and owner
-    session, against the fakes above, and runs it."""
+    """Builds `test` with the firmware's settings, clock correction, local
+    ends and owner session, against the fakes above, and runs it."""
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
         (temp / "Preferences.h").write_text(FAKE_PREFERENCES)
@@ -250,6 +269,7 @@ def run_with_firmware_clock(test, *flags):
             f"-I{ROOT / 'lib/LockboxSecurity/src'}",
             str(temp / "test.cpp"),
             str(ROOT / "src/services/settings.cpp"),
+            str(ROOT / "src/services/localEnds.cpp"),
             str(ROOT / "src/services/ownerSession.cpp"),
             str(ROOT / "src/utils/clockCorrection.cpp"),
             "-o", str(temp / "test"),

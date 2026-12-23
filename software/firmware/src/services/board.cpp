@@ -14,6 +14,7 @@
 #include "hardwareHealth.h"
 #include "ina.h"
 #include "lastInteraction.h"
+#include "localEnds.h"
 #include "magnetics.h"
 #include "nimble.h"
 #include "owner.h"
@@ -76,6 +77,7 @@ void initServices() {
     if (lockbox::security::kOwnerControlEnabled) boxOwner::load();
     // Before anything can set the clock.
     ownerSession::checkAtStart();
+    localEnds::checkAtStart();
     initNimble(lkbx);
 
     initWM();

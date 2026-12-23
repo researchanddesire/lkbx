@@ -20,9 +20,13 @@ struct SleepFake {
     // What woke the box, and what its settings say then.
     int wakeCause = 0;
     uint64_t savedDelayMs = 0;
+    // The session of an owner, then a local timer or the emergency lockout.
     bool keepsTime = false;
     bool noteFails = false;
     int notes = 0;
+    bool keepsEnd = false;
+    bool endNoteFails = false;
+    int endNotes = 0;
 };
 inline SleepFake sleepFake;
 constexpr int HIGH = 1, LOW = 0, OUTPUT = 1;
@@ -66,4 +70,11 @@ inline bool noteTime() {
     return !sleepFake.noteFails;
 }
 }  // namespace ownerSession
+namespace localEnds {
+inline bool keepsTime() { return sleepFake.keepsEnd; }
+inline bool noteTime() {
+    ++sleepFake.endNotes;
+    return !sleepFake.endNoteFails;
+}
+}  // namespace localEnds
 inline uint64_t savedTimerSleepDelayMs() { return sleepFake.savedDelayMs; }
