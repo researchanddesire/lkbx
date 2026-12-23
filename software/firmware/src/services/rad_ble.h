@@ -21,3 +21,7 @@ bool initRadBle(NimBLEServer* server);
 bool startBle();
 bool stopBle();
 bool isBlePaused();
+
+// Starts advertising again when it has ended without a client. Called from
+// the delay task (utils/advertisingKeeper.h).
+void serviceBleAdvertising();

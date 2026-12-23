@@ -20,6 +20,14 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 
 - The small icons in the menus and the status bar are now the ones the dashboard uses, from the open [Lucide](https://lucide.dev) set. They look much the same as before.
 
+### Fixed
+
+- A local timer could end decades too late when the box lost all power while the timer ran. It now keeps its end.
+- The box stayed shut when it was unlocked from the dashboard while a break page, Wi-Fi Settings or the result of an update was on the screen. It opened only at its next restart.
+- Locking could fail with E-LOCK-1 when you accepted a lock right after the dashboard had offered it.
+- The box could restart by itself while it locked or unlocked, most likely with an app connected over Bluetooth.
+- After a Bluetooth connection that broke while it was being set up, no app could find the box until it was restarted.
+
 ## 2.0.2 - 2026-12-22
 
 ### Added

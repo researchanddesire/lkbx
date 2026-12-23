@@ -6,6 +6,7 @@
 #include "BleControlPolicy.h"
 #include "FirmwareProvenance.h"
 #include "FirmwareProvenanceResponse.h"
+#include "utils/advertisingKeeper.h"
 #include "utils/bleSessionPolicy.h"
 #include "utils/bleUpdatePolicy.h"
 #include "utils/breakTiming.h"
@@ -1253,3 +1254,20 @@ bool startBle() {
 }
 
 bool isBlePaused() { return blePaused; }
+
+void serviceBleAdvertising() {
+    static AdvertisingKeeper keeper;
+
+    NimBLEServer* server = NimBLEDevice::getServer();
+    NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
+    if (server == nullptr || advertising == nullptr) return;
+
+    const bool wanted = !blePaused && server->getConnectedCount() == 0;
+    if (!keeper.due(wanted, advertising->isAdvertising(), millis())) return;
+
+    const bool started = advertising->start();
+    // An update pauses Bluetooth on a task of its own, perhaps just now.
+    if (blePaused) advertising->stop();
+    ESP_LOGW(NIMBLE_TAG, "Bluetooth was not advertising without a client; %s",
+             started ? "started again" : "could not start it");
+}
