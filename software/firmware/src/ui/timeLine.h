@@ -60,8 +60,10 @@ inline const char* fixedText(Shows shows) {
 // What stands under the time left once the box has lost its clock in the
 // middle of an owner's session. The box goes on with the time it had written
 // down then, which can be more than is really left. Once it is online it gets
-// the time back, and with it the real end.
-inline const char* clockLostText(bool wifiUp) {
+// the time back, and with it the real end. A box with Bluetooth only never is
+// (services/bluetoothOnly.h).
+inline const char* clockLostText(bool wifiUp, bool wifiStaysOff = false) {
+    if (wifiStaysOff) return Str::Screen::CLOCK_LOST;
     return wifiUp ? Str::Screen::CLOCK_LOST_WAIT
                   : Str::Screen::CLOCK_LOST_WIFI;
 }

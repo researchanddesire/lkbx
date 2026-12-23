@@ -166,6 +166,11 @@ void Motor::clear() {
     digitalWrite(3, LOW);
 }
 
+bool Motor::isDriven() {
+    return digitalRead(Pins::MOTOR::A) == HIGH ||
+           digitalRead(Pins::MOTOR::B) == HIGH;
+}
+
 bool Motor::isStateLocked() {
     // Check if the current stored preference state is LOCKED.
     bool isStateLocked = false;

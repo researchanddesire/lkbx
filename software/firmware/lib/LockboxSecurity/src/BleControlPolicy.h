@@ -45,6 +45,25 @@ inline constexpr bool kBlePairingRequired = LKBX_BLE_PAIRING != 0;
 #endif
 inline constexpr bool kOwnerControlEnabled = LKBX_OWNER != 0;
 
+// Whether a box with an owner can be switched to Bluetooth only, so that its
+// owner's app reaches it at any time: Wi-Fi stays off, and on battery the box
+// rests in light sleep and keeps advertising, where it would go into deep
+// sleep otherwise (services/bluetoothOnly.h, services/doze.h).
+//
+// No staging or production profile has it, and no ordinary development
+// profile either: it also needs the SDK settings in
+// sdkconfig.bluetooth-only.defaults, which every build without it must not
+// have. The profile development-r8-bluetooth-only brings both.
+#if defined(LKBX_BLUETOOTH_ONLY_MODE)
+#if !LKBX_OWNER
+#error "LKBX_BLUETOOTH_ONLY_MODE needs owner control (LKBX_OWNER_CONTROL)"
+#endif
+#define LKBX_BLUETOOTH_ONLY 1
+#else
+#define LKBX_BLUETOOTH_ONLY 0
+#endif
+inline constexpr bool kBluetoothOnlyEnabled = LKBX_BLUETOOTH_ONLY != 0;
+
 // RAD BLE operations that reach the product's command handler and change
 // nothing on the box.
 constexpr bool bleOperationOnlyReads(std::string_view operation) {

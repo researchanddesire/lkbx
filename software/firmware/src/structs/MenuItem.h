@@ -30,6 +30,7 @@ enum MenuItemE {
     FORGET_BLUETOOTH,
     UNLOCK,
     REMOVE_OWNER,
+    BLUETOOTH_ONLY,
 };
 
 // struct for menu item. Assignable, so the lock menu can be assembled at run
@@ -82,15 +83,34 @@ static const MenuItem settingsMenu[] = {
     {MenuItemE::UPDATE, Str::Menu::UPDATE_DEVICE, bitmap_update},
     {MenuItemE::ENROL_IN_ALPHA, Str::Menu::ENROL_IN_ALPHA, researchAndDesireBeaker02},
     {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},
-#if LKBX_OWNER
-    // Last, so the menu of a box without an owner ends before it
+    // Last, so the menu of a box without an owner ends before them
     // (settingsMenuFor).
+#if LKBX_BLUETOOTH_ONLY
+    {MenuItemE::BLUETOOTH_ONLY, Str::Menu::BLUETOOTH_ONLY, bitmap_ble_on},
+#endif
+#if LKBX_OWNER
     {MenuItemE::REMOVE_OWNER, Str::Menu::REMOVE_OWNER, bitmap_link_broken},
 #endif
 };
 
 static const int numSettingsMenu =
     sizeof(settingsMenu) / sizeof(settingsMenu[0]);
+
+#if LKBX_BLUETOOTH_ONLY
+// Settings of a box that is switched to Bluetooth only
+// (services/bluetoothOnly.h): nothing that needs Wi-Fi.
+static const MenuItem bluetoothOnlySettingsMenu[] = {
+    {MenuItemE::BACK, Str::Menu::GO_BACK, bitmap_back},
+    {MenuItemE::BLUETOOTH_ONLY, Str::Menu::BLUETOOTH_ONLY, bitmap_ble_on},
+#if LKBX_BLE_PAIRING
+    {MenuItemE::BLUETOOTH_PAIRING, Str::Menu::BLUETOOTH_PAIRING,
+     bitmap_ble_connect},
+    {MenuItemE::FORGET_BLUETOOTH, Str::Menu::FORGET_BLUETOOTH, bitmap_ble_off},
+#endif
+    {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},
+    {MenuItemE::REMOVE_OWNER, Str::Menu::REMOVE_OWNER, bitmap_link_broken},
+};
+#endif
 
 static const MenuItem lockedMenuNoEUnlock[] = {
     {MenuItemE::BACK, Str::Menu::GO_BACK, bitmap_back},
@@ -126,12 +146,20 @@ struct MenuList {
     int size;
 };
 
-// Settings: Remove Owner only while an app controls the box
+// Settings: Bluetooth Only and Remove Owner only while an app controls the box
 // (services/owner.h).
-inline MenuList settingsMenuFor(bool hasOwner) {
-    const bool leavesOut =
-        lockbox::security::kOwnerControlEnabled && !hasOwner;
-    return {settingsMenu, numSettingsMenu - int(leavesOut)};
+inline MenuList settingsMenuFor(bool hasOwner,
+                                [[maybe_unused]] bool bluetoothOnly) {
+#if LKBX_BLUETOOTH_ONLY
+    if (bluetoothOnly) {
+        return {bluetoothOnlySettingsMenu,
+                sizeof(bluetoothOnlySettingsMenu) /
+                    sizeof(bluetoothOnlySettingsMenu[0])};
+    }
+#endif
+    constexpr int forOwners = int(lockbox::security::kOwnerControlEnabled) +
+                              int(lockbox::security::kBluetoothOnlyEnabled);
+    return {settingsMenu, numSettingsMenu - (hasOwner ? 0 : forOwners)};
 }
 
 // The lock menu for a session's settings: Take A Break only when breaks are

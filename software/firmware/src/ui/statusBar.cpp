@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <Fonts/FreeSans9pt7b.h>
+#include <NimBLEDevice.h>
 #include <WiFi.h>
 
 #include "constants/Colors.h"
@@ -9,6 +10,7 @@
 #include "constants/Pins.h"
 #include "constants/Sizes.h"
 #include "constants/strings.h"
+#include "services/bluetoothOnly.h"
 #include "services/display.h"
 #include "services/ina.h"
 #include "services/mqtt.h"
@@ -85,7 +87,17 @@ Icon batteryIcon() {
     return {bitmap_battery_empty, Colors::red};
 }
 
-Icon wifiIcon(bool blink) {
+// In the place of the Wi-Fi icon on a box with Bluetooth only: whether a phone
+// or computer is connected.
+Icon bluetoothIcon() {
+    const NimBLEServer *server = NimBLEDevice::getServer();
+    const bool connected = server != nullptr && server->getConnectedCount() > 0;
+    return {connected ? bitmap_ble_connect : bitmap_ble_on, Colors::white,
+            connected ? Dot::GREEN : Dot::NONE};
+}
+
+Icon radioIcon(bool blink) {
+    if (bluetoothOnly::on()) return bluetoothIcon();
     if (WiFiClass::status() != WL_CONNECTED) {
         return {bitmap_wifi_off, Colors::white, Dot::OFF};
     }
@@ -139,7 +151,7 @@ void update() {
     }
     started = true;
 
-    const Icon icons[3] = {battery, wifiIcon(blink), lockIcon()};
+    const Icon icons[3] = {battery, radioIcon(blink), lockIcon()};
     bool changed = badgeDue;
     for (int i = 0; i < 3; i++) changed |= icons[i] != shown[i];
     if (!changed) return;

@@ -732,6 +732,7 @@ void LKBX::drawLoadingScreen(const String& title, const String& description) {
 // 1 KB of internal RAM each).
 
 using lockbox::security::kBlePairingRequired;
+using lockbox::security::kBluetoothOnlyEnabled;
 using lockbox::security::kOwnerControlEnabled;
 
 namespace {
@@ -839,7 +840,12 @@ bool LKBX::blePairingCanRetry() const {
 }
 
 void LKBX::forgetBlePairings() {
-    if (kOwnerControlEnabled && removesOwner) {
+    if (kBluetoothOnlyEnabled &&
+        chosenToForget == MenuItemE::BLUETOOTH_ONLY) {
+        bleForgetOk = bluetoothOnly::store(!bluetoothOnly::on());
+        return;
+    }
+    if (kOwnerControlEnabled && chosenToForget == MenuItemE::REMOVE_OWNER) {
         bleForgetOk = boxOwner::remove();
         return;
     }
@@ -910,19 +916,34 @@ void LKBX::drawWelcomePage() {
                {Str::Action::NEXT}, {Str::Action::DONT_SHOW_AGAIN});
 }
 
-// Forget Bluetooth and Remove Owner have the two pages below in common: each
-// asks first, then says what came of it.
+// Forget Bluetooth, Remove Owner and Bluetooth Only have the two pages below
+// in common: each asks first, then says what came of it.
 #if LKBX_OWNER
 bool LKBX::choseForget() {
     const int chosen = normalizeOption(encoder.readEncoder(), menuSize);
-    const MenuItemE item = activeMenu[chosen].id;
-    removesOwner = item == MenuItemE::REMOVE_OWNER;
-    return removesOwner || item == MenuItemE::FORGET_BLUETOOTH;
+    chosenToForget = activeMenu[chosen].id;
+    return chosenToForget == MenuItemE::FORGET_BLUETOOTH ||
+           chosenToForget == MenuItemE::REMOVE_OWNER ||
+           (kBluetoothOnlyEnabled &&
+            chosenToForget == MenuItemE::BLUETOOTH_ONLY);
 }
 #endif
 
 void LKBX::drawBleForgetConfirm() {
-    if (kOwnerControlEnabled && removesOwner) {
+    if (kBluetoothOnlyEnabled &&
+        chosenToForget == MenuItemE::BLUETOOTH_ONLY) {
+        const String app = boxOwner::storedName();
+        const bool on = bluetoothOnly::on();
+        drawNotice(
+            Str::Screen::BLE_ONLY_TITLE,
+            on ? namingApp(Str::Screen::BLE_ONLY_TURN_OFF_BEFORE, app.c_str(),
+                           Str::Screen::BLE_ONLY_TURN_OFF_AFTER)
+               : namingApp("", app.c_str(),
+                           Str::Screen::BLE_ONLY_TURN_ON_AFTER),
+            {on ? Str::Action::TURN_OFF : Str::Action::TURN_ON}, backAction);
+        return;
+    }
+    if (kOwnerControlEnabled && chosenToForget == MenuItemE::REMOVE_OWNER) {
         drawNotice(Str::Screen::OWNER_REMOVE_TITLE,
                    namingApp("", boxOwner::storedName().c_str(),
                              Str::Screen::OWNER_REMOVE_AFTER),
@@ -934,7 +955,25 @@ void LKBX::drawBleForgetConfirm() {
 }
 
 void LKBX::drawBleForgotten() {
-    if (kOwnerControlEnabled && removesOwner) {
+    // serviceBluetoothOnly() restarts the box from this page.
+    if (kBluetoothOnlyEnabled && bleForgetOk && bluetoothOnly::restartDue()) {
+        const bool changed = chosenToForget == MenuItemE::BLUETOOTH_ONLY;
+        drawNotice(!changed              ? Str::Screen::OWNER_REMOVED_TITLE
+                   : bluetoothOnly::on() ? Str::Screen::BLE_ONLY_OFF_TITLE
+                                         : Str::Screen::BLE_ONLY_ON_TITLE,
+                   changed ? Str::Screen::BLE_ONLY_RESTARTS_DESC
+                           : Str::Screen::BLE_ONLY_OWNER_REMOVED_DESC,
+                   Action{.visible = false}, Action{.visible = false});
+        return;
+    }
+    if (kBluetoothOnlyEnabled &&
+        chosenToForget == MenuItemE::BLUETOOTH_ONLY) {
+        drawNotice(Str::Screen::BLE_ONLY_FAILED_TITLE,
+                   Str::Screen::BLE_ONLY_FAILED_DESC, {Str::Action::DONE},
+                   backAction);
+        return;
+    }
+    if (kOwnerControlEnabled && chosenToForget == MenuItemE::REMOVE_OWNER) {
         drawNotice(bleForgetOk ? Str::Screen::OWNER_REMOVED_TITLE
                                : Str::Screen::OWNER_REMOVE_FAILED_TITLE,
                    bleForgetOk ? Str::Screen::OWNER_REMOVED_DESC
@@ -1032,3 +1071,29 @@ void LKBX::allowOwner() {
 }
 
 #endif  // LKBX_OWNER
+
+#if LKBX_BLUETOOTH_ONLY
+
+// The box runs the way it was last told to from its next start, and that is
+// now: the wearer has chosen it, or the owner that it was for has gone. The
+// page that says so stays up for a moment, and the app that gave the box up
+// gets its answer.
+void LKBX::serviceBluetoothOnly() {
+    constexpr uint32_t kBeforeRestartMs = 2000;
+    const bool due = bluetoothOnly::restartDue() &&
+                     (sm->is("bleForget.done"_s) || sm->is("home.idle"_s) ||
+                      sm->is("home.settings"_s));
+    if (!due) {
+        bluetoothOnlyChangedMs = 0;
+        return;
+    }
+    if (bluetoothOnlyChangedMs == 0) bluetoothOnlyChangedMs = millis();
+    if (millis() - bluetoothOnlyChangedMs < kBeforeRestartMs) return;
+    ESP_LOGI(BLE_TAG, "Restarting %s Bluetooth only",
+             bluetoothOnly::on() ? "without" : "with");
+    ledcWrite(0, 0);
+    Motor::clear();
+    esp_restart();
+}
+
+#endif  // LKBX_BLUETOOTH_ONLY

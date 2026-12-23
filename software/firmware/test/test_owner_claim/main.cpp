@@ -160,8 +160,8 @@ void test_the_screen_is_out_of_date_until_it_drew_the_last_change() {
 // --- The menus (MenuItem.h) ---
 
 void test_settings_offers_remove_owner_only_with_an_owner() {
-    const MenuList without = settingsMenuFor(false);
-    const MenuList with = settingsMenuFor(true);
+    const MenuList without = settingsMenuFor(false, false);
+    const MenuList with = settingsMenuFor(true, false);
     TEST_ASSERT_EQUAL_INT(without.size + 1, with.size);
     for (int i = 0; i < without.size; i++) {
         TEST_ASSERT_TRUE(without.items[i].id != MenuItemE::REMOVE_OWNER);

@@ -143,6 +143,12 @@ void test_a_lost_clock_says_how_the_real_time_comes_back() {
                              timeLine::clockLostText(true));
     expectCentredInsideTheMargins(measure(timeLine::clockLostText(false)));
     expectCentredInsideTheMargins(measure(timeLine::clockLostText(true)));
+    // With Bluetooth only it does not come back, whatever Wi-Fi is.
+    for (const bool wifiUp : {false, true}) {
+        TEST_ASSERT_EQUAL_STRING("Clock lost. Time may be too long.",
+                                 timeLine::clockLostText(wifiUp, true));
+    }
+    expectCentredInsideTheMargins(measure(timeLine::clockLostText(false, true)));
 }
 
 int main() {

@@ -6,6 +6,7 @@
 #include "constants/LogTags.h"
 #include "constants/Pins.h"
 #include "constants/strings.h"
+#include "doze.h"
 #include "eventLog.h"
 #include "lastInteraction.h"
 #include "machine.h"
@@ -40,6 +41,7 @@ void initButtons() {
             return;
         }
         lkbx->sm->process_event(ButtonPress{});
+        doze::darkenIfAsked();
     });
     buttonEnter->attachLongPressStart([]() {
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
@@ -91,7 +93,7 @@ void initButtons() {
                     hardResetRequestTimer = 0;
                 }
 
-                vTaskDelay(25 / portTICK_PERIOD_MS);
+                doze::pause(25);
             }
         },
         Tasks::button.name, Tasks::button.stackSize, nullptr,

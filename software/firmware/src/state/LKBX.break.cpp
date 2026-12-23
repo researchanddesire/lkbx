@@ -2,6 +2,7 @@
 #include "LKBX.h"
 
 #include "Fonts/FreeSans9pt7b.h"
+#include "services/doze.h"
 #include "services/serverOnline.h"
 #include "ui/Animation.h"
 #include "ui/breakEndText.h"
@@ -314,7 +315,7 @@ static void runBreakTimer(LKBX *plkbx) {
             break;
         }
 
-        vTaskDelay(250 / portTICK_PERIOD_MS);
+        doze::pause(250);
     }
 
     if (stamped) stampBreakEnd();

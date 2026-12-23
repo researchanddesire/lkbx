@@ -1,5 +1,6 @@
 #include "LKBX.h"
 
+#include "services/doze.h"
 #include "services/hardwareHealth.h"
 #include "services/radHil.h"
 #include "services/tasks.h"
@@ -113,7 +114,7 @@ void LKBX::runMenu() {
         // If we're sleeping, don't draw anything (poll often so encoder ISR
         // wake is noticed quickly).
         if (idleState != IdleState::NOT_IDLE) {
-            vTaskDelay(pdMS_TO_TICKS(kRestingPollMs));
+            doze::pause(kRestingPollMs);
             continue;
         }
 
@@ -196,15 +197,18 @@ void LKBX::drawEmergencyMenu() {
 
     // With a voting link the menu offers it right after Go Back, and a hidden
     // timer the dashboard decides offers Unlock after that. A box with an
-    // owner offers Bluetooth Pairing after Wi-Fi Settings. The longest menu
-    // with all of them still fits (maxLockedMenuItems).
+    // owner offers Bluetooth Pairing after Wi-Fi Settings, or in place of it
+    // when it is switched to Bluetooth only. The longest menu with all of them
+    // still fits (maxLockedMenuItems).
     const bool offersVote = settings.voteLink;
     const bool offersUnlock = lockMenuAsksToUnlock();
     const bool offersPairing =
         lockbox::security::kBlePairingRequired && boxOwner::exists();
+    const bool offersWifi = !bluetoothOnly::on();
     const int extras =
         int(offersVote) + int(offersUnlock) + int(offersPairing);
-    if (extras == 0 || menu.size + extras > maxLockedMenuItems) {
+    if ((extras == 0 && offersWifi) ||
+        menu.size + extras > maxLockedMenuItems) {
         showMenu(menu.items, menu.size);
         return;
     }
@@ -212,8 +216,10 @@ void LKBX::drawEmergencyMenu() {
     static MenuItem lockedMenuWithExtras[maxLockedMenuItems];
     int size = 0;
     for (int i = 0; i < menu.size; i++) {
-        lockedMenuWithExtras[size++] = menu.items[i];
-        if (offersPairing && menu.items[i].id == MenuItemE::WIFI_SETTINGS)
+        const bool isWifi = menu.items[i].id == MenuItemE::WIFI_SETTINGS;
+        if (offersWifi || !isWifi)
+            lockedMenuWithExtras[size++] = menu.items[i];
+        if (offersPairing && isWifi)
             lockedMenuWithExtras[size++] = pairingMenuItem;
         if (menu.items[i].id != MenuItemE::BACK) continue;
         if (offersVote) lockedMenuWithExtras[size++] = voteMenuItem;

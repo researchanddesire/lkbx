@@ -17,7 +17,9 @@
 #include "../services/serverOnline.h"
 #include "../services/tasks.h"
 #include "../services/wm.h"
+#include "services/bluetoothOnly.h"
 #include "services/deviceIdentity.h"
+#include "services/doze.h"
 #include "services/eventLog.h"
 #include "services/localEnds.h"
 #include "services/owner.h"
@@ -152,12 +154,12 @@ class LKBX {
     void drawWelcomePage();
     void drawBlePairingCode(uint32_t code, const Action &right,
                             const Action &left);
-    // Remove Owner asks and answers on the pages of Forget Bluetooth. The
-    // guard into them notes which of the two was chosen.
+    // Remove Owner and Bluetooth Only ask and answer on the pages of Forget
+    // Bluetooth. The guard into them notes which of the three was chosen.
 #if LKBX_OWNER
     bool choseForget();
 #endif
-    bool removesOwner = false;
+    MenuItemE chosenToForget = MenuItemE::FORGET_BLUETOOTH;
     void drawBleForgetConfirm();
     void drawBleForgotten();
     // Whether the welcome page itself (not a pairing code over it) is on
@@ -174,6 +176,12 @@ class LKBX {
     ownerPage::Page nextOwnerPage(const boxOwner::Question &question) const;
     void allowOwner();
     ownerPage::Screen ownerScreen;
+#endif
+#if LKBX_BLUETOOTH_ONLY
+    // Restarts the box once it is to run with Bluetooth only, or no longer
+    // (services/bluetoothOnly.h). Delay task.
+    void serviceBluetoothOnly();
+    uint32_t bluetoothOnlyChangedMs = 0;
 #endif
     // A menu page must have its task too (LKBX.menu.cpp,
     // utils/missingTask.h).
@@ -290,7 +298,8 @@ class LKBX {
 
             auto drawMenu = [](LKBX &o) { o.drawMenu(mainMenu, numMainMenu); };
             auto drawSettingsMenu = [](LKBX &o) {
-                const MenuList menu = settingsMenuFor(boxOwner::exists());
+                const MenuList menu =
+                    settingsMenuFor(boxOwner::exists(), bluetoothOnly::on());
                 o.drawMenu(menu.items, menu.size);
             };
             auto drawEmergencyMenu = [](LKBX &o) { o.drawEmergencyMenu(); };
@@ -491,7 +500,10 @@ class LKBX {
             auto drawVoteQR = [](LKBX &o) { o.drawVoteQR(); };
 
             auto drawSleepQR = [](LKBX &o) {
-                o.drawQRCode(Str::Screen::SLEEP_TITLE, Str::Screen::SLEEP_DESC,
+                o.drawQRCode(Str::Screen::SLEEP_TITLE,
+                             doze::replacesDeepSleep()
+                                 ? Str::Screen::SLEEP_IN_REACH_DESC
+                                 : Str::Screen::SLEEP_DESC,
                              Str::Url::DOCS_SLEEP_MODE, Str::Label::INFO,
                              {Str::Action::SLEEP});
             };
@@ -564,14 +576,17 @@ class LKBX {
                              {Str::Action::UNLOCK});
             };
 
-            // Enter opens Wi-Fi setup ("Wi-Fi >") and Back does nothing, so
-            // there is no "< Back". The countdown task draws the time line
-            // between the QR code and the hint (ui/lockoutTimeLine.h).
+            // Enter opens Wi-Fi setup ("Wi-Fi >"), but not on a box with
+            // Bluetooth only, and Back does nothing, so there is no "< Back".
+            // The countdown task draws the time line between the QR code and
+            // the hint (ui/lockoutTimeLine.h).
             auto drawEBlockedQR = [](LKBX &o) {
                 o.drawQRCode(Str::Screen::EBLOCKED_TITLE,
                              Str::Screen::EBLOCKED_DESC,
                              Str::Url::DOCS_EBLOCK_ERROR, Str::Label::INFO,
-                             {Str::Action::WIFI}, Action{.visible = false});
+                             Action{.name = Str::Action::WIFI,
+                                    .visible = !bluetoothOnly::on()},
+                             Action{.visible = false});
             };
 
             auto drawCouldNotConnectQR = [](LKBX &o) {
@@ -803,12 +818,18 @@ class LKBX {
             };
 
             auto needsPairing = [](LKBX &o) { return o.initNeedsPairing; };
+#if LKBX_BLUETOOTH_ONLY
+            auto isBluetoothOnly = [](LKBX &) { return bluetoothOnly::on(); };
+#endif
 
             return make_transition_table(
                 // clang-format off
                 *"init"_s + on_entry<_> / (drawHello),
                 "init"_s + done[isCalibrated] = "init.preflight"_s,
                 "init"_s + done = "calibrate"_s,
+#if LKBX_BLUETOOTH_ONLY
+#include "BluetoothOnlyTransitions.inc"
+#endif
 
                 "calibrate"_s + on_entry<_> / (drawCalibrationQR, calibrateButton),
                 "calibrate"_s + event<ButtonCalibrated> = "calibrate.motor"_s,
