@@ -14,9 +14,22 @@ int64_t currentWallClockMs();
 int64_t currentMonotonicMs();
 ClockSnapshot captureClockSnapshot();
 
+// A clock that has never been set counts up from 1970; a set one is past this.
+static constexpr uint64_t kSetClockFromMs = 946684800000ULL;  // 2000-01-01
+
 // Returns false when the wall clock has not been set yet (year < 2000),
 // which happens before the first NTP sync.
 bool isWallClockSet();
+
+// Whether the stored end of a local timer from before this start of the box
+// moves when the clock is corrected. An end taken from a clock that had never
+// been set counts from 1970 and moves with it. One taken from a set clock is
+// a real date and stays: after a full power loss it is still in NVS while the
+// clock starts at 1970 again, and the jump to the dashboard's time would put
+// it decades ahead (rad-app#3575).
+constexpr bool storedEndMovesWithClock(uint64_t storedEndMs) {
+    return storedEndMs < kSetClockFromMs;
+}
 
 void beginNtpClockCorrectionWindow();
 bool recordNtpClockCorrection(const char* source);
