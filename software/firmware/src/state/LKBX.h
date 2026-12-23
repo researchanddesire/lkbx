@@ -962,23 +962,11 @@ class LKBX {
                 "locking.preflight"_s + done[isLockedTimer] / sendMessage(Str::Protocol::LOCKED) = "locked.timer"_s,
                 "locking.preflight"_s + done[isLocked] / sendMessage(Str::Protocol::LOCKED) = "locked"_s,
                 "locking.preflight"_s + done / sendMessage(Str::Protocol::UNLOCKED) = "home"_s,
-                "locking.preflight"_s + error[isError(ErrorT::CANNOT_LOCK)] / (movePaddleToUnlock) = "locking.errorLock"_s,
-                // CANNOT_UNLOCK is in UnlockErrorTransitions.inc, below.
-                "locking.preflight"_s + error[isError(ErrorT::NO_BACKPLATE)] / (movePaddleToUnlock) = "locking.errorBackplate"_s,
+                // Its errors are in the two fragments below.
                 "locking.preflight"_s + forceUpdate = "update"_s,
 
-                "locking.errorLock"_s + on_entry<_> / (drawErrorLockQR),
-                "locking.errorLock"_s + buttonPress[isLockedTimer] / (lockTimerAction) = "locking"_s,
-                "locking.errorLock"_s + buttonPress[isLocked] / (lockAction) = "locking"_s,
-                "locking.errorLock"_s + backPress / clearCalibration = "calibrate"_s,
-                "locking.errorLock"_s + forceUpdate = "update"_s,
-
+#include "LockErrorTransitions.inc"
 #include "UnlockErrorTransitions.inc"
-
-                "locking.errorBackplate"_s + on_entry<_> / (movePaddleToUnlock, drawErrorNoBackplateQR),
-                "locking.errorBackplate"_s + buttonPress = "restart"_s,
-                "locking.errorBackplate"_s + backPress / clearCalibration = "calibrate"_s,
-                "locking.errorBackplate"_s + forceUpdate = "update"_s,
 
                 "acceptLock"_s + on_entry<_> / (drawAcceptLockQR, logOpen),
                 "acceptLock"_s + buttonPress[acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
