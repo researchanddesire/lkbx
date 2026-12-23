@@ -9,8 +9,6 @@
 class Motor {
     // A motor must have a ina219 sensor to measure the current
 
-    // float array of 3 current measurements
-    float current[3] = {0, 0, 0};
     bool isInverted = false;
 
   private:
