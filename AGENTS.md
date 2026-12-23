@@ -542,4 +542,5 @@ When editing any `hardware/<product>/bom.csv`, follow the RAD BOM standard (fixe
 
 - All firmware tracks expose the read-only boot/`info` identity described in docs/serial-identity.md.
 - Keep one serial input reader; development screen commands register with it.
+- In rig builds a `RAD_HEALTH` record has the USB console to itself (`emitHealth` in `services/radHil.cpp`, `test_console_drain`): every log goes through `serialLog`, which waits while a record leaves the queue. The Arduino core's USB driver cuts up to 62 bytes out of a packet when a task on the other core writes while the packet is being filled, and reports a full write (rad-app#2961). It can also stop sending with the PC still there; `ConsoleDrain` starts it again. Do not print to `Serial` directly from a task that runs beside the observer, and never call `Serial.flush()`: it closes packets the same way and empties the queue when the PC seems to be gone.
 - Report target memory and measured memory separately; a label never authorizes flashing or motion.
