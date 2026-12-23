@@ -1,10 +1,9 @@
 #ifndef LOCKBOX_MOTOR_H
 #define LOCKBOX_MOTOR_H
 
-#include <Adafruit_INA219.h>
-
 #include "Arduino.h"
 #include "constants/Pins.h"
+#include "services/ina.h"
 #include "services/settings.h"
 
 class Motor {
@@ -31,7 +30,7 @@ class Motor {
     int lockId = 0;
     uint32_t lockCount = 0;
     uint32_t unlockCount = 0;
-    Adafruit_INA219 *ina = nullptr;
+    PowerSensor *ina = nullptr;
 
     void calibrate(bool force = false);
     void syncToState();
