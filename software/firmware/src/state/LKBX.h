@@ -1216,6 +1216,9 @@ class LKBX {
     // task: it only notes that the read is wanted. The delay task runs it and
     // tries until one read has completed (serviceStateRead).
     void confirmServerClear() { stateReadPlan.want(); }
+    // The dashboard's word shows that it has not heard of the break this box
+    // is on: report the break again (serverMissedBreak).
+    void repeatUnheardBreak(const SyncOutcome &outcome);
     // Shown over the Wi-Fi setup page when its portal could not be opened,
     // so the page does not offer a network that is not there.
     void drawWifiSetupUnavailable();
