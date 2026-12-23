@@ -17,10 +17,7 @@ namespace bluetoothOnly {
 
 #if LKBX_BLUETOOTH_ONLY
 
-// Once in setup(), when the owner is known and before Wi-Fi starts. With
-// Bluetooth only, nothing ever sets the clock of a box that has lost all its
-// power, so the wearer's own timer and the day after an emergency unlock go on
-// here with what was left of them (utils/lostClock.h).
+// Once in setup(), when the owner is known and before Wi-Fi starts.
 void load();
 
 // Whether this run of the box is one with Bluetooth only. Any task.
@@ -33,22 +30,12 @@ bool store(bool wanted);
 // its owner has gone. Any task.
 bool restartDue();
 
-// The wearer has started a timer of their own. Call with preferencesMutex
-// held, once its end is stored.
-void noteTimerLocked(uint64_t endMs, uint64_t durationMs);
-
-// Writes down every ten minutes what is left. Called all the time by the
-// activity log task.
-void serviceTimes();
-
 #else
 
 inline void load() {}
 constexpr bool on() { return false; }
 constexpr bool store(bool) { return false; }
 constexpr bool restartDue() { return false; }
-inline void noteTimerLocked(uint64_t, uint64_t) {}
-inline void serviceTimes() {}
 
 #endif  // LKBX_BLUETOOTH_ONLY
 

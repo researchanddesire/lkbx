@@ -6,6 +6,7 @@
 #include "constants/LogTags.h"
 #include "bluetoothOnly.h"
 #include "doze.h"
+#include "localEnds.h"
 #include "machine.h"
 #include "magnetics.h"
 #include "memoryDiag.h"
@@ -44,10 +45,11 @@ void initActivityLogTask() {
                     lkbx->checkPendingStateChange();
                     checkPendingSensorChange();
                     if (!bluetoothOnly::on()) serviceNetwork();
-                    // How much time is left of an owner's session, for a box
-                    // that loses its clock.
+                    // How much time is left of an owner's session, a local
+                    // timer or the emergency lockout, for a box that loses its
+                    // clock.
                     ownerSession::serviceTime();
-                    bluetoothOnly::serviceTimes();
+                    localEnds::serviceTime();
                     // The memory picture, once a minute, for the log.
                     serviceMemoryWatch();
                     serviceMemoryDiag();

@@ -11,7 +11,6 @@ ROOT = Path(__file__).resolve().parents[1] / "firmware"
 FAKE_PREFERENCES = r'''
 #pragma once
 #include <cstdint>
-#include <cstring>
 #include <map>
 #include <string>
 using String = std::string;
@@ -57,22 +56,6 @@ class Preferences {
   size_t putBool(const char* key, bool value) { return putString(key, value ? "1" : "0"); }
   size_t putULong64(const char* key, uint64_t value) {
     return putString(key, std::to_string(value).c_str()) ? sizeof(value) : 0;
-  }
-  size_t getBytesLength(const char* key) {
-    return isKey(key) ? values[name(key)].size() : 0;
-  }
-  size_t getBytes(const char* key, void* into, size_t length) {
-    ++reads;
-    const std::string& stored = values[name(key)];
-    if (stored.size() > length) return 0;
-    std::memcpy(into, stored.data(), stored.size());
-    return stored.size();
-  }
-  size_t putBytes(const char* key, const void* value, size_t length) {
-    if (failWrite) return 0;
-    write();
-    values[name(key)].assign(static_cast<const char*>(value), length);
-    return length;
   }
   bool remove(const char* key) { write(); return values.erase(name(key)); }
   // Flash erases the entries one by one.

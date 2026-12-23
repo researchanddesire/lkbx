@@ -30,11 +30,6 @@ namespace Keys {
         constexpr char aside[] = "aside";
         // Settings > Bluetooth Only (services/bluetoothOnly.h).
         constexpr char bluetoothOnly[] = "btOnly";
-        // How much is left of the wearer's own timer and of the day after an
-        // emergency unlock, kept while the box is switched to Bluetooth only
-        // (utils/lostClock.h).
-        constexpr char timerLeft[] = "timerLeft";
-        constexpr char lockoutLeft[] = "lockoutLeft";
     }
 
     namespace Identity {
@@ -73,6 +68,11 @@ namespace Keys {
 
         constexpr char lastUpdated[] = "lastUpdated";
         constexpr char emergencyEnd[] = "emergencyEnd";
+        // For a box that loses its clock during the lockout: how much of it
+        // was left when the box last wrote that down, and its end from before
+        // (services/localEnds.h).
+        constexpr char emergencyLeft[] = "eLeft";
+        constexpr char emergencyKept[] = "eKeptEnd";
         // The emergency unlock's record (utils/emergencyRecord.h). The
         // session it ended, until the dashboard is seen to have ended it too;
         // empty for a local session.
@@ -132,7 +132,8 @@ namespace Keys {
         constexpr char ownerApp[] = "ownerApp";
         // An owner's session goes on without the dashboard's time. After the
         // box lost its clock: that it did, and the start and end from before
-        // (utils/ownerSession.h restartAfterClockLoss).
+        // (utils/ownerSession.h restartAfterClockLoss). A local timer has the
+        // end from before and the time left as well (services/localEnds.h).
         constexpr char clockLost[] = "clockLost";
         constexpr char keptStart[] = "keptStart";
         constexpr char keptEnd[] = "keptEnd";

@@ -104,11 +104,6 @@ class WifiStaysOff(unittest.TestCase):
             self.assertEqual(text.count(service), 1, service)
         self.assertIn("if (!bluetoothOnly::on()) serviceNetwork();", text)
 
-    def test_the_times_that_only_its_clock_ends_are_written_down(self):
-        text = without_comments(read("services/activityLog.cpp"))
-        loop = block(text, "void initActivityLogTask()")
-        self.assertIn("bluetoothOnly::serviceTimes();", loop)
-
     def test_no_bluetooth_client_turns_it_on(self):
         body = block(read("services/rad_ble.cpp"),
                      "radble::Result authorizeRequest(")

@@ -11,7 +11,7 @@
 
 #include "constants/LogTags.h"
 #include "constants/PerferenceKeys.h"
-#include "services/bluetoothOnly.h"
+#include "services/localEnds.h"
 #include "services/ownerSession.h"
 #include "services/settings.h"
 
@@ -40,15 +40,6 @@ int64_t localTimerCreatedMonotonicMs = 0;
 uint32_t localTimerAppliedThrough = 0;
 uint32_t localTimerApplyVersion = 0;
 bool localTimerSaveInProgress = false;
-
-uint64_t addSignedDelta(uint64_t value, int64_t delta) {
-    if (delta >= 0) {
-        return value + static_cast<uint64_t>(delta);
-    }
-
-    uint64_t backward = static_cast<uint64_t>(-delta);
-    return backward >= value ? 0 : value - backward;
-}
 
 uint32_t latestCorrectionIdLocked() {
     return latestEventId;
@@ -225,19 +216,14 @@ bool saveLocalLockTimerDuration(uint64_t durationMs) {
     // The deadline goes in first and is read back. The flags that make this a
     // local timed lock follow only once it is stored, so a failed write can
     // never leave a timed lock without an end.
-    preferences.begin(Keys::session, false);
     const bool stored =
-        preferences.putULong64(Keys::Session::lockEnd, lockEndDatetime) ==
-            sizeof(uint64_t) &&
-        preferences.getULong64(Keys::Session::lockEnd, 0) == lockEndDatetime;
-    preferences.end();
+        localEnds::storeTimerLocked(lockEndDatetime, durationMs);
 
     if (stored) {
         preferences.begin(Keys::base, false);
         preferences.putBool(Keys::Base::isLocalPlay, true);
         preferences.putBool(Keys::Base::isLockTimer, true);
         preferences.end();
-        bluetoothOnly::noteTimerLocked(lockEndDatetime, durationMs);
     }
 
     portENTER_CRITICAL(&correctionMux);
@@ -303,76 +289,35 @@ bool processPendingLocalTimerClockCorrections() {
     bool isLockTimer = preferences.getBool(Keys::Base::isLockTimer, false);
     preferences.end();
 
-    if (!isLocalPlay && isLockTimer && ownerSession::holdsLocked()) {
-        // The end of the owner's session is not the only time that moves, and
-        // not every time moves by the same rule (utils/ownerSession.h
-        // correctTimes).
-        const bool madeInThisRun = createdMonotonicMs != 0;
-        int64_t jumps[kMaxCorrectionEvents]{};
-        size_t count = 0;
-        for (uint8_t i = 0; i < pendingCount; i++) {
-            if (madeInThisRun &&
-                createdMonotonicMs > pending[i].eventMonotonicMs) {
-                continue;
-            }
-            jumps[count++] = pending[i].jumpMs;
-        }
-        bool moved = false;
-        const bool stored = ownerSession::moveTimesLocked(
-            jumps, count, madeInThisRun, moved);
-        xSemaphoreGive(preferencesMutex);
-        // What flash did not take is still pending at the next look.
-        if (!stored) return false;
-        finishCorrections(latestSeen, moved);
-        return moved;
-    }
-
-    if (!isLocalPlay || !isLockTimer) {
+    const bool ownersSession =
+        !isLocalPlay && isLockTimer && ownerSession::holdsLocked();
+    if (!ownersSession && !localEnds::anyLocked()) {
         xSemaphoreGive(preferencesMutex);
         return false;
     }
 
-    preferences.begin(Keys::session, false);
-    uint64_t oldLockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
-    if (oldLockEnd == 0) {
-        preferences.end();
-        xSemaphoreGive(preferencesMutex);
-        return false;
-    }
-
-    // A timer of this run was made on the clock that jumped. For one from
-    // before this start, the end itself says which clock it was made on.
-    int64_t totalDeltaMs = 0;
-    uint8_t appliedCount = 0;
+    // An end from this run of the box was made on the clock that jumped. For
+    // one from before this start, the end itself says which clock it was made
+    // on (utils/lostClock.h, utils/ownerSession.h).
+    const bool madeInThisRun = createdMonotonicMs != 0;
+    int64_t jumps[kMaxCorrectionEvents]{};
+    size_t count = 0;
     for (uint8_t i = 0; i < pendingCount; i++) {
-        const bool moves =
-            createdMonotonicMs == 0
-                ? storedEndMovesWithClock(oldLockEnd)
-                : createdMonotonicMs <= pending[i].eventMonotonicMs;
-        if (moves) {
-            totalDeltaMs += pending[i].jumpMs;
-            appliedCount++;
+        if (madeInThisRun && createdMonotonicMs > pending[i].eventMonotonicMs) {
+            continue;
         }
+        jumps[count++] = pending[i].jumpMs;
     }
-
-    uint64_t newLockEnd = oldLockEnd;
-    if (totalDeltaMs != 0) {
-        newLockEnd = addSignedDelta(oldLockEnd, totalDeltaMs);
-        preferences.putULong64(Keys::Session::lockEnd, newLockEnd);
-    }
-    preferences.end();
+    bool moved = false;
+    const bool stored =
+        ownersSession
+            ? ownerSession::moveTimesLocked(jumps, count, madeInThisRun, moved)
+            : localEnds::moveLocked(jumps, count, madeInThisRun, moved);
     xSemaphoreGive(preferencesMutex);
-
-    finishCorrections(latestSeen, totalDeltaMs != 0);
-
-    if (totalDeltaMs != 0) {
-        ESP_LOGI(CLOCK_CORRECTION_TAG,
-                 "Adjusted local lockEnd by %lldms using %u correction(s): "
-                 "%llu -> %llu",
-                 totalDeltaMs, appliedCount, oldLockEnd, newLockEnd);
-    }
-
-    return totalDeltaMs != 0;
+    // What flash did not take is still pending at the next look.
+    if (!stored) return false;
+    finishCorrections(latestSeen, moved);
+    return moved;
 }
 
 ClockMark markClock() {

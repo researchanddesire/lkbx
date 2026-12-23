@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "lostClock.h"
+
 // Sessions the owner's app starts over Bluetooth (protocol/lkbx-owner-v1.json
 // in RadBLE, "session" and "status"): who is in charge of the box, what the
 // owner may do now, what the status says, and what a lost clock does to the
@@ -60,19 +62,9 @@ struct Request {
     char requestedBy[kNameBytes + 1] = "";
 };
 
-// 2000-01-01. A clock that was never set counts up from 1970.
-constexpr std::uint64_t kSetClockFromMs = 946684800000ULL;
-
-// Whether two times are from the same kind of clock. The end and the clock are
-// not for a moment when the box gets its time: the clock is at a real date
-// then, and the end still counts from 1970 until it has followed.
-inline bool sameClock(std::uint64_t a, std::uint64_t b) {
-    return (a >= kSetClockFromMs) == (b >= kSetClockFromMs);
-}
-
-inline bool timeIsUp(std::uint64_t lockEnd, std::uint64_t nowMs) {
-    return lockEnd <= nowMs && sameClock(lockEnd, nowMs);
-}
+using lostClock::kSetClockFromMs;
+using lostClock::sameClock;
+using lostClock::timeIsUp;
 
 // How the owner's last session ended. The numbers are stored with its id
 // (owner/lastSession), so they stay as they are.
@@ -446,11 +438,9 @@ struct Times {
     bool clockLost = false;
 };
 
-// How often the box writes down the time left while it is awake, and how soon
-// it tries again when that failed (services/ownerSession.h serviceTime). A box
-// in deep sleep wakes for it as well, less often (utils/timerSleep.h).
-constexpr std::uint32_t kNoteEveryMs = 10 * kMinuteMs;
-constexpr std::uint32_t kNoteAgainMs = 5 * kSecondMs;
+// For the note of the time left (services/ownerSession.h serviceTime).
+using lostClock::kNoteAgainMs;
+using lostClock::kNoteEveryMs;
 
 // Called with every change of the end, at every start and every ten minutes.
 // Never 0, which would stand for a note that is missing. An end that has not
@@ -545,7 +535,7 @@ inline bool restartAfterClockLoss(Times &times, std::uint64_t durationMs,
 // The clock was set and jumped by `jumpMs`. A time moves with it when it was
 // taken from a clock that was never set, or in this run of the box
 // (`madeInThisRun`); a real date from before is right as it is
-// (utils/clockCorrection.h has the same rule for a local timer). A real date
+// (utils/lostClock.h has the same rule for a local timer). A real date
 // that meets the jump from a clock that was never set has made it already:
 // flash took only some of the times when they were moved the first time.
 //

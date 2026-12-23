@@ -570,10 +570,11 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     // or any other session the dashboard gave the box), read again with the
     // session every second.
     bool asksDashboard = asksDashboardBeforeUnlock();
-    // A session of the box's owner has its end from the box's own clock, so
-    // its time shows on a box that has never been online too.
-    bool ownersSession = ownerSession::holds();
-    // It also goes on when the box loses its clock, with the time the box had
+    // A session of the box's owner and a local timer have their end from the
+    // box's own clock, so their time shows on a box that has never been online
+    // too.
+    bool endFromOwnClock = ownerSession::holds() || isLocalPlay();
+    // They also go on when the box loses its clock, with the time the box had
     // written down, and the page says so.
     bool clockLost = false;
     bool displayElapsedTime = false;
@@ -647,9 +648,24 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
     }
 
     while (isInCorrectState(plkbx)) {
-        if (!isEmergencyBlocked) {
-            processPendingLocalTimerClockCorrections();
-            uint32_t correctionVersion = localTimerCorrectionVersion();
+        processPendingLocalTimerClockCorrections();
+        const uint32_t correctionVersion = localTimerCorrectionVersion();
+        if (isEmergencyBlocked) {
+            // The lockout's end moves with nothing but the clock.
+            const auto nowMs = static_cast<uint64_t>(currentWallClockMs());
+            if ((correctionVersion != seenCorrectionVersion ||
+                 !lostClock::sameClock(lockEndDatetimeMs, nowMs)) &&
+                xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) ==
+                    pdTRUE) {
+                preferences.begin(Keys::base);
+                const uint64_t endMs =
+                    preferences.getULong64(Keys::Base::emergencyEnd, 0);
+                preferences.end();
+                xSemaphoreGive(preferencesMutex);
+                if (endMs != 0) lockEndDatetimeMs = endMs;
+                seenCorrectionVersion = correctionVersion;
+            }
+        } else {
             const uint32_t freezeVersion = freezeDisplayVersion();
             if (correctionVersion != seenCorrectionVersion ||
                 freezeVersion != seenFreezeVersion ||
@@ -674,10 +690,11 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
                         Keys::Session::displayElapsedTime, false);
                     readHeldReason();
                     preferences.end();
-                    clockLost = ownerSession::missesClockLocked();
+                    clockLost = ownerSession::missesClockLocked() ||
+                                localEnds::missesClockLocked();
                     xSemaphoreGive(preferencesMutex);
                     asksDashboard = asksDashboardBeforeUnlock();
-                    ownersSession = ownerSession::holds();
+                    endFromOwnClock = ownerSession::holds() || isLocalPlay();
                     seenCorrectionVersion = correctionVersion;
                     seenFreezeVersion = freezeVersion;
                     refreshedAt = millis();
@@ -693,6 +710,11 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
         lockboxGetTimeOfDay(&tv, nullptr);
         currentDatetimeMs =
             ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
+
+        // The clock was set since the look above: the end follows it first.
+        if (!lostClock::sameClock(lockEndDatetimeMs, currentDatetimeMs) &&
+            processPendingLocalTimerClockCorrections())
+            continue;
 
         // A Chaster freeze holds the countdown. The session stays locked, the
         // remaining time is anchored at frozenAt, and the timer never expires.
@@ -758,7 +780,8 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             setNotIdle(Str::Input::UNLOCK_TIMER);
         }
 
-        if (!freezeHolds && !endKept && lockEndDatetimeMs <= currentDatetimeMs) {
+        if (!freezeHolds && !endKept &&
+            lostClock::countedDown(lockEndDatetimeMs, currentDatetimeMs)) {
             if (isEmergencyBlocked) {
                 // The page's guard reads the clock again; a step backwards
                 // between the two reads refuses the unlock. Offer it again
@@ -816,14 +839,15 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
 
             // A hidden timer reads "Time Hidden" whatever the clock; an
             // unverified clock asks for Wi-Fi only while Wi-Fi is down
-            // (ui/timeLine.h, rad-app#3414). A box with Bluetooth only has no
-            // other clock than its own.
+            // (ui/timeLine.h, rad-app#3414).
             const bool wifiUp = WiFiClass::status() == WL_CONNECTED;
+            // The box knows how much is left of an end it made itself, as long
+            // as that and the clock go together.
+            const bool leftIsKnown =
+                (endFromOwnClock || isEmergencyBlocked) &&
+                lostClock::sameClock(lockEndDatetimeMs, currentDatetimeMs);
             const timeLine::Shows shows = timeLine::choose(
-                isTimeDisp,
-                isTimeSynced || bluetoothOnly::on() ||
-                    (ownersSession && !isEmergencyBlocked),
-                wifiUp);
+                isTimeDisp, isTimeSynced || leftIsKnown, wifiUp);
             const char *timeStr = timeLine::fixedText(shows);
             if (timeStr == nullptr) {
                 timeStr = formatTimeString(displayElapsedTime ? elapsedTimeMs
@@ -835,8 +859,7 @@ void LKBX::runUnlockTimer(LKBX *plkbx) {
             // lockout page always uses it: its line sits under the
             // description, in a band the larger face's digits would fill.
             const bool isNotice = timeLine::isNotice(shows);
-            if (lockbox::security::kOwnerControlEnabled && clockLost &&
-                !isEmergencyBlocked) {
+            if (clockLost && !isEmergencyBlocked) {
                 next.write(Layout::NOTED_TIME, timeStr,
                            timeLine::clockLostText(wifiUp, bluetoothOnly::on()));
                 return next;
@@ -1018,8 +1041,9 @@ void LKBX::serviceCountdownWatch() {
     preferences.end();
     xSemaphoreGive(preferencesMutex);
 
-    // A local timer's end moves with corrections of the clock.
-    if (!view.lockout && processPendingLocalTimerClockCorrections()) return;
+    // The end of a local timer or a lockout moves with corrections of the
+    // clock.
+    if (processPendingLocalTimerClockCorrections()) return;
 
     struct timeval tv{};
     lockboxGetTimeOfDay(&tv, nullptr);
