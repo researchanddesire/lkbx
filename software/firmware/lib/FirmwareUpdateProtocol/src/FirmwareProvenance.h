@@ -253,6 +253,18 @@ inline bool writeStored(const char *key, const std::string &value) {
     return stored;
 }
 
+// Drops the stored origin of a signed release. A build that replaced one over
+// USB would otherwise go on showing that release's token, which names another
+// image, and read as "invalid" instead of "community".
+inline void forget() {
+    Preferences preferences;
+    if (!preferences.begin("fw-prov", false)) return;
+    for (const char *key : {"current", "pending"}) {
+        if (preferences.isKey(key)) preferences.remove(key);
+    }
+    preferences.end();
+}
+
 inline Snapshot snapshot(const DeviceReport &running) {
     Snapshot result;
     result.imageSha256 = running.firmwareHash;

@@ -169,11 +169,11 @@ the features by expression, every sketch is fully constrained) and writes
 gitignored.
 
 ```
-LKBX_CAD_DIR=/path/to/real/step/files freecadcmd build_freecad.py
+freecadcmd build_freecad.py
 ```
 
-`LKBX_CAD_DIR` must hold real copies of `bottom-housing.step`,
-`top-housing.step` and `lockbox-assembly.step` when the Git LFS copies are not
-checked out. The bypass is driven by the `KEY_*`, `LATCH_SLOT_X0` and
+It reads `bottom-housing.step`, `top-housing.step` and `lockbox-assembly.step`
+from `hardware/cad/`; set `LKBX_CAD_DIR` to read them from another folder. The
+bypass is driven by the `KEY_*`, `LATCH_SLOT_X0` and
 `MARK_DEPTH` parameters, kept equal to the phone vault's; the sign and line,
 the key sizes and the check limits are constants near the top of the script.

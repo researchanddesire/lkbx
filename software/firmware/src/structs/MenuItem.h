@@ -79,7 +79,7 @@ static const MenuItem settingsMenu[] = {
     {MenuItemE::FORGET_BLUETOOTH, Str::Menu::FORGET_BLUETOOTH, bitmap_ble_off},
 #endif
     {MenuItemE::UPDATE, Str::Menu::UPDATE_DEVICE, bitmap_update},
-    {MenuItemE::ENROL_IN_ALPHA, Str::Menu::ENROL_IN_ALPHA, researchAndDesireBeaker02},
+    {MenuItemE::ENROL_IN_ALPHA, Str::Menu::ENROL_IN_ALPHA, bitmap_flask},
     {MenuItemE::RESTART, Str::Menu::RESTART_DEVICE, bitmap_restart},
 };
 

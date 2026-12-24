@@ -18,6 +18,7 @@
 #include "services/ina.h"
 #include "services/serverOnline.h"
 #include "services/settings.h"
+#include "utils/communityBuild.h"
 #include "utils/getEfuseMac.h"
 #include "utils/trustedClock.h"
 
@@ -98,6 +99,7 @@ void failWith(DeviceKeyFailure failure) {
 
 DeviceKeyOutcome prepareDeviceKey() {
     if (deviceKeyState() == DeviceKeyState::present) return DeviceKeyOutcome::ready;
+    if (!communityBuild::mayStoreDeviceKey()) return DeviceKeyOutcome::unavailable;
     if (bootRequest == BootRequest::done || WiFiClass::status() != WL_CONNECTED) {
         return DeviceKeyOutcome::unavailable;
     }

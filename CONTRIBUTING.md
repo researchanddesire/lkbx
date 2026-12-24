@@ -1,45 +1,54 @@
-# Contributing to Lockbox
+# Contributing to the Lockbox
 
-## Daily development
+Bug reports, ideas and changes are welcome, for the firmware, the hardware and the documentation.
 
-Branch feature work from **`staging`** and open the pull request back into `staging`. `staging` is promoted to `main` by a same-repository pull request. Only urgent production fixes target `main` directly; their pull request title starts with the word `hotfix`.
+- **Something is wrong, or you have an idea:** open an [issue](https://github.com/researchanddesire/lkbx/issues). Leave out Wi-Fi passwords, device identifiers and pairing codes.
+- **A security problem:** follow [SECURITY.md](SECURITY.md) instead of opening an issue.
+- **A bigger change:** open an issue first, so nobody works on it twice.
 
-## Developer documentation
+## Send a change
 
-Edit **`developer-docs/`** in this repo in the same PR as firmware changes when behavior changes. Published site: [dev.researchanddesire.com/lkbx](https://dev.researchanddesire.com/lkbx) (aggregated by the [`dev-docs`](https://github.com/researchanddesire/dev-docs) repo).
+1. Fork the repository and create a branch from **`staging`**.
+2. Make the change and test it. [Build your own firmware](developer-docs/docs/build-your-own.md) explains how to try it on your Lockbox.
+3. Open a pull request into **`staging`**. Say what changes for the person using the Lockbox, and what you tested it on.
 
-Cross-product docs (rad-json, MQTT ecosystem): PR to [`dev-docs`](https://github.com/researchanddesire/dev-docs).
+What happens then:
 
-User-facing guides: [`simple-docs`](https://github.com/researchanddesire/simple-docs).
+- Automatic checks build the firmware and run the tests.
+- Firmware also has to pass on real Lockboxes on our test bench. A pull request from a fork cannot start that by itself, so its **Hardware validation** check stays red. After reviewing the change, a maintainer copies your branch into this repository, with your commits, and the test runs there.
+- `staging` goes to `main` as a whole when a release is due. The firmware gets its version number then, so leave `Version.h` and `version.json` alone.
 
-## Build setup
+### Which branch
 
-Software lives in `software/`: the PlatformIO project in `software/firmware/`, tooling in `software/scripts/`, and local fixture services in `software/dev/`.
+| Change | Pull request into |
+| ------ | ----------------- |
+| Features, improvements, repairs, tooling | `staging` |
+| Something unfinished that you want to show | `staging`, as a draft |
+| An urgent repair of what is already on people's Lockboxes | `main`, from a branch named `fix/<issue>` in this repository |
+| Corrections to the documentation, parts lists or hardware files of the current Lockbox | `main` |
 
-```bash
-python software/dev/dev_services.py configure --lan-ip <private-IP>   # local fixture services
-cd software/firmware
-pio run -e development-r8                                             # or development-r2
-```
+## Before you open it
 
-Development profiles talk only to the local fixture services; their generated credentials stay in the ignored `software/dev/.dev/` directory.
+- Firmware: `pio test -e test` from `software/firmware/`, and a build of the board you have. New behavior needs a test.
+- Code style: `software/.clang-format`.
+- Tools and workflows: `python -m unittest discover -s software/scripts -p 'test_*.py'`.
+- If the firmware behaves differently, update [`developer-docs/`](developer-docs/) in the same pull request.
+- If people will notice the change on the Lockbox, add a line under **Unreleased** in [`CHANGELOG.md`](CHANGELOG.md).
+- SDK settings: edit `software/firmware/sdkconfig.defaults`. The `sdkconfig.<profile>` files are written by each build and are not tracked.
+- Never commit passwords, keys or certificates.
 
-> **Note (for AJ):** As of 2026-06, only `sdkconfig.defaults` is tracked. The
-> per-environment `sdkconfig.development` / `.staging` / `.production` files are
-> ESP-IDF build artifacts (regenerated from the defaults on every build, and
-> toolchain-version dependent), so they're gitignored. Edit `sdkconfig.defaults`
-> for intentional config changes; never commit a regenerated `sdkconfig.<env>`.
+## Hardware
 
-## Pull requests
+- `hardware/bom.csv` follows the [BOM standard](https://dev.researchanddesire.com/meta/bom-standard/): fixed columns, a fixed list of category codes, `–` in empty cells. The `bom-lint` check tells you what to correct. The schema in `.github/workflows/scripts/` is a copy; do not edit it here.
+- Store every file as a plain Git file, not with Git LFS: a ZIP download from GitHub has only a pointer in place of an LFS file. A check looks for them.
+- Add the source of a design next to its export: a STEP or STL file alone cannot be changed.
 
-- Run `pio test -e test` and `pio check` when touching firmware
-- Update `developer-docs/` if you change APIs, states, or integration behavior
-- Follow existing code style (`software/.clang-format`)
+## Documentation
 
-## Hardware BOMs
-
-`hardware/<product>/bom.csv` follows the [BOM standard](https://dev.researchanddesire.com/meta/bom-standard/) — fixed columns, closed category codes, `–` for empty cells. **Anyone is welcome to edit `bom.csv` directly and push/PR — as long as `bom-lint` passes, it's good.** Only the schema is vendored read-only at `.github/workflows/scripts/bom.schema.json` (do not hand-edit — synced from [`dev-docs`](https://github.com/researchanddesire/dev-docs)).
+- Assembly guide: [`assembly-docs/`](assembly-docs/), published at [ohai.researchanddesire.com/lockbox](https://ohai.researchanddesire.com/lockbox).
+- How the firmware works: [`developer-docs/`](developer-docs/).
+- User guide: [`simple-docs`](https://github.com/researchanddesire/simple-docs).
 
 ## Licenses
 
-See [LICENSE](LICENSE). Firmware is **MPL 2.0**; hardware paths are **CERN-OHL-S v2**.
+By sending a change you agree that it is published under the license of the part it belongs to: **MPL 2.0** for firmware and software, **CERN-OHL-S v2** for hardware. See [LICENSE](LICENSE).
