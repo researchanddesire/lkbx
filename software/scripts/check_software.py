@@ -19,7 +19,7 @@ HISTORY_PATHS = {"src", "include", "lib", "boards", "test", "scripts", "dev",
 DOC_SUFFIXES = {".md", ".mdx", ".rst"}
 # Public root certificates, which every image carries. They may hold nothing
 # else: a .pem file is refused otherwise.
-PUBLIC_CERTIFICATES = {"software/firmware/certs/digicert-g5.pem"}
+PUBLIC_CERTIFICATES = {"software/firmware/certs/trusted-authorities.pem"}
 
 
 def is_software(path):
