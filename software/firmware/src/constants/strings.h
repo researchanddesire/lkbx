@@ -20,7 +20,6 @@ namespace Str {
         constexpr char UNLOCK[] PROGMEM = "Unlock";
         constexpr char CALIBRATE[] PROGMEM = "Calibrate";
         constexpr char RESTART[] PROGMEM = "Restart";
-        constexpr char ENROL[] PROGMEM = "Enrol";
         constexpr char END_BREAK[] PROGMEM = "End Break";
         constexpr char ACCEPT[] PROGMEM = "Accept";
         constexpr char DECLINE[] PROGMEM = "Decline";
@@ -57,7 +56,6 @@ namespace Str {
             "The firmware update could not be completed. The device will "
             "restart and try again.";
 
-        constexpr char HELLO_ALPHA_VERSION_PREFIX[] PROGMEM = "Alpha Version ";
         constexpr char HELLO_VERSION_PREFIX[] PROGMEM = "Version ";
         // Firmware its owner built from the public source.
         constexpr char HELLO_COMMUNITY_VERSION_PREFIX[] PROGMEM =
@@ -198,10 +196,6 @@ namespace Str {
         constexpr char ALREADY_PAIRED_DESC_PREFIX[] PROGMEM =
             "This Lockbox is linked to an account. Not your account? Contact "
             "support with this ID: ";
-
-        constexpr char ENROL_ALPHA_TITLE[] PROGMEM = "Enrol in Alpha";
-        constexpr char ENROL_ALPHA_DESC[] PROGMEM =
-            "Get alpha updates before they are released to the public.";
 
         constexpr char CALIBRATING_MOTOR_TITLE[] PROGMEM = "Calibrating Motor";
         constexpr char CALIBRATING_MOTOR_DESC[] PROGMEM =
@@ -401,7 +395,6 @@ namespace Str {
         constexpr char BLUETOOTH_PAIRING[] PROGMEM = "Bluetooth Pairing";
         constexpr char FORGET_BLUETOOTH[] PROGMEM = "Forget Bluetooth";
         constexpr char UPDATE_DEVICE[] PROGMEM = "Update Device";
-        constexpr char ENROL_IN_ALPHA[] PROGMEM = "Enrol in Alpha";
         constexpr char VOTE_LINK[] PROGMEM = "Vote Link";
         constexpr char UNLOCK[] PROGMEM = "Unlock";
         constexpr char MENU[] PROGMEM = "Menu";
@@ -608,8 +601,6 @@ namespace Str {
             "https://docs.researchanddesire.com/calibration";
         constexpr char DOCS_UPDATES[] PROGMEM =
             "https://docs.researchanddesire.com/updates";
-        constexpr char DOCS_ENROL_ALPHA[] PROGMEM =
-            "https://docs.researchanddesire.com/enrol-in-alpha";
     }  // namespace Url
 
     // ── Error screen text
@@ -666,7 +657,6 @@ namespace Str {
     // ── Debug / diagnostic labels
     // ───────────────────────────────────────────────
     namespace Debug {
-        constexpr char ALPHA_BADGE[] PROGMEM = "alpha";
         constexpr char GUARD_PASS[] PROGMEM = "[PASS]";
         constexpr char GUARD_FAIL[] PROGMEM = "[DO NOT PASS]";
         constexpr char ALPHANUMERIC_CHARS[] PROGMEM =

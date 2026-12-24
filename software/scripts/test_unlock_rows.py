@@ -23,7 +23,6 @@ WITHOUT_UNLOCK = {
     "home.sleep": OPEN,
     "timer": OPEN,
     "permalock.confirm": OPEN,
-    "enrolInAlpha": OPEN,
     "pairing": OPEN,
     "pairing.wifi": OPEN,
     "blePairing": OPEN,
