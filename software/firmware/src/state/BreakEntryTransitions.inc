@@ -5,6 +5,11 @@
 "locked.timer"_s + breakE = "locked.break"_s,
 "lockMenu"_s + breakE = "locked.break"_s,
 "locked.breakPreflight"_s + breakE = "locked.break"_s,
+// Two pages are a locked box's at times only: Wi-Fi Settings when it was
+// opened from the lock menu, and the unlock error page while the session runs
+// on (UnlockErrorTransitions.inc).
+"wmConfig"_s + breakE[isLocked] = "locked.break"_s,
+"locking.errorUnlock"_s + breakE[isLocked] = "locked.break"_s,
 "locked.break"_s + on_entry<_> / (movePaddleToUnlock, startBreakTimer,
                                 logBreakStarted, clearLockedReport,
                                 sendMessage(Str::Protocol::BREAK)),

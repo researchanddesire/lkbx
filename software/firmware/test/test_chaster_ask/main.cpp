@@ -45,6 +45,7 @@ struct Fixture {
         };
         auto acceptNaturalUnlock = [](Context& c) { return c.ready; };
         auto isLockOffered = [](Context& c) { return c.offered; };
+        auto isLocked = [](Context&) { return true; };
         auto choseAskUnlock = [](Context& c) { return c.unlockChosen; };
         auto isError = [](ErrorT expected) {
             return [expected](const auto& e) { return e.error == expected; };
@@ -330,6 +331,8 @@ void test_dashboard_break_opens_from_every_locked_page() {
     assertDashboardBreakOpensFrom("locked.timer"_s);
     assertDashboardBreakOpensFrom("lockMenu"_s);
     assertDashboardBreakOpensFrom("locked.breakPreflight"_s);
+    assertDashboardBreakOpensFrom("wmConfig"_s);
+    assertDashboardBreakOpensFrom("locking.errorUnlock"_s);
     // The pages that ignored it.
     assertDashboardBreakOpensFrom("locked.ready"_s);
     assertDashboardBreakOpensFrom("locked.ready.addTime"_s);

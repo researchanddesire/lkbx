@@ -267,7 +267,7 @@ void LKBX::startBootStep(bootStep::Step step) {
             break;
         case Step::UPDATE_INSTALL:
             // Leaves through the "could not start" page when there is no
-            // memory for the task (LKBX.wifi.cpp).
+            // memory for the task; a start goes on (LKBX.wifi.cpp).
             startUpdateInstall();
             break;
         case Step::NONE:
