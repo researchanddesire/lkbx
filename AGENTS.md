@@ -427,6 +427,8 @@ Persistent storage with mutex protection. Namespaces: `lockbox`, `session`, `mqt
 
 The platform is `espressif32@6.13.0` (Arduino core 2.0.17 on ESP-IDF 4.4.7). ESP-IDF 4.4 is past Espressif's end of support, so SDK fixes reach this firmware only as backports in `software/scripts/patch_sdk_security.py`.
 
+Keep every pin in `platformio.ini` exact: a registry version or a full commit hash. `dependency-pins.yml` compares them with the latest upstream releases every Monday. It fails when a pin is behind a newer release of its own line (same major version), and when Espressif has published a security advisory for ESP-IDF after the day the workflow names (`--advisories-read`). Read a new advisory against the pinned SDK and this firmware's settings, backport what applies, then move the day; the result of the reading belongs in the private issue, not here.
+
 ## Testing
 
 - Native firmware (from `software/firmware/`): `pio test -e test` and `pio test -e test_native` (Unity + ArduinoFake; suites under `test/`).
