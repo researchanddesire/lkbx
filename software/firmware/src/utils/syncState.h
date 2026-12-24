@@ -620,10 +620,11 @@ static bool serverBreakOnCooldown() {
 // Whether a break the dashboard reports must not open the box: it is the echo
 // of the break just ended (serverBreakOnCooldown) or a break the box has
 // already taken and closed (SyncOutcome::breakAlreadyTaken). Asked wherever
-// the dashboard's word arrives: the MQTT sync, the state read after a
-// reconnect, and the read at boot. The boot's read had no such check, so a
-// box that restarted while the dashboard still showed a finished break opened
-// again.
+// the dashboard's word arrives: the MQTT sync, the read at boot, and the reads
+// after a reconnect and after a first connection that came late
+// (applyReconciledOutcome in LKBX.wifi.cpp). The boot's read had no such
+// check, so a box that restarted while the dashboard still showed a finished
+// break opened again.
 static bool serverBreakIsStale(const SyncOutcome& outcome) {
     return outcome.breakAlreadyTaken || serverBreakOnCooldown();
 }
@@ -709,24 +710,27 @@ static SyncResult applySessionResponse(int httpResponseCode,
     return saveState(session, outcome);
 }
 
-static SyncResult pullSession(SyncOutcome* outcome = nullptr) {
+// Asks the dashboard for its state and waits for the answer. The HTTP status,
+// or -1 when nothing could be asked.
+static int requestSession(String& payload) {
     if (WiFiClass::status() != WL_CONNECTED) {
         ESP_LOGD(SYNC_STATE_TAG, "Not connected to WiFi");
-        return SyncResult::FAILED;
+        return -1;
     }
 
-    String payload;
-    int httpResponseCode = -1;
     const String token = signedInWithV2() ? deviceTokenForRequest() : String();
     if (token.length() > 0) {
-        httpResponseCode = getWithDeviceToken(
+        return getWithDeviceToken(
             String(RAD_SERVER) + Str::Api::LOCKBOX_V2_STATE, token, &payload);
-    } else {
-        httpResponseCode = getWithDeviceSecret(
-            String(RAD_SERVER) + Str::Api::LOCKBOX_STATE + getMacAddresss(),
-            deviceSecretForRequest(), &payload);
     }
+    return getWithDeviceSecret(
+        String(RAD_SERVER) + Str::Api::LOCKBOX_STATE + getMacAddresss(),
+        deviceSecretForRequest(), &payload);
+}
 
+static SyncResult pullSession(SyncOutcome* outcome = nullptr) {
+    String payload;
+    const int httpResponseCode = requestSession(payload);
     return applySessionResponse(httpResponseCode, payload, outcome);
 }
 
@@ -757,11 +761,14 @@ inline SyncResult syncState(SyncOutcome* outcome = nullptr) {
         xSemaphoreGive(preferencesMutex);
     }
 
-    if (isLocalPlay) {
-        return SyncResult::FAILED;
-    } else {
-        return pullSession(outcome);
-    }
+    if (isLocalPlay) return SyncResult::FAILED;
+
+    String payload;
+    const int httpResponseCode = requestSession(payload);
+    // A local session is the box's own: an answer that was on its way when the
+    // wearer started one must not end it.
+    if (::isLocalPlay()) return SyncResult::FAILED;
+    return applySessionResponse(httpResponseCode, payload, outcome);
 }
 
 #endif  // LOCKBOX_SYNCSTATE_H
