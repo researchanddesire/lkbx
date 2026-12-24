@@ -39,8 +39,8 @@ enum class ErrorT : uint8_t {
     // above (a development build's Bluetooth `event.emit` takes them) stay.
     UPDATE_CHECK_FAILED,
     // The break's own time is up: the break task ends the break. A name of its
-    // own, because a Done does not say which page it is about, and one meant
-    // for another page can arrive on the break page (BreakEndTransitions.inc).
+    // own, because a Done does not say which page it is about
+    // (BreakEndTransitions.inc).
     BREAK_OVER,
 };
 

@@ -178,10 +178,8 @@ void test_wake_never_resumes_a_record_beside_a_held_lock() {
     TEST_ASSERT_EQUAL_INT(0, offline.opens);
 }
 
-// A Done says nothing about the page it was meant for, and one can arrive on
-// the break page: the page before was left before its delay had run out, or a
-// boot step's task ends after the dashboard's break has opened the box. The
-// break goes on. So it does for the errors of other pages.
+// A Done does not say which page it is about, so it ends no break
+// (rad-app#3890). Nor do the errors of other pages.
 void test_what_other_pages_send_does_not_end_the_break() {
     Context c;
     Machine machine{c};

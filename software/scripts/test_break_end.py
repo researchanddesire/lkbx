@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """A break ends by itself only when its own time is up.
 
-The break task says so with an event of its own, BREAK_OVER. A Done is sent by
-many pages and does not say which one it is about: one that was still to come
-when a break opened the box ended that break at once and closed the paddle.
-The transitions run natively in test_break_wake; the task that sends the event
-does not, so what it sends is read from the sources here.
+The break task says so with an event of its own, BREAK_OVER, because a Done is
+sent by many pages and does not say which one it is about (rad-app#3890). The
+transitions run natively in test_break_wake; the task that sends the event does
+not, so what it sends is read from the sources here.
 """
 import re
 import unittest
