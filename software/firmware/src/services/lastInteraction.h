@@ -20,9 +20,16 @@ enum class IdleState { SLEEP, PSEUDO_SLEEP, IDLE, NOT_IDLE };
 
 extern unsigned long sleepDuration;
 extern volatile unsigned long lastInteraction;
+// When the box itself was last touched: a button, the dial, the paddle or the
+// cable. lastInteraction also moves when a message or a new page lights the
+// screen, with nobody at the box.
+extern volatile unsigned long lastTouch;
 extern volatile IdleState idleState;
 
+// The dial, the paddle's sensors and the cable: all of them are touches.
 void IRAM_ATTR setNotIdleISR();
 void setNotIdle(const char* src);
+// A button: lights the screen as setNotIdle does, and counts as a touch.
+void setTouched(const char* src);
 
 #endif  // LOCKBOX_LASTINTERACTION_H

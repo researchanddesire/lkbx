@@ -1,0 +1,18 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "setup-network",
+  "name": "First setup left alone: its network closes, and a touch opens it again",
+  "description": "A box without a saved network stops at the Wi-Fi setup page and nobody touches it. The setup network closes after 400 seconds. The page then has to say so instead of keeping the QR code of a network that is gone. Enter is pressed. The screen is dark, so the press only lights it, but it is a touch: the network opens again with its QR code. The next press carries on to the home menu.",
+  "limits": {"firmware_ms": 520000, "wall_s": 7200},
+  "milestones": [
+    {"symbol": "LKBX::drawWifiSetupClosed", "label": "setup network closed"},
+    {"symbol": "LKBX::drawWifiSetup", "label": "QR code again"}
+  ],
+  "expect": {"restarts": 0, "milestones": ["hello", "wifi setup", "setup network closed", "QR code again", "menu"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Nobody at the box"},
+    {"after": "setup network closed", "chapter": "Setup network closed", "do": [{"at": 10000, "press": 150, "label": "enter pressed on the dark screen"}]},
+    {"after": "QR code again", "chapter": "Setup network open again", "do": [{"at": 10000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "chapter": "Home", "do": [{"at": 5000, "end": true}]}
+  ]
+}

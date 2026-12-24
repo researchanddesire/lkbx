@@ -94,6 +94,8 @@ class LKBX {
     // A plain page: a heading, a few lines and its buttons.
     void drawNotice(const char *title, const String &body, const Action &right,
                     const Action &left);
+    // The buttons of the Wi-Fi setup page on the screen.
+    setupHints::Hints wifiSetupHints();
     void drawAskAnswer();
     // The newest question: its number and what it asks (nextAskOrder). Only
     // the newest question may answer; an older one's result is dropped.
@@ -1229,8 +1231,11 @@ class LKBX {
     // tries until one read has completed (serviceStateRead).
     void confirmServerClear() { stateReadPlan.want(); }
     // Shown over the Wi-Fi setup page when its portal could not be opened,
-    // so the page does not offer a network that is not there.
+    // or has closed by itself, so the page does not offer a network that is
+    // not there. drawWifiSetup brings the QR code back.
     void drawWifiSetupUnavailable();
+    void drawWifiSetupClosed();
+    void drawWifiSetup();
 
     BufferedDisplay &display;
     AiEsp32RotaryEncoder &encoder;
