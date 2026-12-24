@@ -893,7 +893,7 @@ class Worker:
                     if not radar.parked:
                         self.bench.command("monitor.start", deviceId=board["id"])
                 stack.callback(resume_monitoring)
-            expected = {"device_id": fixture["device_id"]}
+            expected = {"device_id": fixture["device_id"], "product": fixture["product"]}
             error = self.restore_hat(fixture, expected, guard, lambda: None, evidence, hold_log)
             if error is None and radar.release():
                 error = f"hat auto was stored, but the Radar was not released: {radar.error}"

@@ -18,6 +18,7 @@ import release_queue
 from release_queue import (Blocked, HatSwitchError, LeaseLost, ReleaseFamilies, RestoreObserver, Worker,
                            allows_larger_flash, default_runner, enrolled_devices, matching_board, switch_hat,
                            verify_board)
+import run
 
 
 DIGEST = "a"*64
@@ -434,6 +435,9 @@ class OssmRelease(unittest.TestCase):
             self.observed.append(getattr(monitor, "case", None) if isinstance(monitor, OssmMonitor) else "restore")
             self.timeline.append("observe")
             if isinstance(monitor, RestoreObserver):
+                # The console step itself needs more of the observer than the stand-in below.
+                run._serial_step(FakePort(lambda c: b""), monitor, io.StringIO(), guard,
+                                 dict(pending=bytearray(), next_hat_poll=0.0))
                 return restore(monitor)
             return (observe or passing)(monitor)
         def parked(device, spec, log):
@@ -735,7 +739,9 @@ class OssmRelease(unittest.TestCase):
         self.assertFalse(self.worker.hat_owed.exists())
 
     def test_an_owed_restore_runs_before_the_next_claim(self):
-        result = self.run_job("v2", owed={"since": 1.0, "reason": "latched", "attempts": 0, "retryAt": 0})
+        # The job's own restore clears the record too, so a failed owed one shows only in the log.
+        with self.assertNoLogs(level="WARNING"):
+            result = self.run_job("v2", owed={"since": 1.0, "reason": "latched", "attempts": 0, "retryAt": 0})
         self.assertEqual(result["status"], "success", result["summary"]["detail"])
         self.assertFalse(self.worker.hat_owed.exists())
         self.assertEqual(self.modes, ["auto", "auto", "off", "auto"])
