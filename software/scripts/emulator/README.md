@@ -45,7 +45,7 @@ the repository. Never commit or upload an ELF, a flash image, `serial.log` or `u
 | Debug info | The Xtensa toolchain at times gives an inlined call that holds no code a length of -1 (`DW_AT_high_pc` 0xffffffff). GDB then takes every address above its start, in any other source file, for a part of that call: a stop in `digitalRead` looks like a stop eleven template calls deep in the state machine, a look-up of a name from there takes more than a minute, and call sites get the wrong names. `build` sets such a length to zero in the build folder's copy of the ELF and writes how many it found to `build.json` (`debug_info_repairs`); a folder from before is checked at its next run. The image that is flashed holds no debug info | `debuginfo.py` |
 | Sketch MD5 | `EspClass::getSketchSize` returns 0, so the MD5 the firmware logs is the MD5 of no data (reading the image back over SPI takes over an hour) | `stubs-lkbx.json` |
 | Backlight (LEDC) | `ledcSetup`, `ledcAttachPin` return; `ledcWrite` records the duty | |
-| Display (ST7789 on SPI2) | not modelled: the firmware draws into nothing. Pages are known by milestones (the functions that draw them), not by pixels | |
+| Display (ST7789 on SPI2) | the panel is not modelled: what the firmware sends goes nowhere. The world reads the picture the firmware keeps of the panel (`display.frame_`, 320 x 240) each time `BufferedDisplay::send` has changed it, so the run file shows every page as it was drawn. A build without that picture has no screen, and its pages are known by milestones only | |
 | INA219 (I2C) | `begin` succeeds; current, bus voltage and power come from the motor model (9 mA idle, +32 mA moving, +190 mA against the stop) | `gdbside/world.py` |
 | Motor and paddle | `Motor::lock`, `Motor::unlock`, `Motor::clear` drive a paddle that takes 350 ms end to end | `gdbside/world.py` |
 | TMR 1-3, hall 1-2, USB detect, Enter, Back | `digitalRead` answers from the model: the TMR sensors trip at 80, 85 and 90 % of travel, the backplate is on, USB power is present | `gdbside/world.py` |
@@ -163,7 +163,11 @@ lowered to let a failing run through.
   modelled current), `sensors` `[t, tmr1, tmr2, tmr3, hall1, hall2]` (pin levels),
   `inputs` `[t, name, value]`, `backlight` `[t, duty]`, `ram` `[t, free internal]`,
   `psram` `[t, free PSRAM]`.
-- `settings` is empty and there is no `screen` key: the display is not captured yet.
+- `screen` `{w, h, format: "png", uniq, frames}`: `uniq` holds each picture once (base64 PNG, 320 x 240),
+  `frames` is `[[t, index]]`. A picture is kept when the panel has all of it, at most one every 100 ms
+  (the newest of a quick series), so an animation is sampled and a page is not. Pictures beyond 600 KB
+  are thinned evenly, the first and the last one stay. A build without the picture has no `screen` key.
+- `settings` is empty.
 
 ## Limits
 
@@ -177,4 +181,4 @@ lowered to let a failing run through.
   for looking into such a run.
 - R2 (`staging-r2`, 2 MB quad PSRAM) is wired in (`--env staging-r2`) but has not been run.
 - `Dockerfile` holds the same tools for machines that are not Linux x86_64; no workflow builds it yet.
-- No live mode and no screen capture yet; the OSSM tooling has both.
+- No live mode yet; the OSSM tooling has one.

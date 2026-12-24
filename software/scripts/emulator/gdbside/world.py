@@ -22,8 +22,9 @@ general-purpose SPI):
   port to show them. What the firmware writes is copied to usb.jsonl, each
   piece with the size serial.log had at that moment, so the two can be put
   back in order. The firmware's own write goes on as on a box with no cable.
-- Screen: the ST7789 is on SPI2, which QEMU does not model. Nothing is captured;
-  pages are known by the functions that draw them (milestones).
+- Screen: the ST7789 is on SPI2, which QEMU does not model. The firmware keeps a
+  copy of the picture it gave the panel; it is read when `BufferedDisplay::send`
+  returns (screen.py).
 
 Everything observed goes to world.jsonl in the output directory, one JSON
 object per line with `k` (kind) and `t` (FreeRTOS tick, ms):
@@ -32,6 +33,7 @@ object per line with `k` (kind) and `t` (FreeRTOS tick, ms):
   g  sensors       {tmr: [0|1]*3, hall: [0|1]*2}     1 is "magnet seen" (pin low)
   i  input         {input: "enter"|"back"|"encoder"|"backplate"|"usb", v}
   l  backlight     {duty: 0..255}
+  f  screen        {b: base64 of a PNG, 320x240}     what the panel shows, when it changed
   r  free RAM      {free, low: internal 8-bit heaps; psram, psram_low}   4 Hz
   n  encoder       {pos: counts turned since the start}
   b  button        {v: 0 or 1}     the Enter button (the viewer's button track)
@@ -46,6 +48,7 @@ import time
 
 import gdb
 
+import screen
 from stubs import EarlyReturn, SetOnEntry, _func_range, find_returns
 
 # Pins (software/firmware/src/constants/Pins.h). The world models the wiring of
@@ -180,7 +183,8 @@ class World:
         # speed
         self.speed_wall = self.wall_start
         self.speed_tick = 0
-        self.screen = None            # screen.Screen, when capture is on
+        self.screen = None            # screen.Screen, when the firmware keeps the panel's picture
+        self.screen_ptr = None        # where it keeps the address of that picture
         self.manage_fns = []          # extra periodic work (the recorders)
 
     # -- plumbing ---------------------------------------------------------
@@ -342,6 +346,17 @@ class World:
         self.image_hashes += 1
         return 0
 
+    def panel_picture(self):
+        address = struct.unpack("<I", self.rd(self.screen_ptr, 4))[0]
+        return self.rd(address, screen.BYTES) if address else None
+
+    def on_send(self):
+        self.screen.begin()
+
+    def on_sent(self):
+        """The return of BufferedDisplay::send: whether anything reached the panel."""
+        self.screen.end(self.tick(), bool(reg("a2") & 0xFF))
+
     def on_power(self):
         return float_bits(BUS_VOLTS * self.current_ma(self.tick()))
 
@@ -395,6 +410,8 @@ class World:
         self.sample(now)
         for fn in self.manage_fns:
             fn(now)
+        if self.screen is not None:
+            self.screen.flush(now)
         self.script.step(self, now)
         if self.end_tick and now >= self.end_tick:
             self.end("firmware time limit")
@@ -530,6 +547,16 @@ def install(out_dir, script, end_tick, stub_specs, wall_s=0, sink=None, options=
         Hook(entry_of("HWCDC::write(unsigned char const*, unsigned int)") + 3, W.on_usb_write, name="HWCDC::write")
     except (gdb.error, AttributeError) as e:      # a build that logs to the UART only
         print(f"[world] no USB serial hook: {e}", flush=True)
+    try:
+        W.screen_ptr = addr_of("display.frame_.sent_")
+        start, rets = find_returns("BufferedDisplay::send")
+        W.screen = screen.Screen(W.panel_picture, lambda t, text: W.emit("f", t, b=text))
+        Hook(start + 3, W.on_send, name="BufferedDisplay::send")
+        for ret in rets:
+            Hook(ret, W.on_sent, name="BufferedDisplay::send returns")
+    except (gdb.error, AttributeError) as e:      # a build from before the picture in PSRAM
+        W.screen = None
+        print(f"[world] no screen: {e}", flush=True)
     missing = []
     for spec, label in script.milestones:
         try:
