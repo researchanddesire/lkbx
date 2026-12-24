@@ -1,0 +1,15 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "turned-motor-first-boot",
+  "name": "First boot of a box whose motor turns the other way",
+  "description": "As first-boot, on a box whose motor turns the other way round: at \"lock\" the paddle stays open and at \"unlock\" it closes. Calibration stores that and the firmware restarts. Leaves the flash of such a box.",
+  "boot": {"primed": false},
+  "world": {"motor": "turned", "expect_restart": true},
+  "limits": {"firmware_ms": 40000, "wall_s": 900},
+  "expect": {"restarts": 1, "milestones": ["hello", "calibration", "motor calibration", "motor lock", "motor unlock"]},
+  "steps": [
+    {"after": "calibration", "chapter": "Calibration", "do": [{"at": 1500, "press": 700, "label": "enter pressed"}]},
+    {"after": "motor calibration", "chapter": "Motor"},
+    {"after": "restart", "chapter": "Restart", "do": [{"at": 0, "end": true}]}
+  ]
+}
