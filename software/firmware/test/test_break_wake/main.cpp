@@ -14,8 +14,8 @@
 // what those do to the break record: isOnActiveBreak uses the real
 // breakRecordStands, acceptBreakEnd and clearActiveBreak close the record, and
 // startBreakTimer resumes a standing record from its own start. The break
-// task's deadline decision is the real breakExpiryStep; its Done is delivered
-// by the test.
+// task's deadline decision is the real breakExpiryStep; its BREAK_OVER is
+// delivered by the test.
 
 using namespace sml;
 namespace Str { namespace Protocol { constexpr const char* BREAK = "break"; } }
@@ -23,6 +23,7 @@ namespace Str { namespace Protocol { constexpr const char* BREAK = "break"; } }
 constexpr uint64_t kBreakStart = 1796272010000ULL;  // 2026-12-03 04:26:50 UTC
 constexpr uint64_t kBreakMax = 36600000ULL;         // 10 h 10 min
 constexpr uint64_t kDeadline = kBreakStart + kBreakMax;
+const Error kBreakOver{.error = ErrorT::BREAK_OVER};
 
 struct Context {
     // NVS as the box left it when it went to sleep on its break.
@@ -56,6 +57,9 @@ struct Fixture {
         auto isLocked = [](Context& c) { return c.locked; };
         auto always = [] { return true; };
         auto isBreakEndRequested = [](Context& c) { return c.endRequested; };
+        auto isError = [](ErrorT expected) {
+            return [expected](const auto& e) { return e.error == expected; };
+        };
         // Actions.h: the record is closed before the paddle moves.
         auto acceptBreakEnd = [](Context& c) {
             c.breakEndAccepted = true;
@@ -174,8 +178,33 @@ void test_wake_never_resumes_a_record_beside_a_held_lock() {
     TEST_ASSERT_EQUAL_INT(0, offline.opens);
 }
 
+// A Done says nothing about the page it was meant for, and one can arrive on
+// the break page: the page before was left before its delay had run out, or a
+// boot step's task ends after the dashboard's break has opened the box. The
+// break goes on. So it does for the errors of other pages.
+void test_what_other_pages_send_does_not_end_the_break() {
+    Context c;
+    Machine machine{c};
+    bootInto(machine);
+    TEST_ASSERT_TRUE(machine.process_event(Break{}));
+    TEST_ASSERT_TRUE(machine.is("locked.break"_s));
+
+    TEST_ASSERT_FALSE(machine.process_event(Done{}));
+    for (int code = 0; code < static_cast<int>(ErrorT::BREAK_OVER); ++code) {
+        TEST_ASSERT_FALSE(machine.process_event(
+            Error{.error = static_cast<ErrorT>(code)}));
+    }
+    TEST_ASSERT_TRUE(machine.is("locked.break"_s));
+    TEST_ASSERT_TRUE(c.activeBreak);
+    TEST_ASSERT_EQUAL_INT(0, c.closes);
+    TEST_ASSERT_EQUAL_INT(1, c.breakReports);
+
+    // The wearer still ends it.
+    assertResumedBreakEndsOnPress(c, machine);
+}
+
 // The break task's tick once the deadline has passed: the missed break is
-// reported once, and its Done locks the box again.
+// reported once, and the end of the break locks the box again.
 void test_expired_break_is_reported_missed_and_relocks() {
     Context c;
     Machine machine{c};
@@ -188,7 +217,7 @@ void test_expired_break_is_reported_missed_and_relocks() {
     TEST_ASSERT_TRUE(first.endBreak);
     TEST_ASSERT_FALSE(breakExpiryStep(late, true, c.endRequested).reportMissed);
 
-    TEST_ASSERT_TRUE(machine.process_event(Done{}));
+    TEST_ASSERT_TRUE(machine.process_event(kBreakOver));
     TEST_ASSERT_TRUE(machine.is("locking"_s));
     TEST_ASSERT_EQUAL_INT(1, c.closes);
     TEST_ASSERT_FALSE(c.activeBreak);
@@ -206,7 +235,7 @@ void test_expired_break_with_end_request_reports_missed_and_waits_for_wearer() {
     const BreakExpiry step = breakExpiryStep(-1, false, c.endRequested);
     TEST_ASSERT_TRUE(step.reportMissed);
     TEST_ASSERT_FALSE(step.endBreak);
-    TEST_ASSERT_FALSE(machine.process_event(Done{}));
+    TEST_ASSERT_FALSE(machine.process_event(kBreakOver));
     TEST_ASSERT_TRUE(machine.is("locked.break"_s));
 
     TEST_ASSERT_TRUE(machine.process_event(ButtonPress{}));
@@ -251,6 +280,7 @@ int main() {
     RUN_TEST(test_wake_with_dashboard_lock_resumes_own_break_and_accepts_end_break);
     RUN_TEST(test_offline_wake_resumes_break_and_accepts_end_break);
     RUN_TEST(test_wake_never_resumes_a_record_beside_a_held_lock);
+    RUN_TEST(test_what_other_pages_send_does_not_end_the_break);
     RUN_TEST(test_expired_break_is_reported_missed_and_relocks);
     RUN_TEST(test_expired_break_with_end_request_reports_missed_and_waits_for_wearer);
     RUN_TEST(test_box_asleep_on_a_break_wakes_in_time_for_end_break);
