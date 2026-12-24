@@ -229,7 +229,8 @@ static void runBreakTimer(LKBX *plkbx) {
                 ESP_LOGI(BREAK_TIMER_TAG,
                          "Break expired (late by %llu ms), ending break",
                          lateMs);
-                breakEnded = plkbx->sm->process_event(Done{});
+                breakEnded = plkbx->sm->process_event(
+                    Error{.error = ErrorT::BREAK_OVER});
             }
         } else {
             snprintf(breakMsg, sizeof(breakMsg), "%s%s",
