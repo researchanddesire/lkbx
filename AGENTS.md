@@ -264,8 +264,10 @@ Deep sleep uses ext0 wakeup on button press.
 
 On first boot, the motor calibration routine auto-detects:
 - **Pin inversion:** Whether motor A/B need swapping
-- **Button swap:** Whether enter button and motor pins are swapped
+- **Button swap:** Whether enter button and motor pins are swapped (board v1.0 has the button on GPIO46 and MTR1 on GPIO12)
 - Stored in NVS preferences: `isMotorInverted`, `isButtonInverted`
+
+Calibrate on the error pages (E-LOCK-1, -2 and -3) runs it again, with the settings the box has. So what it sees says whether those are right, not what they are (`utils/calibration.h`, `test_calibration`): a paddle that follows keeps the direction, one that does the opposite turns it, and one that does not move leaves it and the box uncalibrated. A press on the button's pin keeps the two pins, one on the motor's pin changes them over; `Pins::setButtonSwapped` is the only place that sets them. Before, the result was taken for the wiring itself, and every other calibration turned a box with a turned motor or with its button on GPIO46 round (rad-app#3772). `software/scripts/test_calibration_wiring.py` calibrates all four kinds of box five times in a row with the firmware's own code.
 
 ### Communication
 
