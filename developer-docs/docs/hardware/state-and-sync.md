@@ -63,15 +63,15 @@ The encoder maps to a time unit based on the current value; crossing a range bou
 
 | Unit | Range | Increment |
 |------|-------|-----------|
-| Seconds | 30–120 s | 1 second |
-| Minutes | 1–120 min | 1 minute |
-| Hours | 2–24 h | 1 hour |
-| Days | 1–30 days | 1 day |
-| Weeks | 4–8 weeks | 1 week |
-| Months | 2–12 months | 1 month |
+| Seconds | 30–59 s | 1 second |
+| Minutes | 1–119 min | 1 minute |
+| Hours | 2–23 h | 1 hour |
+| Days | 1–27 days | 1 day |
+| Weeks | 4–7 weeks | 1 week |
+| Months | 2–11 months | 1 month |
 | Years | 1–1000 years | 1 year |
 
-The encoder has acceleration enabled: slow turns produce single-increment changes; fast turns jump in larger steps. Default starting value is 10 minutes.
+The encoder has acceleration enabled: slow turns produce single-increment changes; fast turns jump in larger steps. The page opens at 1 minute. The table is `utils/timerDial.h`: every step is longer than the one before it, also where the unit changes.
 
 ## Motor calibration (firmware)
 
@@ -80,14 +80,14 @@ On first boot (or after a reflash/factory reset that clears NVS), the device aut
 - `isMotorInverted` — whether the motor drive direction must be inverted for this hardware
 - `isButtonInverted` — whether the Enter/Back button pins are swapped
 
-Calibration runs a sensor-verified lock/unlock cycle to detect motor inversion:
+Calibration waits for a press of the right button, which shows which of the two pins it is on, and then runs a sensor-verified lock/unlock cycle to detect motor inversion:
 
 1. Motor attempts to lock
 2. Sensors verify the lock position
 3. Motor attempts to unlock
 4. Sensors verify the unlock position
 
-The resulting `isMotorInverted` / `isButtonInverted` flags are written to NVS so calibration does not re-run unless NVS is cleared. Sensor verification uses the same TMR/Hall logic described in [Sensor System](/lockbox/hardware/sensor-system/).
+The resulting `isMotorInverted` / `isButtonInverted` flags are written to NVS. Calibration runs again when NVS is cleared, or when someone chooses Calibrate on the page of E-LOCK-1, E-LOCK-2 or E-LOCK-3. It then runs with the stored flags, so its result keeps them or turns them round: a paddle that follows both commands keeps `isMotorInverted`, one that does the opposite flips it. Sensor verification uses the same TMR/Hall logic described in [Sensor System](/lockbox/hardware/sensor-system/).
 
 ## Related developer pages
 

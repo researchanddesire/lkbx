@@ -595,7 +595,7 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
     // Above SPIRAM_MALLOC_ALWAYSINTERNAL (4096), so both message buffers come
     // from PSRAM and leave internal RAM for the client task stack and TLS.
     mqtt_cfg.buffer_size = 8 * 1024;
-    mqtt_cfg.cert_pem = root_ca;
+    trustBroker(mqtt_cfg);
     // Commands are opened (signature check, decryption, JSON) and reports
     // sealed on the MQTT task: the 6 KB default overflowed once a box held a
     // command key. The stack comes from internal RAM, which TLS and AES DMA

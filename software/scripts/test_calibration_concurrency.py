@@ -33,10 +33,8 @@ namespace Tasks {
 struct Params { const char* name; int stackSize, priority, core; };
 constexpr Params calibrate{"calibrate", 8192, 1, 1};
 }
-namespace Pins {
-namespace MOTOR { int A = 46; }
-namespace Buttons { int buttonEnter = 12; }
-}
+#include "constants/Pins.cpp"
+#include "utils/calibration.h"
 namespace Keys {
 constexpr char base[] = "base";
 namespace Base {

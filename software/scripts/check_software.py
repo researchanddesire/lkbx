@@ -3,6 +3,7 @@
 
 import argparse
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +17,9 @@ HISTORY_PATHS = {"src", "include", "lib", "boards", "test", "scripts", "dev",
                  "sdkconfig.defaults", "sdkconfig.psram-r2.defaults",
                  "pre_build_script.py", "firmware_build_metadata.py", "compose.yaml"}
 DOC_SUFFIXES = {".md", ".mdx", ".rst"}
+# Public root certificates, which every image carries. They may hold nothing
+# else: a .pem file is refused otherwise.
+PUBLIC_CERTIFICATES = {"software/firmware/certs/digicert-g5.pem"}
 
 
 def is_software(path):
@@ -23,6 +27,11 @@ def is_software(path):
     if p.suffix.lower() in DOC_SUFFIXES or p.name in {"README", "LICENSE"}:
         return False
     return p.parts[0] in SOFTWARE_ROOTS or path in SOFTWARE_FILES
+
+
+def holds_only_certificates(text):
+    kinds = re.findall(r"-----(?:BEGIN|END) ([^-]+)-----", text)
+    return bool(kinds) and set(kinds) == {"CERTIFICATE"}
 
 
 def paths():
@@ -35,6 +44,9 @@ def check(history=False):
     for name in tracked:
         p = ROOT / name
         if not p.exists():
+            continue
+        if name in PUBLIC_CERTIFICATES and not p.is_symlink() and \
+                holds_only_certificates(p.read_text(encoding="ascii")):
             continue
         if p.is_symlink() or p.suffix.lower() in {".bin", ".elf", ".o", ".pem", ".key", ".p12"} or \
                 any(part in {".dev", ".pio", "node_modules", ".git"} for part in Path(name).parts) or \

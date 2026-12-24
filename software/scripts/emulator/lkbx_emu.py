@@ -194,10 +194,9 @@ def cmd_run(args):
     primed = start_kind(args, scenario) == "normal"
     after = scenario.get("boot", {}).get("after") if primed else None
     try:
-        if after:
-            flash = builder.flash_after(info, *load_scenario(after))
-        else:
-            flash = builder.prime(info["dir"]) if primed else info["flash"]
+        # --first-start: the image as it was flashed, whatever the scenario says.
+        flash, world = builder.start_of(info, scenario if primed else dict(scenario, boot={"primed": False}),
+                                        load_scenario)
     except (builder.BuildError, emulator.EmulatorError) as e:
         raise SystemExit(str(e))
     stacks = not args.no_stacks
@@ -213,7 +212,7 @@ def cmd_run(args):
                                wall_s=float(args.wall_s or limits.get("wall_s", 5400)),
                                stacks=stacks, heap=args.tasks, icount=not args.no_icount, seed=args.seed,
                                gdb_port=args.gdb_port, variant=emulator.variant_of(info.get("env")),
-                               world=scenario.get("world"))
+                               world=world)
     try:
         result = session.start().wait()
     except emulator.EmulatorError as e:
