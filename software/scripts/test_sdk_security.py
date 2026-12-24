@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pure backport tests; --regression also checks the installed SDK parser with sanitizers."""
+"""Pure backport tests; --regression also checks the installed SDK's sources, the DHCP parser with sanitizers."""
 
 import argparse
 import hashlib
@@ -35,6 +35,157 @@ class PatchTests(unittest.TestCase):
                 security.prepare_source(root / "project", framework)
                 self.assertEqual(destination.stat().st_mtime_ns, timestamp)
             self.assertEqual(source.read_bytes(), b"original")
+
+
+# Excerpt of arduino-esp32 2.0.17 libraries/WebServer/src/Parsing.cpp.
+PARSER = '''bool WebServer::_parseRequest(WiFiClient& client) {
+        } else if (headerValue.startsWith(F("multipart/"))){
+          boundaryStr = headerValue.substring(headerValue.indexOf('=') + 1);
+          boundaryStr.replace("\\"","");
+          isForm = true;
+        }
+      if (!_parseForm(client, boundaryStr, _clientContentLength)) {
+        return false;
+      }
+}
+'''
+PARSE_REQUEST = ".text._ZN9WebServer13_parseRequestER10WiFiClient"
+CHECK = ".text." + security.BOUNDARY_CHECK
+
+
+def sections(*names, address="0x42012340"):
+    return "".join(f" {name}\n                {address}      0x9b6 libWebServer.a(Parsing.cpp.o)\n" for name in names)
+
+
+def link_map(kept="", discarded=""):
+    return f"Discarded input sections\n\n{discarded}\nLinker script and memory map\n\n{kept}"
+
+
+class BoundaryTests(unittest.TestCase):
+    def test_the_check_stands_before_the_form_is_read(self):
+        patched = security.bound_multipart_boundary(PARSER)
+        self.assertTrue(patched.startswith(security.BOUNDARY_RULE))
+        check = patched.index(f"if (!{security.BOUNDARY_CHECK}(boundaryStr.length())) {{")
+        self.assertLess(check, patched.index("isForm = true;"))
+        self.assertLess(check, patched.index("_parseForm(client, boundaryStr"))
+        self.assertIn("return false;\n          }\n          isForm = true;", patched)
+
+    def test_unreviewed_parser_is_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "differs from reviewed"):
+            security.patch_parser(PARSER.encode())
+        for changed in (PARSER.replace("boundaryStr.replace(", "boundaryStr.remove("),
+                        PARSER.replace("WiFiClient& client", "NetworkClient &client"), PARSER + PARSER):
+            with self.assertRaisesRegex(RuntimeError, "differs from reviewed"):
+                security.bound_multipart_boundary(changed)
+
+    def test_boundaries_of_1_to_70_characters_pass(self):
+        compiler = os.environ.get("CXX") or shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        self.assertIsNotNone(compiler, "A C++ compiler is required")
+        with tempfile.TemporaryDirectory(prefix="lkbx-boundary-") as temporary:
+            source, program = Path(temporary) / "rule.cpp", Path(temporary) / "rule"
+            source.write_text("#include <cstddef>\n#include <cstdio>\n" + security.BOUNDARY_RULE + f"""
+int main() {{
+  const size_t lengths[] = {{0, 1, 38, 70, 71, 1000}};
+  for (size_t length : lengths)
+    if ({security.BOUNDARY_CHECK}(length)) std::printf("%zu ", length);
+}}
+""")
+            subprocess.run([compiler, "-std=c++17", str(source), "-o", str(program)], check=True)
+            passed = subprocess.run([str(program)], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(passed.split(), ["1", "38", "70"])
+
+    def verify(self, text):
+        with tempfile.TemporaryDirectory(prefix="lkbx-map-") as temporary:
+            path = Path(temporary) / "firmware.map"
+            path.write_text(text)
+            security.verify_link_map(path)
+
+    def test_an_image_with_the_check_is_accepted(self):
+        self.verify(link_map(sections(PARSE_REQUEST, CHECK)))
+        self.verify(link_map(sections(PARSE_REQUEST) + f" {CHECK} 0x42012340 0x10 libWebServer.a(Parsing.cpp.o)\n"))
+        self.verify(link_map(sections(".text.setup")))                       # no web server in the image
+
+    def test_an_image_without_the_check_is_refused(self):
+        for text in (link_map(sections(PARSE_REQUEST)),
+                     link_map(sections(PARSE_REQUEST), discarded=sections(CHECK, address="0x0")),
+                     link_map(sections(PARSE_REQUEST) + sections(CHECK, address="0x0"))):
+            with self.assertRaisesRegex(RuntimeError, "without the multipart boundary check"):
+                self.verify(text)
+        with self.assertRaisesRegex(RuntimeError, "no unique list"):
+            self.verify("")
+
+
+class Node:
+    def __init__(self, path):
+        self.path = str(path)
+
+    def srcnode(self):
+        return self
+
+    def get_abspath(self):
+        return self.path
+
+
+class Environment(dict):
+    """The few things install() asks SCons and PlatformIO for."""
+
+    def __init__(self, root):
+        self.root, self.post_actions = root, []
+        self.emitters = {suffix: (lambda target, source, env: (target, source)) for suffix in (".c", ".cpp", ".S")}
+        super().__init__(BUILDERS={"StaticObject": self}, LINKFLAGS=["-O2", ["-Wl,--Map=$BUILD_DIR/lkbx.map"]])
+
+    emitter = property(lambda self: self.emitters)
+
+    def add_emitter(self, suffix, emitter):
+        self.emitters[suffix] = emitter
+
+    def subst(self, text):
+        return text.replace("$PROJECT_DIR", str(self.root / "project")).replace("$BUILD_DIR", str(self.root / "build"))
+
+    def PioPlatform(self):
+        return self
+
+    def get_package_dir(self, name):
+        return str(self.root / name)
+
+    def File(self, path):
+        return Node(path)
+
+    def Flatten(self, values):
+        return [item for value in values for item in (value if isinstance(value, list) else [value])]
+
+    def AddPostAction(self, target, action):
+        self.post_actions.append((target, action))
+
+
+class InstallTests(unittest.TestCase):
+    def test_every_compile_of_a_patched_source_takes_its_copy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            env = Environment(Path(temporary).resolve())
+            dhcp = env.root / "framework-espidf" / security.SOURCE_RELATIVE
+            parser = env.root / "framework-arduinoespressif32" / security.PARSER_RELATIVE
+            for source in (dhcp, parser):
+                source.parent.mkdir(parents=True)
+                source.write_bytes(b"original")
+            with patch.object(security, "patch_source", return_value=b"checked dhcp"), \
+                    patch.object(security, "patch_parser", return_value=b"checked parser"), patch("builtins.print"):
+                security.install(env)
+
+                def compiled(path):
+                    return Path(env.emitters[path.suffix]("object", [Node(path)], env)[1][0].path).read_bytes()
+
+                self.assertEqual(compiled(dhcp), b"checked dhcp")
+                self.assertEqual(compiled(parser), b"checked parser")
+                other = parser.with_name("WebServer.cpp")
+                other.write_bytes(b"as it was")
+                self.assertEqual(compiled(other), b"as it was")
+            self.assertEqual(security.linker_map(env), env.root / "build/lkbx.map")
+            (target, action), = env.post_actions
+            self.assertEqual(target, "$BUILD_DIR/${PROGNAME}.elf")
+            (env.root / "build").mkdir()
+            security.linker_map(env).write_text(link_map(sections(PARSE_REQUEST)))
+            with self.assertRaisesRegex(RuntimeError, "without the multipart boundary check"):
+                action([], [], env)
 
 
 HARNESS_PREFIX = r"""
@@ -107,6 +258,14 @@ int main(void) {
 """
 
 
+def selected_arduino() -> Path:
+    core = Path(os.environ.get("PLATFORMIO_CORE_DIR", str(Path.home() / ".platformio")))
+    for candidate in sorted((core / "packages").glob("framework-arduinoespressif32*")):
+        if (candidate / security.PARSER_RELATIVE).is_file():
+            return candidate
+    raise RuntimeError("Install the pinned firmware SDK by compiling a firmware profile first")
+
+
 def selected_framework(explicit: Path | None) -> Path:
     if explicit:
         return explicit
@@ -152,5 +311,7 @@ if __name__ == "__main__":
     args, rest = parser.parse_known_args()
     if args.regression:
         regression(selected_framework(args.framework_dir))
+        security.patch_parser((selected_arduino() / security.PARSER_RELATIVE).read_bytes())
+        print("WebServer parser: the installed source is the reviewed one and takes the boundary check")
     else:
         unittest.main(argv=[__file__, *rest])
