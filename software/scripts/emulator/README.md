@@ -49,7 +49,7 @@ the repository. Never commit or upload an ELF, a flash image, `serial.log` or `u
 | INA219 (I2C) | `begin` succeeds; current, bus voltage and power come from the motor model (9 mA idle, +32 mA moving, +190 mA against the stop) | `gdbside/world.py` |
 | Motor and paddle | `Motor::lock`, `Motor::unlock`, `Motor::clear` drive a paddle that takes 350 ms end to end | `gdbside/world.py` |
 | TMR 1-3, hall 1-2, USB detect, Enter, Back | `digitalRead` answers from the model: the TMR sensors trip at 80, 85 and 90 % of travel, the backplate is on, USB power is present | `gdbside/world.py` |
-| Dial | its counter is written, four counts per detent | `gdbside/world.py` |
+| Dial | its counter is written, four counts per detent; it stops at the ends the page has set, or goes round, as the library does. The library's acceleration is left out | `gdbside/world.py`, `gdbside/dial.py` |
 | Bluetooth | the controller is replaced by a small HCI responder; NimBLE starts and advertises to nobody | `gdbside/fake_hci.py` |
 | Wi-Fi | `esp_wifi_start` returns without a radio. The box has no saved network and no network: it never reaches the dashboard, the broker or the update check | |
 | Watchdogs | disabled in QEMU (`wdt_disable`); a watchdog or brownout line in the log is still a finding | |

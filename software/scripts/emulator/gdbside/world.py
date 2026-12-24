@@ -15,7 +15,8 @@ general-purpose SPI):
   pushes the paddle against a stop (the firmware switches the motor off on
   that rise).
 - Rotary encoder: its counter (`rotaryEncoder.encoder0Pos`) is written
-  directly; the pin interrupt never fires.
+  directly, and held between the ends of the page as the library holds it
+  (dial.py); the pin interrupt never fires.
 - Backlight (`ledcWrite`): recorded, nothing else.
 - USB serial (`HWCDC::write`): a staging build sends every log line there once
   its rig observer has started (`radHilStart`), and QEMU has no USB serial/JTAG
@@ -47,6 +48,7 @@ import time
 import gdb
 
 from stubs import EarlyReturn, SetOnEntry, _func_range, find_returns
+from dial import turned
 
 # Pins (software/firmware/src/constants/Pins.h). The world models the wiring of
 # a box whose Enter button is on GPIO 12 and whose motor is not inverted, which
@@ -167,8 +169,11 @@ class World:
         self.usb = 1 if options.get("usb", True) else 0
         self.enc_total = 0
         self.enc_addr = None
+        self.enc_ends = None          # where the library keeps its steps, low and high end, going round
         try:
             self.enc_addr = addr_of("rotaryEncoder.encoder0Pos")
+            self.enc_ends = [addr_of(f"rotaryEncoder.{name}") for name in
+                             ("encoderSteps", "_minEncoderValue", "_maxEncoderValue", "_circleValues")]
         except gdb.error as e:
             print(f"[world] no encoder counter: {e}", flush=True)
         self.rng = 12345
@@ -219,10 +224,12 @@ class World:
 
     # -- inputs (a scenario or a live client calls these) --------------------
     def turn_encoder(self, delta):
-        if self.enc_addr is None:
+        if self.enc_ends is None:
             return
-        pos = struct.unpack("<i", self.rd(self.enc_addr, 4))[0]
-        self.wr(self.enc_addr, struct.pack("<i", pos + int(delta)))
+        pos, steps, low, high = (struct.unpack("<i", self.rd(addr, 4))[0]
+                                 for addr in (self.enc_addr, *self.enc_ends[:3]))
+        circle = self.rd(self.enc_ends[3], 1)[0] != 0
+        self.wr(self.enc_addr, struct.pack("<i", turned(pos, int(delta), steps, low, high, circle)))
         self.enc_total += int(delta)
         now = self.tick()
         self.emit("n", now, pos=self.enc_total)
