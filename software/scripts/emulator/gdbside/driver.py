@@ -117,6 +117,11 @@ result = {
     "hooks": {f"{b.name} {b.location}": b.hits for b in world.HOOKS},
     "stubs": {s.spec: s.hits for s in stubs},
 }
+if W.screen is not None and not lost:
+    try:
+        W.screen.flush(tick, last=True)
+    except gdb.error as e:
+        log(f"no last picture: {e}")
 W.emit("e", tick, msg="end of run", outcome=result["outcome"])
 W.out.close()
 W.usb_out.close()
