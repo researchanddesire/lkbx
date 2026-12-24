@@ -440,6 +440,7 @@ Keep every pin in `platformio.ini` exact: a registry version or a full commit ha
 - Local services: `python software/dev/fixture/test_http_fixture.py` and `python software/dev/fixture/test_rad_app_front.py`, then with `software/dev/dev_services.py up --backend fixture --lan-ip 127.0.0.1 --device-id AA:BB:CC:DD:EE:FF --device-id AA:BB:CC:DD:EE:FE`, `python software/dev/fixture/test_compose_integration.py`.
 - Sanitizer suites: `python software/scripts/test_http_worker_security.py` and `python software/scripts/test_firmware_runtime.py`.
 - Secret/boundary scan: `python software/scripts/check_software.py` (needs gitleaks). CI also scans the whole repository and its history (`gitleaks dir .` and `gitleaks git . --log-opts=--all`) with `.gitleaks.toml`, which waives only the `jwt` rule on the provenance test vector. Allowlist only verified false positives, with a comment.
+- Workflows: `workflow-lint.yml` runs actionlint and zizmor (`.github/zizmor.yml`, each ignore with its reason). Dependabot proposes new action pins into `staging`, a week after their release, and for `software/scripts/hil/requirements.txt`, which is mirrored across the firmware repositories, only security updates; the reviewed `hardware-run.yml` pin changes only by hand.
 
 ## Important Rules
 

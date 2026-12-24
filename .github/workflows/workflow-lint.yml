@@ -1,0 +1,40 @@
+name: Workflow checks
+
+# actionlint and zizmor over the workflows of this public repository, with the
+# versions the other firmware repositories use. The secret scans are in
+# software-ci.yml.
+on:
+  pull_request:
+  push:
+    branches: [main, staging, 'AJ/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workflow-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+      - name: Install the linters
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o /tmp/actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz' | sha256sum --check
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          echo 'zizmor==1.33.1 --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151' > /tmp/zizmor-requirements.txt
+          python -m pip install --quiet --no-deps --only-binary :all: --require-hashes -r /tmp/zizmor-requirements.txt
+      - name: Lint workflows
+        run: |
+          /tmp/actionlint
+          zizmor --offline --config .github/zizmor.yml .github/workflows .github/dependabot.yml
