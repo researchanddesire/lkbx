@@ -1,28 +1,19 @@
 Import("env")
 
-# The firmware trusts the root certificates in $BUILD_DIR/x509_crt_bundle:
-# ESP-IDF's list and the ones of certs/digicert-g5.pem. PlatformIO only prints
-# a warning when it cannot find that file, and it keeps the list that an
-# earlier build left behind, so every build looks for the roots in the list.
+# The firmware accepts the certificate authorities in certs/trusted-authorities.pem
+# and no others. ESP-IDF packs their names and keys into $BUILD_DIR/x509_crt_bundle.
+# PlatformIO only prints a warning when it cannot find that file, and it keeps the
+# list that an earlier build left behind, so every build compares the two.
 import base64
-import hashlib
 import re
 import sys
 from pathlib import Path
 
-# The roots that the broker's certificate leads to in 2026: G2, and the older one,
-# whose signature for G2 the broker sends along. The SHA-256 of their public keys
-# (DER). ESP-IDF's list has both.
-BROKER_ROOTS = {
-    "DigiCert Global Root G2":
-        "8bb593a93be1d0e8a822bb887c547890c3e706aad2dab76254f97fb36b82fc26",
-    "DigiCert Global Root CA":
-        "aff988906dde12955d9bebbf928fdcc31cce328d5b9384f21c8941ca26e20391",
-}
+SOURCE = "certs/trusted-authorities.pem"
 
 
-def listed_roots(bundle):
-    """Subject and public key (DER) of every root in the list."""
+def packed_roots(bundle):
+    """Name and public key (DER) of every authority in the packed list."""
     position = 2
     for _ in range(int.from_bytes(bundle[:2], "big")):
         middle = position + 4 + int.from_bytes(bundle[position : position + 2], "big")
@@ -31,40 +22,53 @@ def listed_roots(bundle):
         position = end
 
 
-def missing_roots(bundle, added):
-    """What the list has to hold and does not: names, empty when all is well."""
-    roots = list(listed_roots(bundle))
+def differences(bundle, text):
+    """What tells the packed list from the file, in words: empty when nothing does."""
+    roots = list(packed_roots(bundle))
     certificates = [
-        base64.b64decode(text)
-        for text in re.findall(
-            "-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", added, re.S
+        base64.b64decode(body)
+        for body in re.findall(
+            "-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", text, re.S
         )
     ]
-    missing = [
-        "root %d of certs/digicert-g5.pem" % number
-        for number, certificate in enumerate(certificates, 1)
-        if not any(subject in certificate and key in certificate for subject, key in roots)
-    ]
     if not certificates:
-        missing.append("a root in certs/digicert-g5.pem")
-    keys = {hashlib.sha256(key).hexdigest() for _, key in roots}
-    return missing + [name for name, key in BROKER_ROOTS.items() if key not in keys]
+        return "the file has no certificate"
+
+    def belong(root, certificate):
+        return root[0] in certificate and root[1] in certificate
+
+    missing = [
+        str(number)
+        for number, certificate in enumerate(certificates, 1)
+        if not any(belong(root, certificate) for root in roots)
+    ]
+    others = sum(
+        not any(belong(root, certificate) for certificate in certificates) for root in roots
+    )
+    found = []
+    if missing:
+        found.append("it lacks number %s of the file" % ", ".join(missing))
+    if others:
+        found.append("it has %d that are not in the file" % others)
+    return " and ".join(found)
 
 
 def check(target, source, env):
     bundle = Path(env.subst("$BUILD_DIR"), "x509_crt_bundle").read_bytes()
-    added = Path(env.subst("$PROJECT_DIR"), "certs", "digicert-g5.pem").read_text()
-    missing = missing_roots(bundle, added)
-    if missing:
+    text = Path(env.subst("$PROJECT_DIR"), SOURCE).read_text(encoding="utf-8")
+    found = differences(bundle, text)
+    if found:
         sys.stderr.write(
-            "The firmware's list of root certificates lacks %s. If this build "
-            "folder is an old one, delete software/firmware/.pio and the "
-            "sdkconfig.development-* files beside it, and build again.\n"
-            % ", ".join(missing)
+            "The firmware's list of certificate authorities is not the one in %s: "
+            "%s. If this build folder is an old one, delete software/firmware/.pio "
+            "and the sdkconfig.development-* files beside it, and build again.\n"
+            % (SOURCE, found)
         )
         return 1
-    print("The firmware's list of root certificates is complete (%d roots)"
-          % int.from_bytes(bundle[:2], "big"))
+    print(
+        "The firmware trusts the %d certificate authorities of %s"
+        % (int.from_bytes(bundle[:2], "big"), SOURCE)
+    )
     return 0
 
 

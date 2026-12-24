@@ -112,13 +112,13 @@ CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=4096
 # a TLS record larger than the initial allocation.
 # CONFIG_MBEDTLS_DYNAMIC_BUFFER is not set
 # CONFIG_MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH is not set
-# Certificate bundle for proper TLS validation (OTA, HTTP, MQTT): ESP-IDF's
-# list of roots and DigiCert's current ones, which it lacks. Every build checks
-# that they are in the image (certificate_bundle_check.py).
+# Whose certificates the firmware accepts (OTA, HTTP, MQTT): the authorities in
+# this file, not ESP-IDF's own list, which is as old as the SDK. Every build
+# checks that they are in the image (certificate_bundle_check.py).
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
-CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_NONE=y
 CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
-CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/digicert-g5.pem"
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/trusted-authorities.pem"
 CONFIG_MBEDTLS_HAVE_TIME=y
 CONFIG_MBEDTLS_HAVE_TIME_DATE=y
 CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=n
