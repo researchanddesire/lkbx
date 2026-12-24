@@ -4,8 +4,10 @@
 #include <WiFi.h>
 
 #include "constants/Colors.h"
+#include "constants/PerferenceKeys.h"
 #include "constants/Pins.h"
 #include "constants/Sizes.h"
+#include "constants/strings.h"
 #include "services/display.h"
 #include "services/ina.h"
 #include "services/mqtt.h"
