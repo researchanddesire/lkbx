@@ -97,8 +97,9 @@ class BuildCheck(unittest.TestCase):
         exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), self.script)
         self.added = ADDED.read_text(encoding="ascii")
         self.new = [subject_and_key(der) for der in certificates(self.added)]
-        self.today = (b"today's root", b"today's key")
-        self.script["BROKER_ROOT"] = hashlib.sha256(self.today[1]).hexdigest()
+        self.today = [(b"today's root", b"today's key"), (b"the older root", b"its key")]
+        self.script["BROKER_ROOTS"] = {
+            name.decode(): hashlib.sha256(key).hexdigest() for name, key in self.today}
 
     def missing(self, roots, added=None):
         return self.script["missing_roots"](
@@ -106,22 +107,23 @@ class BuildCheck(unittest.TestCase):
 
     def test_complete_list_passes(self):
         other = (b"another root", b"another key")
-        self.assertEqual(self.missing([other, *self.new, self.today]), [])
+        self.assertEqual(self.missing([other, *self.new, *self.today]), [])
 
     def test_each_missing_root_is_named(self):
-        self.assertEqual(self.missing([self.today, self.new[1]]),
+        self.assertEqual(self.missing([*self.today, self.new[1]]),
                          ["root 1 of certs/digicert-g5.pem"])
-        self.assertEqual(self.missing([self.today]),
+        self.assertEqual(self.missing(self.today),
                          ["root 1 of certs/digicert-g5.pem",
                           "root 2 of certs/digicert-g5.pem"])
-        self.assertEqual(self.missing(self.new), ["DigiCert Global Root G2"])
+        self.assertEqual(self.missing([*self.new, self.today[0]]), ["the older root"])
+        self.assertEqual(self.missing(self.new), ["today's root", "the older root"])
 
     def test_a_name_with_another_key_does_not_count(self):
-        swapped = [(self.new[0][0], b"another key"), self.new[1], self.today]
+        swapped = [(self.new[0][0], b"another key"), self.new[1], *self.today]
         self.assertEqual(self.missing(swapped), ["root 1 of certs/digicert-g5.pem"])
 
     def test_an_empty_file_does_not_pass(self):
-        self.assertEqual(self.missing([*self.new, self.today], added=""),
+        self.assertEqual(self.missing([*self.new, *self.today], added=""),
                          ["a root in certs/digicert-g5.pem"])
 
     def test_it_runs_before_every_image_is_linked(self):
