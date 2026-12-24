@@ -1,0 +1,49 @@
+name: Upstream dependency pins
+
+# Compares the platform and library pins in software/firmware/platformio.ini
+# with the latest upstream releases every week and fails when a pin is behind
+# a newer release of its own line, or when Espressif has published a security
+# advisory for ESP-IDF that nobody has read for this firmware yet. The job
+# summary lists every pin; see .github/scripts/check_dependency_pins.py. It
+# opens no issue: no token here may write to another repository, so a failed
+# run is the alert.
+
+on:
+  schedule:
+    - cron: '41 6 * * 1'   # Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-pins
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Compare pins with upstream releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            software/firmware/platformio.ini
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      # Reads the PlatformIO registry, public git tags and public advisories.
+      # The token only lifts GitHub's limit for requests without one. The day
+      # is the last one whose advisories somebody has read for this firmware:
+      # move it when that has been done again.
+      - name: Compare pins with upstream releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python .github/scripts/check_dependency_pins.py \
+            --platformio software/firmware/platformio.ini \
+            --advisories-read 2026-12-24

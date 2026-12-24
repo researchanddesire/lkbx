@@ -38,6 +38,14 @@ ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "press", "ti
 BUTTONS = ("enter", "back")
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 BOOT_KEYS = {"primed", "after"}
+WORLD = {                 # what "world" may say, and the values each takes (world.py, wiring.py)
+    "paddle": ("open", "locked", "as left"),
+    "backplate": (True, False),
+    "usb": (True, False),
+    "board": ("v1.1", "v1.0"),
+    "motor": ("usual", "turned"),
+    "expect_restart": (True, False),
+}
 
 
 class ScenarioError(ValueError):
@@ -68,6 +76,14 @@ def validate(sc):
             raise ScenarioError("boot.after names another scenario")
         if not boot.get("primed", True):
             raise ScenarioError("boot.after starts from the flash another scenario left, not from an unprimed image")
+    world = sc.get("world", {})
+    if not isinstance(world, dict) or set(world) - set(WORLD):
+        raise ScenarioError(f"'world' may hold {sorted(WORLD)} only")
+    for key, value in world.items():
+        if value not in WORLD[key]:
+            raise ScenarioError(f"world.{key} is one of {WORLD[key]}")
+    if world.get("paddle") == "as left" and "after" not in boot:
+        raise ScenarioError("world.paddle 'as left' goes with boot.after")
     never = sc.get("expect", {}).get("never", [])
     if not isinstance(never, list) or not set(never) <= labels:
         raise ScenarioError(f"expect.never lists milestones: {sorted(labels)}")

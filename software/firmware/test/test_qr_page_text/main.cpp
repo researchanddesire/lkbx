@@ -9,6 +9,7 @@
 #include "../../src/constants/strings.h"
 #include "../../src/ui/breakEndText.h"
 #include "../../src/ui/hintOutlines.h"
+#include "../../src/ui/loadingPage.h"
 #include "../../src/ui/lockoutTimeLine.h"
 #include "../../src/ui/offerText.h"
 #include "fontMetrics.h"
@@ -322,6 +323,37 @@ void test_every_qr_page_description_fits_above_the_hints() {
             descriptionLines(page.description);
         TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(
             maxLines, static_cast<int>(lines.size()), page.name);
+    }
+}
+
+// Updating and Calibrating Motor (ui/loadingPage.h). The spinner stood in the
+// middle of the screen, over the words "not turn off the" of both texts
+// (rad-app#3772).
+void test_a_waiting_page_shows_all_of_its_text_beside_the_spinner() {
+    using namespace loadingPage;
+    TEST_ASSERT_EQUAL_INT(HEADING_BASELINE + Display::Padding::P2, kRuleY);
+    TEST_ASSERT_GREATER_THAN_INT(kRuleY, kSpinnerY);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(Display::HEIGHT, kSpinnerY + kSpinnerHeight);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(Display::WIDTH - MARGIN,
+                                  kSpinnerX + kSpinnerWidth);
+    TEST_ASSERT_LESS_THAN_INT(kSpinnerX, kTextRight);
+
+    const QrPage pages[] = {
+        {"updating", Str::Screen::UPDATING_TITLE, Str::Screen::UPDATING_DESC},
+        {"calibrating motor", Str::Screen::CALIBRATING_MOTOR_TITLE,
+         Str::Screen::CALIBRATING_MOTOR_DESC},
+    };
+    for (const QrPage& page : pages) {
+        TEST_ASSERT_EQUAL_INT_MESSAGE(-1, headingBreak(page.title), page.name);
+        TEST_ASSERT_FALSE_MESSAGE(
+            descriptionOverflows(page.description, kTextRight), page.name);
+        const size_t lines =
+            wrapLines(page.description, kTextX, kTextRight).size();
+        const int lastInk = FIRST_BASELINE +
+                            static_cast<int>(lines - 1) * BODY.yAdvance +
+                            bodyDescent();
+        TEST_ASSERT_LESS_THAN_INT_MESSAGE(Display::HEIGHT - MARGIN, lastInk,
+                                          page.name);
     }
 }
 
@@ -807,6 +839,7 @@ int main(int, char**) {
     RUN_TEST(test_the_layout_matches_the_bench_captures_of_the_old_texts);
     RUN_TEST(test_every_qr_page_title_fits_on_one_line);
     RUN_TEST(test_every_qr_page_description_fits_above_the_hints);
+    RUN_TEST(test_a_waiting_page_shows_all_of_its_text_beside_the_spinner);
     RUN_TEST(test_the_sign_in_pages_do_not_offer_a_skip);
     RUN_TEST(test_the_lockout_description_ends_above_the_time_line);
     RUN_TEST(test_the_layout_matches_the_bench_captures_of_the_old_offer_text);
