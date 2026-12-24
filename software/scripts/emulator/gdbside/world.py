@@ -9,7 +9,8 @@ general-purpose SPI):
   see the paddle. Levels come from the model below.
 - Motor (`Motor::lock`, `Motor::unlock`, `Motor::clear`, which set the two half-bridge pins): drives a paddle
   that travels between an open and a locked stop. The TMR sensors follow the
-  paddle (2 of 3 low is "locked" for the firmware).
+  paddle (2 of 3 low is "locked" for the firmware). Which way it goes depends on
+  the firmware's settings and on the box: its board and its motor (wiring.py).
 - INA219 (I2C): bus voltage and motor current from the model: a quiescent
   level, more while the paddle moves, and stall current while the motor
   pushes the paddle against a stop (the firmware switches the motor off on
@@ -22,8 +23,9 @@ general-purpose SPI):
   port to show them. What the firmware writes is copied to usb.jsonl, each
   piece with the size serial.log had at that moment, so the two can be put
   back in order. The firmware's own write goes on as on a box with no cable.
-- Screen: the ST7789 is on SPI2, which QEMU does not model. Nothing is captured;
-  pages are known by the functions that draw them (milestones).
+- Screen: the ST7789 is on SPI2, which QEMU does not model. The firmware keeps a
+  copy of the picture it gave the panel; it is read when `BufferedDisplay::send`
+  returns (screen.py).
 
 Everything observed goes to world.jsonl in the output directory, one JSON
 object per line with `k` (kind) and `t` (FreeRTOS tick, ms):
@@ -32,6 +34,7 @@ object per line with `k` (kind) and `t` (FreeRTOS tick, ms):
   g  sensors       {tmr: [0|1]*3, hall: [0|1]*2}     1 is "magnet seen" (pin low)
   i  input         {input: "enter"|"back"|"encoder"|"backplate"|"usb", v}
   l  backlight     {duty: 0..255}
+  f  screen        {b: base64 of a PNG, 320x240}     what the panel shows, when it changed
   r  free RAM      {free, low: internal 8-bit heaps; psram, psram_low}   4 Hz
   n  encoder       {pos: counts turned since the start}
   b  button        {v: 0 or 1}     the Enter button (the viewer's button track)
@@ -46,12 +49,15 @@ import time
 
 import gdb
 
+import screen
 from stubs import EarlyReturn, SetOnEntry, _func_range, find_returns
+import wiring
 
-# Pins (software/firmware/src/constants/Pins.h). The world models the wiring of
-# a box whose Enter button is on GPIO 12 and whose motor is not inverted, which
-# is what first-boot calibration then finds.
-PIN_ENTER, PIN_BACK, PIN_POWER_SWITCH, PIN_USB = 12, 0, 8, 4
+# Pins (software/firmware/src/constants/Pins.h). The right button and the
+# motor's first pin depend on the board: wiring.py. Unless a scenario says
+# otherwise the box has a board from v1.1 on and a motor that turns the usual
+# way, which is what first-boot calibration then finds.
+PIN_BACK, PIN_POWER_SWITCH, PIN_USB = 0, 8, 4
 PIN_HALL = (6, 15)
 PIN_TMR = (17, 18, 21)
 
@@ -149,7 +155,9 @@ class World:
         self.restart_bt = []
         self.expect_restart = bool(options.get("expect_restart"))
         # paddle and motor
-        self.paddle = 1.0 if options.get("paddle") == "locked" else 0.0
+        self.wiring = wiring.Wiring(options.get("board", "v1.1"), options.get("motor", "usual"))
+        start = options.get("paddle", "open")          # or its position, 0 to 1, as another run left it
+        self.paddle = {"open": 0.0, "locked": 1.0}[start] if isinstance(start, str) else float(start)
         self.stuck = False            # the paddle does not move, whatever the motor does
         self.pins = {}                # output pin -> level, as the firmware last wrote it
         self.drive = 0
@@ -180,7 +188,8 @@ class World:
         # speed
         self.speed_wall = self.wall_start
         self.speed_tick = 0
-        self.screen = None            # screen.Screen, when capture is on
+        self.screen = None            # screen.Screen, when the firmware keeps the panel's picture
+        self.screen_ptr = None        # where it keeps the address of that picture
         self.manage_fns = []          # extra periodic work (the recorders)
 
     # -- plumbing ---------------------------------------------------------
@@ -304,16 +313,34 @@ class World:
         except gdb.error:
             return False
 
+    def firmware_pin(self, name):
+        """The pin the firmware has a thing on, e.g. Pins::MOTOR::A, or None when this build does not say.
+        The name is quoted, because a stop in __digitalRead is one in a C file: GDB then reads
+        expressions as C, where Pins::MOTOR::A is no name."""
+        try:
+            return int(gdb.parse_and_eval(f"'{name}'"))
+        except gdb.error:
+            return None
+
     # Motor::lock, Motor::unlock and Motor::clear are the only places that write the motor pins
     # after boot. They are hooked instead of the pins: QEMU's GPIO does not keep output levels,
     # and a hook on `__digitalWrite` stops tens of thousands of times per page (the display
-    # driver toggles its chip select through it). The model's motor is wired the way an
-    # uninverted box is: with `isInverted` set, the same call drives the paddle the other way.
+    # driver toggles its chip select through it). wiring.py says what the levels they set do on
+    # this box.
+    def move_motor(self, locking):
+        first_pin = self.firmware_pin("Pins::MOTOR::A")
+        drive = self.wiring.drive(locking, self.motor_inverted(),
+                                  self.wiring.motor_first if first_pin is None else first_pin)
+        if drive == 0:
+            self.event("the motor gets no current: its first pin is not where the firmware has it",
+                       asked="lock" if locking else "unlock")
+        self.set_drive(drive)
+
     def on_motor_lock(self):
-        self.set_drive(-1 if self.motor_inverted() else 1)
+        self.move_motor(True)
 
     def on_motor_unlock(self):
-        self.set_drive(1 if self.motor_inverted() else -1)
+        self.move_motor(False)
 
     def on_motor_clear(self):
         self.set_drive(0)
@@ -342,6 +369,17 @@ class World:
         self.image_hashes += 1
         return 0
 
+    def panel_picture(self):
+        address = struct.unpack("<I", self.rd(self.screen_ptr, 4))[0]
+        return self.rd(address, screen.BYTES) if address else None
+
+    def on_send(self):
+        self.screen.begin()
+
+    def on_sent(self):
+        """The return of BufferedDisplay::send: whether anything reached the panel."""
+        self.screen.end(self.tick(), bool(reg("a2") & 0xFF))
+
     def on_power(self):
         return float_bits(BUS_VOLTS * self.current_ma(self.tick()))
 
@@ -365,8 +403,10 @@ class World:
         pin = reg("a2") & 0xFF
         now = self.manage()
 
-        if pin == PIN_ENTER:
+        if pin == self.wiring.enter:
             return 0 if self.button else 1
+        if pin == self.wiring.motor_first and pin == self.firmware_pin("Pins::Buttons::buttonEnter"):
+            return 1        # the button is not here: the pin's pull-up reads as one that nobody presses
         if pin == PIN_BACK:
             return 0 if self.back else 1
         if pin in PIN_TMR:
@@ -395,6 +435,8 @@ class World:
         self.sample(now)
         for fn in self.manage_fns:
             fn(now)
+        if self.screen is not None:
+            self.screen.flush(now)
         self.script.step(self, now)
         if self.end_tick and now >= self.end_tick:
             self.end("firmware time limit")
@@ -530,6 +572,16 @@ def install(out_dir, script, end_tick, stub_specs, wall_s=0, sink=None, options=
         Hook(entry_of("HWCDC::write(unsigned char const*, unsigned int)") + 3, W.on_usb_write, name="HWCDC::write")
     except (gdb.error, AttributeError) as e:      # a build that logs to the UART only
         print(f"[world] no USB serial hook: {e}", flush=True)
+    try:
+        W.screen_ptr = addr_of("display.frame_.sent_")
+        start, rets = find_returns("BufferedDisplay::send")
+        W.screen = screen.Screen(W.panel_picture, lambda t, text: W.emit("f", t, b=text))
+        Hook(start + 3, W.on_send, name="BufferedDisplay::send")
+        for ret in rets:
+            Hook(ret, W.on_sent, name="BufferedDisplay::send returns")
+    except (gdb.error, AttributeError) as e:      # a build from before the picture in PSRAM
+        W.screen = None
+        print(f"[world] no screen: {e}", flush=True)
     missing = []
     for spec, label in script.milestones:
         try:

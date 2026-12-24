@@ -22,6 +22,8 @@ import subprocess
 
 MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL = 0x4, 0x800
 NO_AFFINITY = 0x7FFFFFFF
+SCREEN_W, SCREEN_H = 320, 240
+SCREEN_BUDGET = 600_000       # characters of base64 pictures one run file may carry
 MILLIS_OFFSET = 725           # millis() runs this far ahead of the FreeRTOS tick on this firmware (emulator figure)
 # LKBX_HEALTH / RAD_HEALTH fields a run file keeps: state only, no identity.
 HEALTH_FIELDS = ("reset_reason", "track", "variant", "wifi", "mqtt", "ble", "state", "locked", "ok")
@@ -158,6 +160,17 @@ def parse_serial(path, usb_path=None):
     return out
 
 
+def thin_frames(uniq, frames, budget=SCREEN_BUDGET):
+    """Leave out every other picture until the rest fit the budget. The first and the last stay."""
+    while sum(len(u) for u in uniq) > budget and len(frames) > 2:
+        frames = frames[:1] + frames[1:-1][1::2] + frames[-1:]
+        used = sorted({i for _, i in frames})
+        index = {old: new for new, old in enumerate(used)}
+        uniq = [uniq[i] for i in used]
+        frames = [[t, index[i]] for t, i in frames]
+    return uniq, frames
+
+
 def symbolize(pcs, run_dir, elf, addr2line):
     """{address: (function, location)} from the run's symbols.json, or addr2line."""
     sym = {}
@@ -188,6 +201,7 @@ def pack_run(run_dir, elf=None, addr2line=None):
 
     # ------------------------------------------------------------- world ----
     enc_rec, btn_rec, chapters, speeds = [], [], [], []
+    seen, frames = {}, []                       # picture -> its number; [t, number]
     ram_low = psram_low = None
     for e in read_jsonl(os.path.join(run_dir, "world.jsonl")):
         k, t = e.pop("k", None), e.pop("t", 0)
@@ -200,6 +214,8 @@ def pack_run(run_dir, elf=None, addr2line=None):
             d["inputs"].append([t, e["input"], e["v"]])
         elif k == "l":
             d["backlight"].append([t, e["duty"]])
+        elif k == "f":
+            frames.append([t, seen.setdefault(e["b"], len(seen))])
         elif k == "r":
             d["ram"].append([t, e["free"]])
             if "psram" in e:
@@ -218,6 +234,10 @@ def pack_run(run_dir, elf=None, addr2line=None):
             speeds.append([t, e["wall"], e["speed"]])
         elif k == "e":
             d["events"].append({"t": t, "msg": e["msg"]})
+    pictures = len(frames)
+    if frames:
+        uniq, frames = thin_frames(list(seen), frames)
+        d["screen"] = {"w": SCREEN_W, "h": SCREEN_H, "format": "png", "uniq": uniq, "frames": frames}
     d["enc"] = [[0, 0]] + enc_rec
     d["button"] = btn_rec
 
@@ -434,7 +454,7 @@ def pack_run(run_dir, elf=None, addr2line=None):
 
     facts = {"boots": boots, "speeds": speeds, "ram_low": ram_low, "psram_low": psram_low,
              "trouble": serial["trouble"], "firmware_alloc_failed": serial["alloc_failed"],
-             "lkbx_health": serial["lkbx_health"],
+             "lkbx_health": serial["lkbx_health"], "pictures_recorded": pictures,
              "tasks_recorded": bool(recs), "heap_recorded": heap_recorded, "open_blocks": len(owner),
              "sites": len(sites), "cpu_rows": len(cpu_rows)}
     return d, facts
