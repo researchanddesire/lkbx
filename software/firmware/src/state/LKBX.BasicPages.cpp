@@ -25,8 +25,10 @@
 #include "utils/clearDisplay.h"
 #include "utils/updateCheck.h"
 #include "utils/psram.h"
+#include "utils/getEfuseMac.h"
 #include "utils/getPairingCode.h"
 #include "utils/pairingDashboard.h"
+#include "utils/supportId.h"
 
 #include <esp_heap_caps.h>
 
@@ -182,14 +184,20 @@ void LKBX::drawPairingCode(bool onboarding) {
     const String code = getPairingCode();
     if (code.isEmpty()) {
         // Clear any old QR, preserving the supported Skip/back controls.
+        const Action right = onboarding ? Action{Str::Action::SKIP} : continueAction;
+        if (pairingCodeIsPaired()) {
+            const std::string id = supportId(getMacAddresss().c_str());
+            drawNotice(Str::Screen::ALREADY_PAIRED_TITLE,
+                       String(Str::Screen::ALREADY_PAIRED_DESC_PREFIX) + id.c_str(),
+                       right, backAction);
+            return;
+        }
         const TextPage page{.header = Str::Screen::INIT_PAIRING_TITLE,
-                            .content = pairingCodeIsPaired()
-                                ? "Your lockbox is already paired. Press Back to return."
-                                : "Refreshing pairing code. Check Wi-Fi if this continues."};
+                            .content = "Refreshing pairing code. Check Wi-Fi if this continues."};
         DisplayFrame frame(frameDiag::Part::PAGE);
         if (!frame) return;
         layoutPage(display, page);
-        drawButtons(display, onboarding ? Action{Str::Action::SKIP} : continueAction, backAction);
+        drawButtons(display, right, backAction);
         return;
     }
     drawQRCode(onboarding ? String(Str::Screen::INIT_PAIRING_TITLE) : String(Str::Screen::PAIRING_PREFIX) + code,
