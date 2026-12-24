@@ -246,6 +246,7 @@ Every page draws on `BufferedDisplay` (`services/bufferedDisplay.h`), which keep
 - **Nothing slow inside a frame**: no settings, no network, no `process_event`, no delay. Read first, then open the frame.
 - **Text that needs a background of its own** goes through `ui::TextCanvas` (1 bit per pixel, PSRAM) and `drawBitmap`. `GFXcanvas1` and `GFXcanvas16` take their memory from internal RAM up to 4 KB.
 - **Follow the dial and the buttons every 15 ms, and draw only what they changed.** A click counts when the button is let go: the buttons have no double click handler, because with one the library holds every click back for 400 ms (`utils/pressPair.h` drops the second click of a quick pair instead, as before). Animations keep their pace with `vTaskDelayUntil`.
+- **The pages that only wait** (Updating, Calibrating Motor) have their text on the left and the spinner on the right (`ui/loadingPage.h`, `test_qr_page_text`). There is no room for both one above the other: the spinner stood over the words "not turn off the" until a run in the emulator showed it.
 - **The panel can lose its picture** (a motor movement beside its cable, a long time dark). `display.sendWhole()` makes the next frame send all of it: the check after every motor movement and waking the screen do that.
 - **Measure it.** Builds with the memory diagnostics (`software/scripts/memdiag/`) also log how many pictures each part of the screen got, the time to draw and to send them, and the time from a press to the answer (`services/frameDiag.h`).
 
