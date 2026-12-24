@@ -30,8 +30,6 @@ WITHOUT_UNLOCK = {
     "bleForget": OPEN,
     "bleForget.done": OPEN,
     "update.wifi": OPEN,
-    "locking.errorLock": "the paddle has just been told to open",
-    "locking.errorBackplate": "the paddle has just been told to open",
     "lockMenu.wifi": "no row leads to this page",
     "calibrate": OPEN,
     "calibrate.motor": OPEN,

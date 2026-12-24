@@ -167,7 +167,7 @@ A device holding a key accepts only this envelope on its command topic:
 
 After a v2 sign-in the box takes only `"v":3`, signed over `v3.{ts}.{deviceId}.{iv}.{ct}` with the device id verbatim (lowercase, never case-folded); the keys and cipher are the same.
 
-The signature is verified in constant time before anything is decrypted. A command is then accepted only if `ts + 30000` is at least the highest timestamp seen, its signature is not among the last 8 accepted, and, once the clock is server-verified, `ts` is no more than 10 minutes old. The window allows for messages delivered out of order. The timestamp and the ring of 8 persist in NVS (`identity/cmdReplay`, and `identity/cmdLastTs` for older images) after every accepted command, and a sign-in does not empty them, so a reboot never makes a recorded command acceptable again.
+The signature is verified in constant time before anything is decrypted. A command is then accepted only if `ts + 30000` is at least the highest timestamp seen, its signature is not among the last 8 accepted, and, once the clock is server-verified, `ts` is no more than 10 minutes old. The window allows for messages delivered out of order; the gate says when each opened command was signed, and the box takes no `sync` that is older than the newest one it has taken (`src/utils/syncOrder.h`). The timestamp and the ring of 8 persist in NVS (`identity/cmdReplay`, and `identity/cmdLastTs` for older images) after every accepted command, and a sign-in does not empty them, so a reboot never makes a recorded command acceptable again.
 
 A device that has never held a key, and has no burned one, processes plain JSON unchanged. Until the stored key and replay ring have loaded from NVS, no command is accepted at all.
 

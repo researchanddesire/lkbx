@@ -729,6 +729,7 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
                          "Server has no record of the held lock, re-reporting");
                 plkbx->sendMessage(Str::Protocol::LOCKED);
             }
+            plkbx->repeatUnheardBreak(outcome);
             // Offline expiry can leave the state unchanged by reconciliation.
             // Publish the physical state even when no transition was needed.
             plkbx->sendActivityLog("reconnected");
@@ -821,6 +822,7 @@ void LKBX::serviceStateRead() {
                      "Server has no record of the held lock, re-reporting");
             sendMessage(Str::Protocol::LOCKED);
         }
+        repeatUnheardBreak(outcome);
         // This stack is shared with the Done dispatches and the Chaster
         // question. Its low-water mark goes to the log for the rig.
         ESP_LOGI(MQTT_TAG,
