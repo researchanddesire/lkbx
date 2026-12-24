@@ -375,6 +375,15 @@ void LKBX::restorePairingPoll() {
     }
 }
 
+// The session an emergency unlock has just ended (utils/emergencyRecord.h). A
+// local one has no name and leaves the record as it is. Out of line, because
+// the state table's actions are copied into every file that sends an event.
+// The caller holds preferencesMutex, with the base namespace open.
+void LKBX::recordEndedSessionLocked(const String &sessionId) {
+    if (sessionId.isEmpty()) return;
+    preferences.putString(Keys::Base::emergencySession, sessionId);
+}
+
 // The home page belongs to an open box: a start opens a paddle that reads
 // closed while no lock is stored. Settings that cannot be read say nothing.
 void LKBX::openWithoutLock() {

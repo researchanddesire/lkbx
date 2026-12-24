@@ -53,10 +53,11 @@ class SessionState(unittest.TestCase):
 
     def test_only_a_dashboard_session_goes_on_record(self):
         unlock = body("LKBX.h", "auto emergencyUnlockAction = ")
-        self.assertRegex(unlock, r"if \(!endedSession\.isEmpty\(\)\) \{\s*"
-                                 r"preferences\.putString\("
-                                 r"Keys::Base::emergencySession,\s*endedSession\);")
-        self.assertEqual(unlock.count("Keys::Base::emergencySession"), 1)
+        self.assertIn("recordEndedSessionLocked(endedSession);", unlock)
+        self.assertNotIn("Keys::Base::emergencySession", unlock)
+        self.assertRegex(body("LKBX.wifi.cpp", "void LKBX::recordEndedSessionLocked("),
+                         r"if \(sessionId\.isEmpty\(\)\) return;\s*"
+                         r"preferences\.putString\(Keys::Base::emergencySession, sessionId\);")
 
 
 if __name__ == "__main__":
