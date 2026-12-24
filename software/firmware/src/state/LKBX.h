@@ -883,7 +883,6 @@ class LKBX {
                 // sleep) gets back to its session, a break it is on included.
 #include "BootSessionTransitions.inc"
 
-                "home.idle"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "home.idle"_s + on_entry<_> / (drawMenu, clearLocalPlay, logOpen),
                 "home.idle"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "home.idle"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
@@ -894,7 +893,6 @@ class LKBX {
                 "home.idle"_s + forceUpdate = "update"_s,
                 "home.idle"_s + recalibrate / clearCalibration = "calibrate"_s,
 
-                "home.settings"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "home.settings"_s + on_entry<_> / (drawSettingsMenu),
                 "home.settings"_s + backPress = "home"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::WIFI_SETTINGS))] = "wmConfig"_s,
@@ -914,17 +912,14 @@ class LKBX {
                 "home.settings"_s + unlock / (clearLocalPlay, unlockAction) = "home.settings"_s,
 
                 "enrolInAlpha"_s + on_entry<_> / (drawEnrolInAlphaQR),
-                "enrolInAlpha"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "enrolInAlpha"_s + backPress = "home.settings"_s,
                 "enrolInAlpha"_s + buttonPress / (toggleAlpha) = X,
 
-                "pairing"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "pairing"_s + on_entry<_> / (drawPairingQR, startPairingPoll),
                 "pairing"_s + backPress = "home.settings"_s,
                 "pairing"_s + buttonPress = "home"_s,
                 "pairing"_s + forceUpdate = "update"_s,
 
-                "pairing.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "pairing.wifi"_s + on_entry<_> / (openWifiSetup),
                 "pairing.wifi"_s + buttonPress = "home.settings"_s,
                 "pairing.wifi"_s + backPress = "home.settings"_s,
@@ -933,28 +928,22 @@ class LKBX {
                 // Bluetooth pairing and Forget Bluetooth (Settings); the pages
                 // and the welcome page's window are in the shared fragment.
 #include "BlePairingTransitions.inc"
-                "blePairing"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "blePairing"_s + forceUpdate = "update"_s,
-                "bleForget"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "bleForget"_s + forceUpdate = "update"_s,
-                "bleForget.done"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "bleForget.done"_s + forceUpdate = "update"_s,
                 
-                "home.sleep"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "home.sleep"_s + on_entry<_> / (drawSleepQR),
                 "home.sleep"_s + buttonPress / deepSleep = "home"_s,
                 "home.sleep"_s + backPress = "home"_s,
                 "home.sleep"_s + forceUpdate = "update"_s,
 
                 // timer state to let the user set the lock duration.
-                "timer"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "timer"_s + on_entry<_> / (drawTimerConfig),
                 "timer"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "timer"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
 #include "LocalTimerTransitions.inc"
                 "timer"_s + forceUpdate = "update"_s,
 
-                "locking"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locking"_s + on_entry<_> / (drawLockAnimation, startDelay, noteMotorCommand),
                 // A replacement session can arrive before the previous motor
                 // transition finishes. Apply the newest target before preflight.
@@ -965,7 +954,6 @@ class LKBX {
                 "locking"_s + done = "locking.preflight"_s,
                 "locking"_s + forceUpdate = "update"_s,
 
-                "locking.preflight"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locking.preflight"_s + on_entry<_> / (startPreflight),
 #include "FrozenTransitions.inc"
 #include "TimerExpiryTransitions.inc"
@@ -979,7 +967,6 @@ class LKBX {
                 "locking.preflight"_s + error[isError(ErrorT::NO_BACKPLATE)] / (movePaddleToUnlock) = "locking.errorBackplate"_s,
                 "locking.preflight"_s + forceUpdate = "update"_s,
 
-                "locking.errorLock"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locking.errorLock"_s + on_entry<_> / (drawErrorLockQR),
                 "locking.errorLock"_s + buttonPress[isLockedTimer] / (lockTimerAction) = "locking"_s,
                 "locking.errorLock"_s + buttonPress[isLocked] / (lockAction) = "locking"_s,
@@ -988,13 +975,11 @@ class LKBX {
 
 #include "UnlockErrorTransitions.inc"
 
-                "locking.errorBackplate"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locking.errorBackplate"_s + on_entry<_> / (movePaddleToUnlock, drawErrorNoBackplateQR),
                 "locking.errorBackplate"_s + buttonPress = "restart"_s,
                 "locking.errorBackplate"_s + backPress / clearCalibration = "calibrate"_s,
                 "locking.errorBackplate"_s + forceUpdate = "update"_s,
 
-                "permalock.confirm"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "acceptLock"_s + on_entry<_> / (drawAcceptLockQR, logOpen),
                 "acceptLock"_s + buttonPress[acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
                 "acceptLock"_s + backPress / declineLockAction = "home"_s,
@@ -1008,7 +993,6 @@ class LKBX {
                 "permalock.confirm"_s + backPress = "home"_s,
                 "permalock.confirm"_s + forceUpdate = "update"_s,
 
-                "locked"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locked"_s + on_entry<_> / (drawLockedActions),
                 "locked"_s + buttonPress  = "lockMenu"_s,
                 // Messages from Dashboard
@@ -1016,7 +1000,6 @@ class LKBX {
                 "locked"_s + unlock / (clearLocalPlay, unlockAction) = "locking"_s,
                 "locked"_s + forceUpdate = "update"_s,
 
-                "locked.timer"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locked.timer"_s + on_entry<_> / (drawLockedActions, startUnlockTimer),
                 "locked.timer"_s + buttonPress = "lockMenu"_s,
                 // Messages from Dashboard
@@ -1032,7 +1015,6 @@ class LKBX {
                 "locked.ready"_s + locktimer[!showsReadyToUnlock] / switchToTimer = "locked.timer"_s,
                 "locked.ready"_s + lock / switchToLock = "locked"_s,
                 "locked.ready"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
-                "locked.ready"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locked.ready"_s + forceUpdate = "update"_s,
 
                 "locked.ready.addTime"_s + on_entry<_> / drawAddTimeQR,
@@ -1040,10 +1022,8 @@ class LKBX {
                 "locked.ready.addTime"_s + locktimer[!showsReadyToUnlock] / switchToTimer = "locked.timer"_s,
                 "locked.ready.addTime"_s + lock / switchToLock = "locked"_s,
                 "locked.ready.addTime"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
-                "locked.ready.addTime"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locked.ready.addTime"_s + forceUpdate = "update"_s,
 
-                "lockMenu"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "lockMenu"_s + on_entry<_> / (drawEmergencyMenu, resumeUnlockTimer),
                 "lockMenu"_s + buttonPress[(isOption(MenuItemE::SLEEP))] = "lockMenu.sleep"_s,
                 "lockMenu"_s + buttonPress[(isOption(MenuItemE::WIFI_SETTINGS))] = "wmConfig"_s,
@@ -1057,44 +1037,37 @@ class LKBX {
                 "lockMenu"_s + forceUpdate = "update"_s,
 
                 "locked.breaking"_s + on_entry<_> / (drawBreakQR),
-                "locked.breaking"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locked.breaking"_s + buttonPress = "locked.breakPreflight"_s,
                 "locked.breaking"_s + backPress = "lockMenu"_s,
 
                 // TODO implement the BREAKING.
-                "locked.breakPreflight"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locked.breakPreflight"_s + on_entry<_> / (startBreakPreflight),
                 "locked.breakPreflight"_s + error[isError(ErrorT::BREAK_NOT_ENABLED)] / (drawBreakNotEnabledQR) = "locked.breakError"_s,
                 "locked.breakPreflight"_s + error[isError(ErrorT::BREAK_KEYHOLDER_ONLY)] / (drawBreakKeyholderOnlyQR) = "locked.breakError"_s,
                 "locked.breakPreflight"_s + error[isError(ErrorT::TOO_SOON_FOR_BREAK)] = "locked.breakCooldown"_s,
                 "locked.breakPreflight"_s + backPress = "locking"_s,
 
-                "locked.breakError"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locked.breakError"_s + buttonPress = "lockMenu"_s,
                 "locked.breakError"_s + backPress = "lockMenu"_s,
 
                 "locked.breakCooldown"_s + on_entry<_> / drawBreakTooSoonQR,
                 "locked.breakCooldown"_s + error[isError(ErrorT::TOO_SOON_FOR_BREAK)] / [](LKBX &o) { o.drawBreakCooldown(false); },
                 "locked.breakCooldown"_s + done = "locked.breaking"_s,
-                "locked.breakCooldown"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "locked.breakCooldown"_s + buttonPress = "lockMenu"_s,
                 "locked.breakCooldown"_s + backPress = "lockMenu"_s,
 
-                "locked.break"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 // Shared entry reports dashboard and local breaks after their
                 // start timestamp has been persisted by startBreakTimer.
 #include "BreakEntryTransitions.inc"
 #include "BreakEndTransitions.inc"
                 "locked.break"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
 
-                "lockMenu.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "lockMenu.wifi"_s + on_entry<_> / (openWifiSetup),
                 "lockMenu.wifi"_s + buttonPress = "lockMenu"_s,
                 "lockMenu.wifi"_s + backPress = "lockMenu"_s,
                 "lockMenu.wifi"_s + wifiConnected = "lockMenu"_s,
                 "lockMenu.wifi"_s + forceUpdate = "update"_s,
 
-                "lockMenu.sleep"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "lockMenu.sleep"_s + on_entry<_> / (drawSleepQR),
                 // Keep the timer alive instead of spending its last seconds
                 // rebooting through preflight after a short sleep.
@@ -1108,7 +1081,6 @@ class LKBX {
                 "lockMenu.sleep"_s + forceUpdate = "update"_s,
 
                 // The session's voting link as a QR code; either button returns.
-                "lockMenu.vote"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "lockMenu.vote"_s + on_entry<_> / (drawVoteQR),
                 "lockMenu.vote"_s + buttonPress = "lockMenu"_s,
                 "lockMenu.vote"_s + backPress = "lockMenu"_s,
@@ -1118,7 +1090,6 @@ class LKBX {
                 "lockMenu.vote"_s + breakE = "locked.break"_s,
                 "lockMenu.vote"_s + forceUpdate = "update"_s,
 
-                "emergency.unlock"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "emergency.unlock"_s + on_entry<_> / (drawEUnlockQR),
                 "emergency.unlock"_s + backPress = "lockMenu"_s,
                 "emergency.unlock"_s + buttonPress / (emergencyUnlockAction, reportEmergencyUnlock) = "locking"_s,
@@ -1139,7 +1110,6 @@ class LKBX {
 #include "EmergencyTransitions.inc"
                 "emergency.wifi"_s + forceUpdate = "update"_s,
 
-                "wmConfig"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "wmConfig"_s + on_entry<_> / (openWifiSetup),
                 "wmConfig"_s + buttonPress = "home"_s,
                 "wmConfig"_s + backPress = "home"_s,
@@ -1149,13 +1119,11 @@ class LKBX {
                 "wmConfig"_s + forceUpdate = "update"_s,
 
                 "wmConfig.error"_s + on_entry<_> / (drawCouldNotConnectQR),
-                "wmConfig.error"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "wmConfig.error"_s + buttonPress = "home"_s,
                 "wmConfig.error"_s + backPress = "home"_s,
                 "wmConfig.error"_s + forceUpdate = "update"_s,
 
                 "update.wifi"_s + on_entry<_> / (openWifiSetup),
-                "update.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
                 "update.wifi"_s + backPress = "home"_s,
                 "update.wifi"_s + buttonPress[isOnline] = "update"_s,
                 "update.wifi"_s + buttonPress[isOffline] = "wmConfig.error"_s,
@@ -1181,6 +1149,11 @@ class LKBX {
 
                 // Wait for restart.
                 "update.idle"_s  = X,
+
+                // An offered lock opens the offer page from most pages. These rows
+                // stay last: before the pages' own rows they change the order of
+                // the states, which took 40 KB more flash.
+#include "LockOfferTransitions.inc"
 
                 "restart"_s / restart = X
 
