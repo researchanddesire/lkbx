@@ -156,6 +156,12 @@ class VersionControlKeyTests(unittest.TestCase):
                     if not reference.startswith("./"):
                         self.assertRegex(reference, PINNED_REFERENCE)
 
+    def test_a_changed_build_tool_is_built_and_run_on_the_rig(self):
+        text = (WORKFLOWS / "pr-firmware.yml").read_text()
+        paths = re.compile(re.search(r"^  VALIDATION_PATHS: '(.+)'$", text, flags=re.MULTILINE).group(1))
+        self.assertTrue((WORKFLOWS.parent / "requirements" / "platformio.txt").is_file())
+        self.assertRegex(".github/requirements/platformio.txt", paths)
+
     def test_jobs_that_install_packages_hold_no_secrets(self):
         for workflow, name, job in all_jobs():
             if INSTALLS.search(job):

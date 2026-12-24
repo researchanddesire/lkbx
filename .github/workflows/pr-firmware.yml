@@ -12,8 +12,9 @@ env:
   # publish_firmware.yml push paths.
   FIRMWARE_PATHS: '^software/firmware/|^software/scripts/patch_sdk_security\.py$'
   FIRMWARE_IGNORE: ''
-  # Validation tooling also runs the rig so its own changes are exercised.
-  VALIDATION_PATHS: '^(software/scripts/hil/|\.github/workflows/(pr-firmware|hardware-run|pr-queue-reconcile)\.yml$|\.github/scripts/(hil_evidence|(test_)?firmware_queue)\.py$)'
+  # Validation tooling also runs the rig so its own changes are exercised, and
+  # so do the versions and hashes of the build tools.
+  VALIDATION_PATHS: '^(software/scripts/hil/|\.github/requirements/|\.github/workflows/(pr-firmware|hardware-run|pr-queue-reconcile)\.yml$|\.github/scripts/(hil_evidence|(test_)?firmware_queue)\.py$)'
 jobs:
   changes:
     name: Firmware changes
