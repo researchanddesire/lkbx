@@ -63,15 +63,15 @@ The encoder maps to a time unit based on the current value; crossing a range bou
 
 | Unit | Range | Increment |
 |------|-------|-----------|
-| Seconds | 30–120 s | 1 second |
-| Minutes | 1–120 min | 1 minute |
-| Hours | 2–24 h | 1 hour |
-| Days | 1–30 days | 1 day |
-| Weeks | 4–8 weeks | 1 week |
-| Months | 2–12 months | 1 month |
+| Seconds | 30–59 s | 1 second |
+| Minutes | 1–119 min | 1 minute |
+| Hours | 2–23 h | 1 hour |
+| Days | 1–27 days | 1 day |
+| Weeks | 4–7 weeks | 1 week |
+| Months | 2–11 months | 1 month |
 | Years | 1–1000 years | 1 year |
 
-The encoder has acceleration enabled: slow turns produce single-increment changes; fast turns jump in larger steps. Default starting value is 10 minutes.
+The encoder has acceleration enabled: slow turns produce single-increment changes; fast turns jump in larger steps. The page opens at 1 minute. The table is `utils/timerDial.h`: every step is longer than the one before it, also where the unit changes.
 
 ## Motor calibration (firmware)
 
