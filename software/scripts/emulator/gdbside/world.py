@@ -310,9 +310,11 @@ class World:
             return False
 
     def firmware_pin(self, name):
-        """The pin the firmware has a thing on, e.g. Pins::MOTOR::A, or None when this build does not say."""
+        """The pin the firmware has a thing on, e.g. Pins::MOTOR::A, or None when this build does not say.
+        The name is quoted, because a stop in __digitalRead is one in a C file: GDB then reads
+        expressions as C, where Pins::MOTOR::A is no name."""
         try:
-            return int(gdb.parse_and_eval(name))
+            return int(gdb.parse_and_eval(f"'{name}'"))
         except gdb.error:
             return None
 
