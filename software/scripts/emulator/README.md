@@ -47,7 +47,7 @@ the repository. Never commit or upload an ELF, a flash image, `serial.log` or `u
 | Backlight (LEDC) | `ledcSetup`, `ledcAttachPin` return; `ledcWrite` records the duty | |
 | Display (ST7789 on SPI2) | the panel is not modelled: what the firmware sends goes nowhere. The world reads the picture the firmware keeps of the panel (`display.frame_`, 320 x 240) each time `BufferedDisplay::send` has changed it, so the run file shows every page as it was drawn. A build without that picture has no screen, and its pages are known by milestones only | |
 | INA219 (I2C) | `begin` succeeds; current, bus voltage and power come from the motor model (9 mA idle, +32 mA moving, +190 mA against the stop) | `gdbside/world.py` |
-| Motor and paddle | `Motor::lock`, `Motor::unlock`, `Motor::clear` drive a paddle that takes 350 ms end to end | `gdbside/world.py` |
+| Motor and paddle | `Motor::lock`, `Motor::unlock`, `Motor::clear` drive a paddle that takes 350 ms end to end. Which way it goes follows from the levels the firmware gives its two motor pins, the board and the way the motor turns | `gdbside/world.py`, `gdbside/wiring.py` |
 | TMR 1-3, hall 1-2, USB detect, Enter, Back | `digitalRead` answers from the model: the TMR sensors trip at 80, 85 and 90 % of travel, the backplate is on, USB power is present | `gdbside/world.py` |
 | Dial | its counter is written, four counts per detent | `gdbside/world.py` |
 | Bluetooth | the controller is replaced by a small HCI responder; NimBLE starts and advertises to nobody | `gdbside/fake_hci.py` |
@@ -74,6 +74,8 @@ setup page on every start, so every scenario presses Enter there first.
 | `failed-unlock-restart` | the next start of a box whose paddle stuck at the end of its timer (`failed-unlock`), with the paddle free again | the session was not finished: the box comes back locked, and opens at the end of the time that is left |
 | `failed-unlock` | the shortest timer, with a paddle that sticks before the deadline; ends on the error page | the motor pushes, nothing moves, the box presses the paddle home and shows the error page; leaves that box's flash |
 | `locked-box` | home menu, timer page, Enter; ends eight seconds into the lock | leaves the flash of a box that holds a confirmed lock, for scenarios that start after it |
+| `turned-motor-lock` | three starts of a box whose motor turns the other way round: first boot (`turned-motor-first-boot`), a timer without the backplate and Calibrate on its error page (`turned-motor-calibrate`), the start after that | calibrating a box again keeps what it knows about its motor: the box locks for the timer it has stored and opens at its end. A box that lost it drives the paddle open at "lock" and shows that it could not lock |
+| `old-board-lock` | the same three starts (`old-board-first-boot`, `old-board-calibrate`) on board v1.0, whose right button and first motor pin have changed places | calibrating a box again keeps the place of its button: Enter works, the box locks and opens. A box that lost it stays on the Wi-Fi setup page |
 | `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
 
 ### Write a scenario
@@ -98,12 +100,18 @@ wakes the screen), `encoder` (counts) or `encoder_ramp` (`steps`, `each`, `every
 `calibration`, `motor calibration`, `welcome`, `wifi setup`, `menu`, `timer page`, `locking`,
 `locked`, `ready to unlock`, `lock menu`, `motor lock`, `motor unlock`, `restart`; a scenario can
 add its own with `"milestones": [{"symbol": "LKBX::drawSettings", "label": "settings"}]`.
-`"world"` sets the model: `{"paddle": "locked", "backplate": 0, "usb": 0, "expect_restart": true}`.
+`"world"` sets the model: `{"paddle": "locked", "backplate": false, "usb": false, "expect_restart": true}`,
+and which box it is: `"board": "v1.0"` has the right button on GPIO46 and the motor's first pin on
+GPIO12 (from v1.1 on they are the other way round), and `"motor": "turned"` turns the other way.
+The firmware finds both out at its first calibration, so such a box starts with a `first-boot` of its
+own (`old-board-first-boot`, `turned-motor-first-boot`).
 
 `"boot": {"after": "<id>"}` starts from the flash another scenario left instead of the primed image:
 `run` plays that scenario first (once per build and scenario file), its end is the power cut, and the
-run is the next start of the same box. The model starts new, so `"world"` has to say where the paddle
-stands; the box's clock starts at zero again, as after a power cut without a network.
+run is the next start of the same box. That scenario can start after another one itself. The model
+starts new, so `"world"` has to say which box it is and where the paddle stands (`"paddle": "as left"`
+is where the run before left it); the box's clock starts at zero again, as after a power cut without
+a network.
 
 `"never"` in `expect` lists milestones that fail the run when they are seen, for what a box must not
 do: `"never": ["motor unlock"]` for a lock that has to stay closed. It also fails a run that did not

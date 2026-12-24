@@ -9,7 +9,8 @@ general-purpose SPI):
   see the paddle. Levels come from the model below.
 - Motor (`Motor::lock`, `Motor::unlock`, `Motor::clear`, which set the two half-bridge pins): drives a paddle
   that travels between an open and a locked stop. The TMR sensors follow the
-  paddle (2 of 3 low is "locked" for the firmware).
+  paddle (2 of 3 low is "locked" for the firmware). Which way it goes depends on
+  the firmware's settings and on the box: its board and its motor (wiring.py).
 - INA219 (I2C): bus voltage and motor current from the model: a quiescent
   level, more while the paddle moves, and stall current while the motor
   pushes the paddle against a stop (the firmware switches the motor off on
@@ -50,11 +51,13 @@ import gdb
 
 import screen
 from stubs import EarlyReturn, SetOnEntry, _func_range, find_returns
+import wiring
 
-# Pins (software/firmware/src/constants/Pins.h). The world models the wiring of
-# a box whose Enter button is on GPIO 12 and whose motor is not inverted, which
-# is what first-boot calibration then finds.
-PIN_ENTER, PIN_BACK, PIN_POWER_SWITCH, PIN_USB = 12, 0, 8, 4
+# Pins (software/firmware/src/constants/Pins.h). The right button and the
+# motor's first pin depend on the board: wiring.py. Unless a scenario says
+# otherwise the box has a board from v1.1 on and a motor that turns the usual
+# way, which is what first-boot calibration then finds.
+PIN_BACK, PIN_POWER_SWITCH, PIN_USB = 0, 8, 4
 PIN_HALL = (6, 15)
 PIN_TMR = (17, 18, 21)
 
@@ -152,7 +155,9 @@ class World:
         self.restart_bt = []
         self.expect_restart = bool(options.get("expect_restart"))
         # paddle and motor
-        self.paddle = 1.0 if options.get("paddle") == "locked" else 0.0
+        self.wiring = wiring.Wiring(options.get("board", "v1.1"), options.get("motor", "usual"))
+        start = options.get("paddle", "open")          # or its position, 0 to 1, as another run left it
+        self.paddle = {"open": 0.0, "locked": 1.0}[start] if isinstance(start, str) else float(start)
         self.stuck = False            # the paddle does not move, whatever the motor does
         self.pins = {}                # output pin -> level, as the firmware last wrote it
         self.drive = 0
@@ -308,16 +313,34 @@ class World:
         except gdb.error:
             return False
 
+    def firmware_pin(self, name):
+        """The pin the firmware has a thing on, e.g. Pins::MOTOR::A, or None when this build does not say.
+        The name is quoted, because a stop in __digitalRead is one in a C file: GDB then reads
+        expressions as C, where Pins::MOTOR::A is no name."""
+        try:
+            return int(gdb.parse_and_eval(f"'{name}'"))
+        except gdb.error:
+            return None
+
     # Motor::lock, Motor::unlock and Motor::clear are the only places that write the motor pins
     # after boot. They are hooked instead of the pins: QEMU's GPIO does not keep output levels,
     # and a hook on `__digitalWrite` stops tens of thousands of times per page (the display
-    # driver toggles its chip select through it). The model's motor is wired the way an
-    # uninverted box is: with `isInverted` set, the same call drives the paddle the other way.
+    # driver toggles its chip select through it). wiring.py says what the levels they set do on
+    # this box.
+    def move_motor(self, locking):
+        first_pin = self.firmware_pin("Pins::MOTOR::A")
+        drive = self.wiring.drive(locking, self.motor_inverted(),
+                                  self.wiring.motor_first if first_pin is None else first_pin)
+        if drive == 0:
+            self.event("the motor gets no current: its first pin is not where the firmware has it",
+                       asked="lock" if locking else "unlock")
+        self.set_drive(drive)
+
     def on_motor_lock(self):
-        self.set_drive(-1 if self.motor_inverted() else 1)
+        self.move_motor(True)
 
     def on_motor_unlock(self):
-        self.set_drive(1 if self.motor_inverted() else -1)
+        self.move_motor(False)
 
     def on_motor_clear(self):
         self.set_drive(0)
@@ -380,8 +403,10 @@ class World:
         pin = reg("a2") & 0xFF
         now = self.manage()
 
-        if pin == PIN_ENTER:
+        if pin == self.wiring.enter:
             return 0 if self.button else 1
+        if pin == self.wiring.motor_first and pin == self.firmware_pin("Pins::Buttons::buttonEnter"):
+            return 1        # the button is not here: the pin's pull-up reads as one that nobody presses
         if pin == PIN_BACK:
             return 0 if self.back else 1
         if pin in PIN_TMR:
