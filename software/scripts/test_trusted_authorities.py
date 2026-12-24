@@ -175,10 +175,12 @@ class BuildCheck(unittest.TestCase):
         self.assertEqual([target for target, _ in self.actions],
                          ["$BUILD_DIR/${PROGNAME}.elf"])
         settings = (FIRMWARE / "platformio.ini").read_text(encoding="utf-8")
-        common = settings[settings.index("[common]"):settings.index("[env:")]
-        self.assertIn("post:certificate_bundle_check.py", common)
-        # No environment replaces the common scripts.
-        self.assertEqual(settings.count("extra_scripts"), 1)
+        profiles = dict(re.findall(r"^\[(.+)\]\n((?:(?!\[).*\n?)*)", settings, re.M))
+        self.assertIn("post:certificate_bundle_check.py", profiles.pop("common"))
+        for name, profile in profiles.items():
+            if "extra_scripts" in profile:
+                # Its own scripts replace the common ones, so it may not link an image.
+                self.assertNotRegex(profile, r"(?m)^extends|espidf", name)
 
     def test_the_sdk_packs_the_file_and_not_its_own_list(self):
         defaults = (FIRMWARE / "sdkconfig.defaults").read_text(encoding="utf-8")
