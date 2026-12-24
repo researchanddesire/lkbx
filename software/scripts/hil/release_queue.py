@@ -167,10 +167,18 @@ def board_variant(family, release_variant):
 
 
 def allows_larger_flash(fixture, family, release_variant):
-    """A smaller-flash image on this larger chip, approved per fixture (DTT V1, OSSM V1)."""
+    """The Test Bench's allowance for this flash request, approved per fixture.
+
+    A smaller-flash image on this larger chip needs it (DTT V1, OSSM V1). So does
+    every job of the one OSSM that serves both release lanes: after a V1 job the
+    chip holds the 4 MB partition table, and the next V2 job has to write the
+    16 MB table back.
+    """
+    if fixture.get("allow_larger_flash") is not True:
+        return False
     product = "lockbox" if family == "lkbx" else family
     lane = PRODUCTS[product]["variants"][board_variant(family, release_variant)]
-    return fixture.get("allow_larger_flash") is True and lane["flash_bytes"] < fixture["flash_bytes"]
+    return family == "ossm" or lane["flash_bytes"] < fixture["flash_bytes"]
 
 
 def matching_board(boards, family, fixture):
