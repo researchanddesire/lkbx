@@ -708,6 +708,13 @@ def publish(args: argparse.Namespace) -> str:
     }
     published = request_json(f"{base_url}/api/internal/firmware/v1/releases", token, release_request)
     release_id = published["releaseId"]
+    if published.get("lifecycle") == "failed":
+        # A release published again after it broke off. The dashboard never
+        # offers a failed release, whatever is reported for it afterwards.
+        raise RuntimeError(
+            f"release {release_id} is already marked as failed; "
+            "release this code again under a new version"
+        )
     try:
         for layer in ("build", "unit", "integration"):
             request_json(
