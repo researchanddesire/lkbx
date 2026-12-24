@@ -50,6 +50,7 @@ import time
 
 import gdb
 
+import offer
 import screen
 from stubs import EarlyReturn, SetOnEntry, _func_range, find_returns
 import wiring
@@ -75,6 +76,7 @@ USB_WRITE_MAX = 4096          # bytes kept of one write to the USB serial port
 REPLACED = {"__digitalRead", "ledcWrite", "Adafruit_INA219::getCurrent_mA",
             "Adafruit_INA219::getBusVoltage_V", "Adafruit_INA219::getPower_mW"}
 MALLOC_CAP_8BIT, MALLOC_CAP_SPIRAM, MALLOC_CAP_INTERNAL = 0x4, 0x400, 0x800
+WL_CONNECTED = 3
 
 
 def addr_of(expr):
@@ -170,6 +172,9 @@ class World:
         self.last_sensors = None
         self.moves = []               # [t, "lock"|"unlock"|"off"]
         self.backlight = None
+        self.update = options.get("update", offer.NONE)
+        self.update_at = None         # where the firmware keeps the dashboard's decision
+        self.update_task = None       # the code of the start's own check, from and to
         # inputs
         self.button = 0               # Enter
         self.back = 0
@@ -374,6 +379,26 @@ class World:
         out = reg("a4")
         gdb.selected_inferior().write_memory(out, bytes.fromhex(app["sha256"]))
         self.image_hashes += 1
+        return 0
+
+    def on_wifi_status(self):
+        """WiFi.status(): the start looks for a network before it asks for an update."""
+        caller = reg("a0") & 0x3FFFFFFF | 0x40000000        # the top bits hold the window increment
+        return WL_CONNECTED if self.update_task[0] <= caller < self.update_task[1] else None
+
+    def on_update_check(self):
+        """checkDatabaseForUpdate(): the dashboard's answer, a release that is due."""
+        offer.make(self.rd, self.wr, *self.update_at)
+        self.event("update offered")
+        return 1
+
+    def on_update_begin(self):
+        """prepareSoftwareUpdate(): the note of the attempt, without which the box installs nothing."""
+        return 0 if self.update == offer.NOT_BEGUN else None
+
+    def on_update_install(self):
+        """updateSoftware(): the download, after the box has stopped everything else for it."""
+        self.event("the download fails")
         return 0
 
     def panel_picture(self):
@@ -589,6 +614,16 @@ def install(out_dir, script, end_tick, stub_specs, wall_s=0, sink=None, options=
     except (gdb.error, AttributeError) as e:      # a build from before the picture in PSRAM
         W.screen = None
         print(f"[world] no screen: {e}", flush=True)
+    if W.update != offer.NONE:
+        W.update_at = (addr_of("'(anonymous namespace)::pendingFirmwareDecisionValid'"),
+                       addr_of("'(anonymous namespace)::pendingFirmwareDecision'"),
+                       {name: gdb.lookup_type("firmware::Decision").strip_typedefs()[name].bitpos // 8
+                        for name in offer.FIELDS})
+        W.update_task = _func_range("LKBX::checkForUpdatesTask")
+        returning("WiFiSTAClass::status", W.on_wifi_status)
+        returning("checkDatabaseForUpdate", W.on_update_check)
+        returning("prepareSoftwareUpdate", W.on_update_begin)
+        returning("updateSoftware", W.on_update_install)
     missing = []
     for spec, label in script.milestones:
         try:

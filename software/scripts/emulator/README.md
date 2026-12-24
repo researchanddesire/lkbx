@@ -51,7 +51,8 @@ the repository. Never commit or upload an ELF, a flash image, `serial.log` or `u
 | TMR 1-3, hall 1-2, USB detect, Enter, Back | `digitalRead` answers from the model: the TMR sensors trip at 80, 85 and 90 % of travel, the backplate is on, USB power is present | `gdbside/world.py` |
 | Dial | its counter is written, four counts per detent; it stops at the ends the page has set, or goes round, as the library does. The library's acceleration is left out | `gdbside/world.py`, `gdbside/dial.py` |
 | Bluetooth | the controller is replaced by a small HCI responder; NimBLE starts and advertises to nobody | `gdbside/fake_hci.py` |
-| Wi-Fi | `esp_wifi_start` returns without a radio. The box has no saved network and no network: it never reaches the dashboard, the broker or the update check | |
+| Wi-Fi | `esp_wifi_start` returns without a radio. The box has no saved network and no network: it never reaches the dashboard or the broker | |
+| Update check | offline the firmware finds that no update is due. A scenario can have one offered (`"update"`): the task that asks sees a network, the world answers `checkDatabaseForUpdate` for it and writes the decision that a verified offer leaves behind. The Updating page, the hand-over to the install task, the note of the attempt, what the box stops for an install and the guard against trying a failed release again are the firmware's own. The download is not played: `updateSoftware` returns that it failed | `gdbside/world.py`, `gdbside/offer.py` |
 | Watchdogs | disabled in QEMU (`wdt_disable`); a watchdog or brownout line in the log is still a finding | |
 | eFuse | a blank 1 KB file, new for every run: the MAC reads zero, no device key is burned, nothing persists | |
 
@@ -73,6 +74,8 @@ setup page on every start, so every scenario presses Enter there first.
 | `held-lock-restart` | the next start of a box that lost its power while locked (`locked-box`), with both hall sensors reporting the backplate off | the check at the end of the start fails and the box still presses the paddle home, goes to its locked page and never drives the motor towards open |
 | `failed-unlock-restart` | the next start of a box whose paddle stuck at the end of its timer (`failed-unlock`), with the paddle free again | the session was not finished: the box comes back locked, and opens at the end of the time that is left |
 | `failed-unlock` | the shortest timer, with a paddle that sticks before the deadline; ends on the error page | the motor pushes, nothing moves, the box presses the paddle home and shows the error page; leaves that box's flash |
+| `update-not-begun` | a start that finds an update and cannot note the attempt, so nothing is installed | the install task gets its 26.5 KB stack, and the start goes on from the Updating page to the home menu |
+| `update-fails-restart` | two starts of a box with an update on offer: it begins the install and the download fails (`update-fails`), then the start after that | the box stops its services for the install and restarts exactly once; at the next start it does not try the same release again by itself and goes to its home menu |
 | `locked-box` | home menu, timer page, Enter; ends eight seconds into the lock | leaves the flash of a box that holds a confirmed lock, for scenarios that start after it |
 | `turned-motor-lock` | three starts of a box whose motor turns the other way round: first boot (`turned-motor-first-boot`), a timer without the backplate and Calibrate on its error page (`turned-motor-calibrate`), the start after that | calibrating a box again keeps what it knows about its motor: the box locks for the timer it has stored and opens at its end. A box that lost it drives the paddle open at "lock" and shows that it could not lock |
 | `old-board-lock` | the same three starts (`old-board-first-boot`, `old-board-calibrate`) on board v1.0, whose right button and first motor pin have changed places | calibrating a box again keeps the place of its button: Enter works, the box locks and opens. A box that lost it stays on the Wi-Fi setup page |
@@ -105,6 +108,8 @@ and which box it is: `"board": "v1.0"` has the right button on GPIO46 and the mo
 GPIO12 (from v1.1 on they are the other way round), and `"motor": "turned"` turns the other way.
 The firmware finds both out at its first calibration, so such a box starts with a `first-boot` of its
 own (`old-board-first-boot`, `turned-motor-first-boot`).
+`"update"` offers the box an update at its start: `not begun` (it cannot note the attempt and installs
+nothing) or `fails` (it begins, and the download fails).
 
 `"boot": {"after": "<id>"}` starts from the flash another scenario left instead of the primed image:
 `run` plays that scenario first (once per build and scenario file), its end is the power cut, and the
