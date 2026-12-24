@@ -11,7 +11,11 @@ extern esp_mqtt_client_handle_t mqttClient;
 extern const char* mqtt_server;
 extern const int mqtt_port;
 
-extern const char* root_ca;
+// How the client makes sure that it talks to the broker: against the
+// firmware's list of root certificates, the one its HTTPS requests use, and
+// on development builds against the local broker's own certificate. Never pin
+// a single root here: the broker moves to a newer one from time to time.
+void trustBroker(esp_mqtt_client_config_t& config);
 
 // Starts a client that is paused: one whose task was kept only connects
 // again, one without a task gets a new task, which needs a free 10 KB block of

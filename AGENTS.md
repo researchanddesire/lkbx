@@ -273,6 +273,7 @@ On first boot, the motor calibration routine auto-detects:
 - Subscribe: `<MAC_ADDRESS>` (receives commands); after a v2 sign-in `v2/<deviceId>` instead (`cloudTopic()`)
 - Publish: `<MAC_ADDRESS>` (state), `<MAC_ADDRESS>/log` (activity logs), or the same under `v2/<deviceId>`
 - QoS 2, TLS on port 8883 (prod), plain on 1883 (dev)
+- The broker's certificate is checked against the firmware's list of root certificates, the one HTTPS uses (`trustBroker` in `services/mqtt.cpp`): ESP-IDF's list and DigiCert's current roots in `certs/digicert-g5.pem`, which that list lacks. Never pin one root again: DigiCert retires the one the broker uses today, and a box that knows no other is then off the broker until it has been updated (rad-app#3769). `certificate_bundle_check.py` fails every build whose list lacks one of them, and `software/scripts/test_broker_roots.py` covers it. A build folder from before a change of `sdkconfig.defaults` keeps its old settings: delete `software/firmware/.pio` and the `sdkconfig.development-*` files beside it.
 - Messages: "locked", "unlocked", "disconnected", "break", "emergency"
 - Commands are `sync` and `reboot` only. Never re-add a command that moves the motor directly.
 - A `sync` with `clear: true` unlocks only when its `sessionId` is the session the device holds (`utils/serverClear.h`); a clear for another session is ignored. A clear without a `sessionId` comes from a dashboard older than rad-app's 2026-11-04 fix: the device pulls its state over HTTPS (`confirmServerClear`) and unlocks only if the dashboard reports no active session. The HTTPS state route's own `clear` stays authoritative.
@@ -323,7 +324,7 @@ On first boot, the motor calibration routine auto-detects:
 
 **HTTP (Server Sync):**
 - `GET/POST {RAD_SERVER}/api/lockbox/state/{MAC_ADDRESS}`
-- TLS in production (DigiCert root CA), insecure in dev
+- TLS on every build: release builds check the dashboard's certificate against the firmware's list of roots, development builds against the local services' own authority.
 
 **Event log over Bluetooth (`software/firmware/lib/LockboxEventLog/README.md`):**
 - The box keeps a 32-event ring of `lock`, `timer_lock`, `unlock`, `emergency`, `break_start` and `break_end` in NVS namespace `events` (one u64 per event plus a head), each with a sequence number, UTC seconds, whether the clock was trusted (`isTimeSynced`) and a source (`button`, `ble`, `cloud`, `timer`, `unknown`). Bluetooth clients read it with the read-only rad-ble resource `lockbox.events` (`sensor.read`, optional `after` and `limit`); there is no Bluetooth write, clear or command for it.
