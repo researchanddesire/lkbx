@@ -1,19 +1,20 @@
 {
   "schema": "rad-scenario/1",
   "id": "update-not-begun",
-  "name": "A start that cannot begin its update",
-  "description": "A box that has been set up and finds an update at its start. The attempt cannot be noted, so nothing is installed. The start then has to go on from the Updating page to the home menu, as it does when no update is due, and not end on the page that says the box could not check.",
-  "world": {"update": "not begun"},
+  "name": "A locked box cannot begin its update at a start",
+  "description": "The next start of a box that lost its power while locked (locked-box), with an update on offer. The attempt cannot be noted, so nothing is installed. The start then has to go on from the Updating page as it does when no update is due: back to the locked page with the paddle closed, and not to the page that says the box could not check. A start that ends there has not signed in and has not read its session.",
+  "boot": {"after": "locked-box"},
+  "world": {"paddle": "locked", "update": "not begun"},
   "milestones": [
     {"symbol": "LKBX::startUpdate", "label": "updating"},
     {"symbol": "LKBX::startUpdateInstall", "label": "install task"},
     {"symbol": "LKBX::drawUpdateCheckFailed", "label": "update not checked"}
   ],
   "limits": {"firmware_ms": 60000, "wall_s": 1500},
-  "expect": {"restarts": 0, "never": ["update not checked"], "milestones": ["hello", "wifi setup", "updating", "install task", "menu"]},
+  "expect": {"restarts": 0, "never": ["update not checked", "motor unlock"], "milestones": ["hello", "wifi setup", "updating", "install task", "locking", "locked"]},
   "steps": [
     {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "updating"}]},
     {"after": "updating", "chapter": "Updating"},
-    {"after": "menu", "chapter": "Home", "do": [{"at": 5000, "end": true}]}
+    {"after": "locked", "chapter": "Locked again", "do": [{"at": 5000, "end": true}]}
   ]
 }
