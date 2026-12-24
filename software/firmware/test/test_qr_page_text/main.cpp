@@ -13,6 +13,7 @@
 #include "../../src/ui/offerText.h"
 #include "../../src/ui/ownerText.h"
 #include "../../src/utils/ownerSession.h"
+#include "../../src/utils/supportId.h"
 #include "fontMetrics.h"
 
 // rad-app#3409: two first-setup error titles were wider than the screen, so
@@ -1034,6 +1035,40 @@ void test_every_offer_of_the_owner_fits_its_page() {
     }
 }
 
+// rad-app#3696: the page of a box that belongs to an account names the box, so
+// that support can find the account. Six digits, as the admin app and the OSSM
+// show them.
+void test_the_support_id_is_the_end_of_the_mac_address() {
+    TEST_ASSERT_EQUAL_STRING("4C5D6E", supportId("D8:3B:DA:4C:5D:6E").c_str());
+    TEST_ASSERT_EQUAL_STRING("4C5D6E", supportId("d8-3b-da-4c-5d-6e").c_str());
+    TEST_ASSERT_EQUAL_STRING("0A0B0C", supportId("D83BDA0A0B0C").c_str());
+    // Leading zeros stay, and too short an address is shown as it is.
+    TEST_ASSERT_EQUAL_STRING("000001", supportId("D8:3B:DA:00:00:01").c_str());
+    TEST_ASSERT_EQUAL_STRING("5D6E", supportId("5D:6E").c_str());
+    TEST_ASSERT_EQUAL_STRING("", supportId("").c_str());
+}
+
+void test_the_already_paired_page_fits_with_its_id_in_one_piece() {
+    const char* title = Str::Screen::ALREADY_PAIRED_TITLE;
+    TEST_ASSERT_EQUAL_INT(-1, headingBreak(title));
+    TEST_ASSERT_LESS_THAN_INT16(Display::WIDTH - MARGIN, headingInkRight(title));
+    // The digits differ in width, so an ID of each one.
+    for (const char digit : std::string("0123456789ABCDEF")) {
+        const std::string id = supportId(std::string(12, digit));
+        const std::string text = Str::Screen::ALREADY_PAIRED_DESC_PREFIX + id;
+        const std::vector<std::string> lines =
+            wrapLines(text.c_str(), MARGIN, NOTICE_RIGHT);
+        TEST_ASSERT_LESS_OR_EQUAL_INT_MESSAGE(
+            maxDescriptionLines(), static_cast<int>(lines.size()),
+            text.c_str());
+        TEST_ASSERT_FALSE_MESSAGE(descriptionOverflows(text, NOTICE_RIGHT),
+                                  text.c_str());
+        const std::string& last = lines.back();
+        TEST_ASSERT_EQUAL_STRING(
+            id.c_str(), last.substr(last.size() - id.size()).c_str());
+    }
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_a_qr_page_has_room_for_five_description_lines);
@@ -1068,5 +1103,7 @@ int main(int, char**) {
     RUN_TEST(test_an_offer_never_says_less_time_than_it_takes);
     RUN_TEST(test_the_owners_offer_names_the_app_the_wearer_allowed);
     RUN_TEST(test_every_offer_of_the_owner_fits_its_page);
+    RUN_TEST(test_the_support_id_is_the_end_of_the_mac_address);
+    RUN_TEST(test_the_already_paired_page_fits_with_its_id_in_one_piece);
     return UNITY_END();
 }
