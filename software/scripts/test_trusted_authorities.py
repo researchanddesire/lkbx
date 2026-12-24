@@ -122,7 +122,7 @@ class ListTests(unittest.TestCase):
                         "AAA Certificate Services", "Certum Trusted Network CA"),
             # The broker's: G2 today, the G5 ones next (rad-app#3769).
             "DigiCert": ("DigiCert Global Root G2", "DigiCert TLS RSA4096 Root G5",
-                         "DigiCert TLS ECC P384 Root G5"),
+                         "DigiCert TLS ECC P384 Root G5", "DigiCert Global Root CA"),
         }.items():
             with self.subTest(authority=authority):
                 self.assertEqual([root for root in roots if root not in names], [])

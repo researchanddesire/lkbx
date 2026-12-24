@@ -79,6 +79,27 @@ namespace {
         }
     }
 
+    // The same for everything a state pull found, breaks included. The box can
+    // be asked right after it has ended a break, before the dashboard has
+    // heard of it, and the dashboard still shows a break the box has taken and
+    // closed when the box's LOCKED report was lost. Neither may open the box
+    // again (serverBreakIsStale), the same rule as for a break that arrives by
+    // MQTT. The lost report is repeated, so the dashboard hears again that the
+    // box is closed.
+    void applyReconciledOutcome(LKBX *plkbx, const SyncOutcome &outcome) {
+        if (outcome.effect != SyncEffect::BREAK ||
+            !serverBreakIsStale(outcome)) {
+            applyReconciledEffect(plkbx, outcome.effect);
+            return;
+        }
+        ESP_LOGW(MQTT_TAG, "Ignoring the break in the state read -- %s",
+                 outcome.breakAlreadyTaken ? "the box has already taken it"
+                                           : "within post-break cooldown");
+        if (outcome.breakAlreadyTaken && isLocked() && !isOnActiveBreak()) {
+            plkbx->sendMessage(Str::Protocol::LOCKED);
+        }
+    }
+
 }  // namespace
 
 void LKBX::checkWifiTask(void *pvParameters) {
@@ -660,7 +681,10 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
             ESP_LOGI(MQTT_CONNECT_TAG, "Reconciled: result=%d effect=%d",
                      static_cast<int>(reconciled),
                      static_cast<int>(outcome.effect));
-            applyReconciledEffect(plkbx, outcome.effect);
+            // No answer: the delay task asks until there is one. It leaves a
+            // local session alone.
+            if (reconciled == SyncResult::FAILED) plkbx->confirmServerClear();
+            applyReconciledOutcome(plkbx, outcome);
             // The server never recorded the lock this box holds: its accept
             // report was lost. Repeat it; the report carries the box's dates.
             if (outcome.serverMissedLock && isLocked()) {
@@ -750,26 +774,9 @@ void LKBX::serviceStateRead() {
         if (outcome.freezeChanged) bumpFreezeDisplayVersion();
         ESP_LOGI(MQTT_TAG, "Confirmed clear: result=%d effect=%d",
                  static_cast<int>(result), static_cast<int>(outcome.effect));
-        // The read now follows every reconnect, so it can land right after
-        // the box has ended a break, before the dashboard has heard of it.
-        // That stale "break" must not open the box again: the same rule as
-        // for a break that arrives by MQTT.
-        // Nor may a break the box has already taken and closed, which the
-        // dashboard still shows when the box's LOCKED report was lost. That
-        // report is repeated, so the dashboard hears again that the box is
-        // closed.
-        if (outcome.effect == SyncEffect::BREAK && serverBreakIsStale(outcome)) {
-            ESP_LOGW(MQTT_TAG,
-                     "Ignoring the break in the state read -- %s",
-                     outcome.breakAlreadyTaken
-                         ? "the box has already taken it"
-                         : "within post-break cooldown");
-            if (outcome.breakAlreadyTaken && isLocked() && !isOnActiveBreak()) {
-                sendMessage(Str::Protocol::LOCKED);
-            }
-        } else {
-            applyReconciledEffect(this, outcome.effect);
-        }
+        // The read follows every reconnect, so it can land right after the box
+        // has ended a break.
+        applyReconciledOutcome(this, outcome);
         // The server never recorded the lock this box holds: its accept
         // report was lost. Repeat it; the report carries the box's dates.
         if (outcome.serverMissedLock && isLocked()) {
