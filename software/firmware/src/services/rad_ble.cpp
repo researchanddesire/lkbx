@@ -139,7 +139,6 @@ const radble::Resource RESOURCES[] = {
      ""},
     {"session_apply", "session.definition", "setting", "object", "", RWP,
      "{\"operation\":\"session.apply\"}"},
-    {"alpha", "device.alphaChannel", "setting", "bool", "", RWP, ""},
     {"onboarded", "device.onboarded", "setting", "bool", "", RP, ""},
     {"paired", "device.paired", "setting", "bool", "", RP, ""},
     {"last_updated", "device.lastUpdated", "setting", "int", "ms", RP, ""},
@@ -302,9 +301,8 @@ radble::Result storedValue(const String& path) {
         path == "lockbox.buttonCalibrated" ||
         path == "lockbox.buttonInverted" ||
         path == "lockbox.emergencyBlocked" || path == "lockbox.emergencyEnd" ||
-        path == "device.alphaChannel" || path == "device.onboarded" ||
-        path == "device.paired" || path == "device.lastUpdated" ||
-        path == "device.idleState") {
+        path == "device.onboarded" || path == "device.paired" ||
+        path == "device.lastUpdated" || path == "device.idleState") {
         preferences.begin(Keys::base);
         if (path == "lockbox.motorCalibrated")
             document["value"] =
@@ -324,8 +322,6 @@ radble::Result storedValue(const String& path) {
         else if (path == "lockbox.emergencyEnd")
             document["value"] =
                 preferences.getULong64(Keys::Base::emergencyEnd, 0);
-        else if (path == "device.alphaChannel")
-            document["value"] = preferences.getBool(Keys::Base::isAlpha, false);
         else if (path == "device.onboarded")
             document["value"] =
                 preferences.getBool(Keys::Base::hasBeenOnboarded, false);
@@ -729,25 +725,6 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
                                            "Could not store display hue");
         ESP_LOGD(NIMBLE_TAG, "Bluetooth hueShift=%d", value);
         return radble::Result::success("{\"value\":" + String(value) + "}");
-    }
-
-    if (operation == "setting.write" && path == "device.alphaChannel") {
-        if (!args["value"].is<bool>())
-            return radble::Result::failure("invalid_value",
-                                           "A boolean update channel is required");
-        const bool value = args["value"] | false;
-        if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(250)) != pdTRUE)
-            return radble::Result::failure("busy", "Settings storage is busy");
-        preferences.begin(Keys::base, false);
-        const bool stored =
-            preferences.putBool(Keys::Base::isAlpha, value) > 0;
-        preferences.end();
-        xSemaphoreGive(preferencesMutex);
-        if (!stored)
-            return radble::Result::failure("storage_failed",
-                                           "Could not store update channel");
-        return radble::Result::success(value ? "{\"value\":true}"
-                                                : "{\"value\":false}");
     }
 
     if (operation == "session.apply" && path == "session.definition") {
