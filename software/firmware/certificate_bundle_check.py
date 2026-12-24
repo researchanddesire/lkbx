@@ -10,9 +10,15 @@ import re
 import sys
 from pathlib import Path
 
-# DigiCert Global Root G2, which the broker's certificate leads to in 2026: the
-# SHA-256 of its public key (DER). ESP-IDF's list has it.
-BROKER_ROOT = "8bb593a93be1d0e8a822bb887c547890c3e706aad2dab76254f97fb36b82fc26"
+# The roots that the broker's certificate leads to in 2026: G2, and the older one,
+# whose signature for G2 the broker sends along. The SHA-256 of their public keys
+# (DER). ESP-IDF's list has both.
+BROKER_ROOTS = {
+    "DigiCert Global Root G2":
+        "8bb593a93be1d0e8a822bb887c547890c3e706aad2dab76254f97fb36b82fc26",
+    "DigiCert Global Root CA":
+        "aff988906dde12955d9bebbf928fdcc31cce328d5b9384f21c8941ca26e20391",
+}
 
 
 def listed_roots(bundle):
@@ -41,9 +47,8 @@ def missing_roots(bundle, added):
     ]
     if not certificates:
         missing.append("a root in certs/digicert-g5.pem")
-    if not any(hashlib.sha256(key).hexdigest() == BROKER_ROOT for _, key in roots):
-        missing.append("DigiCert Global Root G2")
-    return missing
+    keys = {hashlib.sha256(key).hexdigest() for _, key in roots}
+    return missing + [name for name, key in BROKER_ROOTS.items() if key not in keys]
 
 
 def check(target, source, env):
