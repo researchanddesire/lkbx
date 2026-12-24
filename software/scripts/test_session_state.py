@@ -53,8 +53,8 @@ class SessionState(unittest.TestCase):
 
     def test_only_a_dashboard_session_goes_on_record(self):
         unlock = body("LKBX.h", "auto emergencyUnlockAction = ")
-        self.assertIn("const bool wasLocal = isLocalPlay();", unlock)
-        self.assertRegex(unlock, r"if \(!wasLocal\) \{\s*preferences\.putString\("
+        self.assertRegex(unlock, r"if \(!endedSession\.isEmpty\(\)\) \{\s*"
+                                 r"preferences\.putString\("
                                  r"Keys::Base::emergencySession,\s*endedSession\);")
         self.assertEqual(unlock.count("Keys::Base::emergencySession"), 1)
 

@@ -606,8 +606,7 @@ class LKBX {
                                    portTICK_PERIOD_MS * 1000) == pdTRUE) {
                     // The dashboard's session this ends, kept so that it is
                     // never taken up again (utils/emergencyRecord.h). A local
-                    // session is not the dashboard's and leaves the record as
-                    // it is.
+                    // session is not the dashboard's: none is recorded.
                     String endedSession;
                     if (!wasLocal) {
                         preferences.begin(Keys::session);
@@ -637,7 +636,7 @@ class LKBX {
                     preferences.putBool(Keys::Base::isEBlocked, true);
                     preferences.putULong64(Keys::Base::emergencyEnd,
                                            emergencyEndDatetimeMs);
-                    if (!wasLocal) {
+                    if (!endedSession.isEmpty()) {
                         preferences.putString(Keys::Base::emergencySession,
                                               endedSession);
                     }
