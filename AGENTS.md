@@ -496,6 +496,7 @@ When editing any `hardware/<product>/bom.csv`, follow the RAD BOM standard (fixe
 - `pr-firmware.yml` calls the reviewed wrapper by full SHA. Keep that commit reachable (branch `AJ/reviewed-hardware-runner`).
 - The release worker (`release_queue.py`, `release_health.py`) observes each product's always-on production health line (`LKBX_HEALTH`, `OSSM_HEALTH`, `DTT_HEALTH`, `RADR_HEALTH`) before falling back to `RAD_HEALTH`. The one 16 MB OSSM fixture with `allow_larger_flash: true` serves both `ossm:v1` and `ossm:v2`, and every OSSM release runs With HAT (`hat auto`) and No HAT (`hat off`), then restores `hat auto`. A restore it could not do (its guard latched) stays owed in `release-worker/hat-restore-owed.json` and is done before the worker claims more work, once the guard is ready; the worker never clears a latch for it. Never reset the OSSM unless the guard is ready; park it in its ROM loader instead.
 - Keep Wi-Fi credentials, fixture identities, and raw device logs outside the repository.
+- Whatever a run writes to its evidence or its console goes through `software/scripts/hil/public.py` (`test_public.py`): anyone can download the evidence of a public repository, so it names a unit by its variant, never by an address, an ID, a camera's serial number or a command line.
 - A missing device or incomplete three-minute observation must fail validation.
 
 ## Test Rig host health
