@@ -260,6 +260,7 @@ void LKBX::startBootStep(bootStep::Step step) {
                                     &TaskHandles::syncLockState)) {
                 // No memory for the task: carry on as after a failed pull,
                 // through the delay task, instead of waiting here forever.
+                openWithoutLock();
                 bootHttpDone = true;
                 delayTimeout = 1000;
             }

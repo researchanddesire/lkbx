@@ -606,7 +606,8 @@ class LKBX {
                                    portTICK_PERIOD_MS * 1000) == pdTRUE) {
                     // The dashboard's session this ends, kept so that it is
                     // never taken up again (utils/emergencyRecord.h). A local
-                    // session is not the dashboard's: none is recorded.
+                    // session is not the dashboard's and leaves the record as
+                    // it is.
                     String endedSession;
                     if (!wasLocal) {
                         preferences.begin(Keys::session);
@@ -636,8 +637,10 @@ class LKBX {
                     preferences.putBool(Keys::Base::isEBlocked, true);
                     preferences.putULong64(Keys::Base::emergencyEnd,
                                            emergencyEndDatetimeMs);
-                    preferences.putString(Keys::Base::emergencySession,
-                                          endedSession);
+                    if (!wasLocal) {
+                        preferences.putString(Keys::Base::emergencySession,
+                                              endedSession);
+                    }
                     preferences.end();
                     xSemaphoreGive(preferencesMutex);
 
@@ -1215,6 +1218,7 @@ class LKBX {
     static void pollPairingTask(void *pvParameters);
     static void runPairingPoll(LKBX *plkbx);
     static void syncLockStateOnBootTask(void *pvParameters);
+    void openWithoutLock();
     static void syncClockOnBootTask(void *pvParameters);
     static void retryClockSyncTask(void *pvParameters);
 
@@ -1339,8 +1343,8 @@ class LKBX {
         const String report =
             createStateMessage(Str::Protocol::EMERGENCY, true, "");
         bool stored = false;
-        // Whether it reports the end of a dashboard session, as
-        // emergencyUnlockAction has just recorded.
+        // Whether it reports the end of a dashboard session: the one on
+        // record (emergencyUnlockAction).
         bool forSession = false;
         if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) ==
             pdTRUE) {
