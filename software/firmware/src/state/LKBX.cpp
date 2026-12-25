@@ -85,18 +85,8 @@ void LKBX::runHello(LKBX *plkbx) {
     constexpr int logoHeight = 50;
     constexpr int textPadding = 16;
 
-    // Check if alpha version
-    bool isAlpha = false;
-    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-        preferences.begin(Keys::base);
-        isAlpha = preferences.getBool(Keys::Base::isAlpha, false);
-        preferences.end();
-        xSemaphoreGive(preferencesMutex);
-    }
-
     // Build version string
-    String versionText = isAlpha ? Str::Screen::HELLO_ALPHA_VERSION_PREFIX
-                                 : Str::Screen::HELLO_VERSION_PREFIX;
+    String versionText = Str::Screen::HELLO_VERSION_PREFIX;
     versionText += currentVersionString;
 
     DisplayFrame frame(frameDiag::Part::PAGE);

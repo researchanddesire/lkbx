@@ -270,8 +270,6 @@ const QrPage QR_PAGES[] = {
      Str::Screen::UPDATE_NOT_VERIFIED_DESC},
     {"update not started", Str::Screen::UPDATE_CHECK_FAILED_TITLE,
      Str::Screen::UPDATE_NOT_STARTED_DESC},
-    {"enrol in alpha", Str::Screen::ENROL_ALPHA_TITLE,
-     Str::Screen::ENROL_ALPHA_DESC},
     {"vote", Str::Screen::VOTE_TITLE, Str::Screen::VOTE_DESC},
 };
 

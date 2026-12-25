@@ -29,7 +29,6 @@ inline constexpr const char* MEMORY_TAG = "MemoryDiagnostics";
 inline constexpr const char* MOTOR_TAG = "Motor";
 inline constexpr const char* SLEEP_TAG = "SLEEP";
 inline constexpr const char* EMERGENCY_TAG = "EmergencyUnlock";
-inline constexpr const char* TOGGLE_ALPHA_TAG = "TOGGLE ALPHA";
 inline constexpr const char* WAKEUP_TAG = "WAKEUP";
 inline constexpr const char* MAIN_TAG = "MAIN";
 inline constexpr const char* BOOT_TAG = "BOOT";
