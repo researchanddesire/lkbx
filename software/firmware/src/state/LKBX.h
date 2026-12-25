@@ -636,8 +636,7 @@ class LKBX {
                     preferences.putBool(Keys::Base::isEBlocked, true);
                     preferences.putULong64(Keys::Base::emergencyEnd,
                                            emergencyEndDatetimeMs);
-                    preferences.putString(Keys::Base::emergencySession,
-                                          endedSession);
+                    recordEndedSessionLocked(endedSession);
                     preferences.end();
                     xSemaphoreGive(preferencesMutex);
 
@@ -1215,6 +1214,8 @@ class LKBX {
     static void pollPairingTask(void *pvParameters);
     static void runPairingPoll(LKBX *plkbx);
     static void syncLockStateOnBootTask(void *pvParameters);
+    void openWithoutLock();
+    static void recordEndedSessionLocked(const String &sessionId);
     static void syncClockOnBootTask(void *pvParameters);
     static void retryClockSyncTask(void *pvParameters);
 
@@ -1339,8 +1340,8 @@ class LKBX {
         const String report =
             createStateMessage(Str::Protocol::EMERGENCY, true, "");
         bool stored = false;
-        // Whether it reports the end of a dashboard session, as
-        // emergencyUnlockAction has just recorded.
+        // Whether it reports the end of a dashboard session: the one on
+        // record (emergencyUnlockAction).
         bool forSession = false;
         if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) ==
             pdTRUE) {

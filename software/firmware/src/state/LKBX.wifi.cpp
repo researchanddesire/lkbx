@@ -100,6 +100,19 @@ namespace {
         }
     }
 
+    // The state read at boot. Its answer is for a box that waits for it: one
+    // that has moved on by then reads the state again, as it does after every
+    // reconnect (serviceStateRead). False when that is so, and nothing has
+    // been stored then.
+    bool pullSessionAtBoot(LKBX *plkbx, bool mayAsk, SyncResult &result,
+                           SyncOutcome &outcome) {
+        String payload;
+        const int status = mayAsk ? requestSession(payload) : -1;
+        if (!plkbx->sm->is("init.preflight.syncLockState"_s)) return false;
+        result = applySessionResponse(status, payload, &outcome);
+        return true;
+    }
+
 }  // namespace
 
 void LKBX::checkWifiTask(void *pvParameters) {
@@ -362,6 +375,31 @@ void LKBX::restorePairingPoll() {
     }
 }
 
+// The session an emergency unlock has just ended (utils/emergencyRecord.h). A
+// local one has no name and leaves the record as it is. Out of line, because
+// the state table's actions are copied into every file that sends an event.
+// The caller holds preferencesMutex, with the base namespace open.
+void LKBX::recordEndedSessionLocked(const String &sessionId) {
+    if (sessionId.isEmpty()) return;
+    preferences.putString(Keys::Base::emergencySession, sessionId);
+}
+
+// The home page belongs to an open box: a start opens a paddle that reads
+// closed while no lock is stored. Settings that cannot be read say nothing.
+void LKBX::openWithoutLock() {
+    bool locked = true;
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::base);
+        locked = preferences.getBool(Keys::Base::isLocked, false);
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+    }
+    if (locked || !isPaddleLocked()) return;
+    ESP_LOGW(SYNC_LOCK_STATE_TAG,
+             "Paddle physically locked with no session - unlocking motor");
+    motor.unlock();
+}
+
 void LKBX::syncLockStateOnBootTask(void *pvParameters) {
     LKBX *plkbx = static_cast<LKBX *>(pvParameters);
 
@@ -415,16 +453,19 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
     bool paired = !offline && (signedInPaired || isPaired());
     ESP_LOGI(SYNC_LOCK_STATE_TAG, "offline: %d, paired: %d", offline, paired);
 
+    SyncOutcome outcome;
+    SyncResult result = SyncResult::FAILED;
     if (offline || !paired) {
         ESP_LOGW(SYNC_LOCK_STATE_TAG, "Offline or unpaired - skipping sync");
+    }
+    if (!pullSessionAtBoot(plkbx, !offline && paired, result, outcome)) {
+        ESP_LOGI(SYNC_LOCK_STATE_TAG,
+                 "The box has moved on - its state is read again");
+        plkbx->confirmServerClear();
         bootHttpDone = true;
-        plkbx->sm->process_event(Done{});
         vTaskDelete(nullptr);
         return;
     }
-
-    SyncOutcome outcome;
-    SyncResult result = pullSession(&outcome);
     ESP_LOGI(SYNC_LOCK_STATE_TAG, "pullSession result: %d",
              static_cast<int>(result));
     // What the dashboard's answer makes the box do is the dashboard's
@@ -463,12 +504,7 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
             // An emergency lockout that outlasts this answer is restored by
             // the home state (utils/emergencyRecord.h).
             ESP_LOGI(SYNC_LOCK_STATE_TAG, "Server reports no active session");
-            if (isPaddleLocked()) {
-                ESP_LOGW(SYNC_LOCK_STATE_TAG,
-                         "Paddle physically locked with no session - "
-                         "unlocking motor");
-                plkbx->motor.unlock();
-            }
+            plkbx->openWithoutLock();
             plkbx->sm->process_event(Done{});
             break;
         case SyncResult::FAILED:
@@ -476,6 +512,7 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
         default:
             ESP_LOGD(SYNC_LOCK_STATE_TAG,
                      "Sync failed or no change - proceeding to home");
+            plkbx->openWithoutLock();
             plkbx->sm->process_event(Done{});
             break;
     }
