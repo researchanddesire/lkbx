@@ -307,7 +307,8 @@ bool cloudBinding(const char* topic, const char*& recipient,
 }  // namespace
 
 bool openCloudCommand(const char* topic, const char* frame, size_t size,
-                      String& command) {
+                      String& command, uint64_t& signedAtMs) {
+    signedAtMs = 0;
     {
         // The broker handing back one of this box's own reports: not a
         // command, and nothing worth a log line.
@@ -332,7 +333,8 @@ bool openCloudCommand(const char* topic, const char* frame, size_t size,
             isTimeSynced.load(std::memory_order_acquire)
                 ? static_cast<uint64_t>(lockboxTime(nullptr)) * 1000ULL
                 : 0;
-        result = commandGate.open(recipient, binding, frame, size, opened, trustedNow);
+        result = commandGate.open(recipient, binding, frame, size, opened, trustedNow,
+                                  &signedAtMs);
         return true;
     }();
     if (!accepted) return false;

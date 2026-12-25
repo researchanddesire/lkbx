@@ -56,6 +56,35 @@ void test_server_unlock_or_clear_is_not_a_missed_lock(void) {
                                        "abandoned", 0));
 }
 
+// --- serverMissedBreak ---------------------------------------------------
+
+void test_server_locked_while_the_box_is_on_a_break_missed_it(void) {
+    TEST_ASSERT_TRUE(serverMissedBreak(true, true, "locked"));
+}
+
+void test_a_break_the_server_knows_is_not_repeated(void) {
+    // The break itself, and the request to end it.
+    TEST_ASSERT_FALSE(serverMissedBreak(true, true, "break"));
+    TEST_ASSERT_FALSE(serverMissedBreak(true, true, "break_ending"));
+}
+
+void test_a_box_that_is_not_on_a_break_repeats_none(void) {
+    // Also the moment after the wearer ended the break: the server's
+    // "locked" is then the answer to the box's own report.
+    TEST_ASSERT_FALSE(serverMissedBreak(true, false, "locked"));
+}
+
+void test_only_the_held_session_counts_for_a_missed_break(void) {
+    TEST_ASSERT_FALSE(serverMissedBreak(false, true, "locked"));
+}
+
+void test_an_offer_or_an_ended_session_is_not_a_missed_break(void) {
+    TEST_ASSERT_FALSE(serverMissedBreak(true, true, "pending"));
+    TEST_ASSERT_FALSE(serverMissedBreak(true, true, "unlocked"));
+    TEST_ASSERT_FALSE(serverMissedBreak(true, true, "completed"));
+    TEST_ASSERT_FALSE(serverMissedBreak(true, true, "abandoned"));
+}
+
 // --- keepLocalDeadline ---------------------------------------------------
 
 void test_dateless_locked_sync_keeps_the_local_deadline(void) {
@@ -94,6 +123,11 @@ int runUnityTests(void) {
     RUN_TEST(test_another_session_is_never_repaired);
     RUN_TEST(test_a_box_that_is_not_plainly_locked_stays_quiet);
     RUN_TEST(test_server_unlock_or_clear_is_not_a_missed_lock);
+    RUN_TEST(test_server_locked_while_the_box_is_on_a_break_missed_it);
+    RUN_TEST(test_a_break_the_server_knows_is_not_repeated);
+    RUN_TEST(test_a_box_that_is_not_on_a_break_repeats_none);
+    RUN_TEST(test_only_the_held_session_counts_for_a_missed_break);
+    RUN_TEST(test_an_offer_or_an_ended_session_is_not_a_missed_break);
     RUN_TEST(test_dateless_locked_sync_keeps_the_local_deadline);
     RUN_TEST(test_a_server_deadline_always_wins);
     RUN_TEST(test_new_session_without_an_end_is_a_permanent_lock);
