@@ -19,12 +19,19 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 ### Changed
 
 - The small icons in the menus and the status bar are now the ones the dashboard uses, from the open [Lucide](https://lucide.dev) set. They look much the same as before.
+- The dial of the Lock Timer page has new steps, each longer than the one before, up to 1000 years. One step below 1 minute used to be 119 seconds, and 28 and 29 days came before 4 weeks. When you turn back at the shortest or the longest time, the page follows at once.
+- The box also knows the newer certificates that its connection to the dashboard will use one day, so it stays online when today's is retired.
 
 ### Fixed
 
 - A local timer could end decades too late when the box lost all power while the timer ran. It now keeps its end.
 - The box stayed shut when it was unlocked from the dashboard while a break page, Wi-Fi Settings or the result of an update was on the screen. It opened only at its next restart.
 - Locking could fail with E-LOCK-1 when you accepted a lock right after the dashboard had offered it.
+- The box could open again and stay on the New Lock Session page when you accepted a lock in the moment that page appeared.
+- Calibrate on an error page could turn a working box round, if its motor is wired the other way or its board is v1.0. After it, the box could not lock, or its right button did nothing. If yours shows E-LOCK-1 since then, choose Calibrate once more with this version.
+- A break from the dashboard also opens the box from Wi-Fi Settings and from the E-LOCK-2 page. A break ends by itself only when its own time is up.
+- A start goes on without an update that could not be installed, and the next start tries again. After every start the box is back in its lock, or on the home page with the paddle open.
+- The spinner no longer covers part of the text on the Updating and Calibrating Motor pages.
 - The box could restart by itself while it locked or unlocked, most likely with an app connected over Bluetooth.
 - After a Bluetooth connection that broke while it was being set up, no app could find the box until it was restarted.
 

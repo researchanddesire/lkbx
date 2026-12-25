@@ -52,6 +52,16 @@ inline Next afterCheck(bool staged, Outcome outcome) {
     return showsUpToDate(outcome) ? Next::UP_TO_DATE : Next::CHECK_FAILED;
 }
 
+// Whether the result the Updating page was sent (ErrorT, state/Events.h) says
+// that nothing was installed and nothing will be: none is due, or the box
+// could not check or begin. An install that has begun and failed is not one:
+// the box has shut its services down for it and restarts.
+template <class ErrorKind>
+constexpr bool nothingInstalled(ErrorKind result) {
+    return result == ErrorKind::NO_UPDATE_AVAILABLE ||
+           result == ErrorKind::UPDATE_CHECK_FAILED;
+}
+
 // The last outcome, kept for the page that explains a failed check. Written
 // by the check or the update task (or the task that could not start one)
 // before it sends the event that draws the page.

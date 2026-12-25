@@ -108,4 +108,5 @@ To share a change, see
 | `unsupported ESP32-S3 R2/R8 eFuse tuple` | The board has another ESP32-S3 module. The firmware supports the N16R2 and the N16R8. |
 | `Permission denied` on Linux | Install PlatformIO's [udev rules](https://docs.platformio.org/en/latest/core/installation/udev-rules.html). |
 | The compiler is stopped, or the computer runs out of memory | Close other programs and add `-j 2` to the command. |
+| `The firmware's list of root certificates lacks …` | Your build folder is from an older version of the source. Delete `software/firmware/.pio` and build again. |
 | The Lockbox does not start any more | Install the official firmware with the web flasher. |

@@ -307,8 +307,6 @@ namespace Str {
         constexpr char HELD_WAITING[] PROGMEM = "WAITING";
         constexpr char HELD_WAITING_FOR[] PROGMEM = "for Chaster";
 
-        // Timer unit defaults
-        constexpr char TIMER_DEFAULT[] PROGMEM = "10 minutes";
         // The Lock Timer page (home > Lock): its title, over the dial. Its
         // hints are the shared Back and Lock labels (rad-app#3399).
         constexpr char TIMER_TITLE[] PROGMEM = "Lock Timer";

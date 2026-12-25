@@ -10,6 +10,8 @@ using namespace sml;
 // exact fragment used by LKBX::InnerStateMachine, not a copy of its behavior.
 struct Context {
     bool running = true;
+    // The stored session is an offer that waits for the wearer's answer.
+    bool offered = true;
     int clears = 0;
     int motors = 0;
     int unlocks = 0;
@@ -20,6 +22,7 @@ struct Noop {};
 struct Fixture {
     auto operator()() const {
         auto isEmergencyLockoutRunning = [](Context& c) { return c.running; };
+        auto isLockOffered = [](Context& c) { return c.offered; };
         auto clearActiveBreak = [](Context&) {};
         auto movePaddleToUnlock = [](Context& c) { ++c.motors; };
         auto clearEBlock = [](Context& c) { ++c.clears; };
@@ -80,6 +83,11 @@ void test_a_running_lockout_still_takes_an_offer_to_the_accept_page() {
         Machine machine{c};
         if (page == 0) machine.set_current_states("emergency.blocked"_s);
         else machine.set_current_states("emergency.wifi"_s);
+        // An offer that has been answered opens nothing (rad-app#3630).
+        c.offered = false;
+        TEST_ASSERT_FALSE(machine.process_event(LockOffered{}));
+        TEST_ASSERT_EQUAL_INT(0, c.motors);
+        c.offered = true;
         machine.process_event(LockOffered{});
         TEST_ASSERT_TRUE(machine.is("acceptLock"_s));
         TEST_ASSERT_EQUAL_INT(1, c.motors);

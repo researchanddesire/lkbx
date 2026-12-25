@@ -18,7 +18,7 @@
 // Chaster again where it must). A stored lock that cannot be read counts as
 // running: Retry then restarts, as before.
 "locking.preflight"_s + error[isError(ErrorT::CANNOT_UNLOCK)] / (movePaddleToLock) = "locking.errorUnlock"_s,
-"locking.errorUnlock"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+"locking.errorUnlock"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "locking.errorUnlock"_s + on_entry<_> / (drawErrorUnlock),
 "locking.errorUnlock"_s + buttonPress[isStoredLockEnded] / (clearLocalPlay, unlockAction) = "locking"_s,
 "locking.errorUnlock"_s + buttonPress = "restart"_s,

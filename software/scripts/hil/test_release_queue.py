@@ -224,12 +224,16 @@ class Lanes(unittest.TestCase):
         single = {k: v for k, v in OSSM.items() if k != "allow_larger_flash"}
         self.assertEqual(sorted(self.enroll({"ossm": {"16mb": single}})), [("ossm", "v2")])
 
-    def test_only_the_smaller_lane_asks_for_the_larger_chip(self):
+    def test_the_allowance_covers_smaller_images_and_both_lanes_of_the_one_ossm(self):
         self.assertTrue(allows_larger_flash(OSSM, "ossm", "v1"))
-        self.assertFalse(allows_larger_flash(OSSM, "ossm", "v2"))
+        # V2 writes the 16 MB partition table back after a V1 job.
+        self.assertTrue(allows_larger_flash(OSSM, "ossm", "v2"))
         self.assertTrue(allows_larger_flash(DTT_V1, "dtt", "v1"))
         self.assertFalse(allows_larger_flash(DTT_V2, "dtt", "v2"))
-        self.assertFalse(allows_larger_flash(dict(OSSM, allow_larger_flash=False), "ossm", "v1"))
+        # A trainer keeps its table, and without the fixture's approval nothing is allowed.
+        self.assertFalse(allows_larger_flash(DTT_V1, "dtt", "v2"))
+        for lane in ("v1", "v2"):
+            self.assertFalse(allows_larger_flash(dict(OSSM, allow_larger_flash=False), "ossm", lane))
 
 
 class FakePort:
@@ -649,11 +653,11 @@ class OssmRelease(unittest.TestCase):
         self.assertTrue(all(check["state"] == "passed" for check in result["summary"]["checks"]))
         self.assertEqual([c["outcome"] for c in result["summary"]["cases"]], ["success", "success"])
 
-    def test_v2_release_does_not_ask_for_a_larger_chip(self):
+    def test_v2_release_may_put_the_16mb_partition_table_back(self):
         result = self.run_job("v2")
         self.assertEqual(result["status"], "success", result["summary"]["detail"])
         flash = next(args for action, args in self.commands if action == "firmware.flash")["fixtureValidation"]
-        self.assertEqual((flash["variant"], flash["allowLargerFlash"], flash["allowDttV1On16Mb"]), ("v2", False, False))
+        self.assertEqual((flash["variant"], flash["allowLargerFlash"], flash["allowDttV1On16Mb"]), ("v2", True, True))
 
     def test_a_failed_case_fails_the_job_and_still_restores(self):
         def observe(monitor):

@@ -9,11 +9,11 @@
 // MQTT sync, BLE, the reconnect reconcile) is ignored while the lockout
 // runs. An offer is still taken to the accept page. A record that cannot be
 // read lets the event through, as before.
-"emergency.blocked"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+"emergency.blocked"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "emergency.blocked"_s + unlock[!isEmergencyLockoutRunning] / (clearEBlock, clearLocalPlay, unlockAction) = "home"_s,
 "emergency.blocked"_s + lock[!isEmergencyLockoutRunning] / (clearEBlock, clearLocalPlay, lockAction) = "locking"_s,
 "emergency.blocked"_s + locktimer[!isEmergencyLockoutRunning] / (clearEBlock, clearLocalPlay, lockTimerAction) = "locking"_s,
-"emergency.wifi"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+"emergency.wifi"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "emergency.wifi"_s + unlock[!isEmergencyLockoutRunning] / (clearEBlock, clearLocalPlay, unlockAction) = "home"_s,
 "emergency.wifi"_s + lock[!isEmergencyLockoutRunning] / (clearEBlock, clearLocalPlay, lockAction) = "locking"_s,
 "emergency.wifi"_s + locktimer[!isEmergencyLockoutRunning] / (clearEBlock, clearLocalPlay, lockTimerAction) = "locking"_s,

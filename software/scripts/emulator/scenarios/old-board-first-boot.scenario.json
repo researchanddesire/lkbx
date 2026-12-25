@@ -1,0 +1,15 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "old-board-first-boot",
+  "name": "First boot of a box with board v1.0",
+  "description": "As first-boot, on a board that has the right button on GPIO46 and the motor's first pin on GPIO12. The press shows on the pin the firmware has the motor on; calibration stores that and the firmware restarts. Leaves the flash of such a box.",
+  "boot": {"primed": false},
+  "world": {"board": "v1.0", "expect_restart": true},
+  "limits": {"firmware_ms": 40000, "wall_s": 900},
+  "expect": {"restarts": 1, "milestones": ["hello", "calibration", "motor calibration", "motor lock", "motor unlock"]},
+  "steps": [
+    {"after": "calibration", "chapter": "Calibration", "do": [{"at": 1500, "press": 700, "label": "enter pressed"}]},
+    {"after": "motor calibration", "chapter": "Motor"},
+    {"after": "restart", "chapter": "Restart", "do": [{"at": 0, "end": true}]}
+  ]
+}
