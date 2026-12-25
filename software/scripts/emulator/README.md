@@ -77,6 +77,7 @@ setup page on every start, so every scenario presses Enter there first.
 | `turned-motor-lock` | three starts of a box whose motor turns the other way round: first boot (`turned-motor-first-boot`), a timer without the backplate and Calibrate on its error page (`turned-motor-calibrate`), the start after that | calibrating a box again keeps what it knows about its motor: the box locks for the timer it has stored and opens at its end. A box that lost it drives the paddle open at "lock" and shows that it could not lock |
 | `old-board-lock` | the same three starts (`old-board-first-boot`, `old-board-calibrate`) on board v1.0, whose right button and first motor pin have changed places | calibrating a box again keeps the place of its button: Enter works, the box locks and opens. A box that lost it stays on the Wi-Fi setup page |
 | `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
+| `setup-network` | the Wi-Fi setup page of a first start, left alone until its network has closed; then Enter twice, the first time on the dark screen | the page says that its network is off instead of keeping the QR code, and a touch opens the network again. It takes seven and a half minutes of firmware time, so pull requests don't play it: start the workflow by hand with `scenarios: setup-network` |
 
 ### Write a scenario
 
@@ -95,7 +96,8 @@ setup page on every start, so every scenario presses Enter there first.
 A step waits for a milestone (`after`; `nth`, `timeout_ms`), then runs its actions `at` milliseconds
 of firmware time later: `press` (held ms; `which`: `enter` or `back`; `times`, `gap_ms`;
 `retry_until` repeats a press the firmware did not take, as the first press after 30 s idle only
-wakes the screen), `encoder` (counts) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`,
+wakes the screen), `encoder` (counts; unlike the real dial
+it does not light a dark screen) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`,
 `usb`, `paddle` (`stuck`: it stays where it is and the motor stalls; `free`), `end`. `label` puts an event into the run, `chapter` a chapter. Milestones: `hello`,
 `calibration`, `motor calibration`, `welcome`, `wifi setup`, `menu`, `timer page`, `locking`,
 `locked`, `ready to unlock`, `lock menu`, `motor lock`, `motor unlock`, `restart`; a scenario can
