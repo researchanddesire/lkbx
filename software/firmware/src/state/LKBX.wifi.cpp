@@ -79,6 +79,40 @@ namespace {
         }
     }
 
+    // The same for everything a state pull found, breaks included. The box can
+    // be asked right after it has ended a break, before the dashboard has
+    // heard of it, and the dashboard still shows a break the box has taken and
+    // closed when the box's LOCKED report was lost. Neither may open the box
+    // again (serverBreakIsStale), the same rule as for a break that arrives by
+    // MQTT. The lost report is repeated, so the dashboard hears again that the
+    // box is closed.
+    void applyReconciledOutcome(LKBX *plkbx, const SyncOutcome &outcome) {
+        if (outcome.effect != SyncEffect::BREAK ||
+            !serverBreakIsStale(outcome)) {
+            applyReconciledEffect(plkbx, outcome.effect);
+            return;
+        }
+        ESP_LOGW(MQTT_TAG, "Ignoring the break in the state read -- %s",
+                 outcome.breakAlreadyTaken ? "the box has already taken it"
+                                           : "within post-break cooldown");
+        if (outcome.breakAlreadyTaken && isLocked() && !isOnActiveBreak()) {
+            plkbx->sendMessage(Str::Protocol::LOCKED);
+        }
+    }
+
+    // The state read at boot. Its answer is for a box that waits for it: one
+    // that has moved on by then reads the state again, as it does after every
+    // reconnect (serviceStateRead). False when that is so, and nothing has
+    // been stored then.
+    bool pullSessionAtBoot(LKBX *plkbx, bool mayAsk, SyncResult &result,
+                           SyncOutcome &outcome) {
+        String payload;
+        const int status = mayAsk ? requestSession(payload) : -1;
+        if (!plkbx->sm->is("init.preflight.syncLockState"_s)) return false;
+        result = applySessionResponse(status, payload, &outcome);
+        return true;
+    }
+
 }  // namespace
 
 void LKBX::checkWifiTask(void *pvParameters) {
@@ -341,6 +375,31 @@ void LKBX::restorePairingPoll() {
     }
 }
 
+// The session an emergency unlock has just ended (utils/emergencyRecord.h). A
+// local one has no name and leaves the record as it is. Out of line, because
+// the state table's actions are copied into every file that sends an event.
+// The caller holds preferencesMutex, with the base namespace open.
+void LKBX::recordEndedSessionLocked(const String &sessionId) {
+    if (sessionId.isEmpty()) return;
+    preferences.putString(Keys::Base::emergencySession, sessionId);
+}
+
+// The home page belongs to an open box: a start opens a paddle that reads
+// closed while no lock is stored. Settings that cannot be read say nothing.
+void LKBX::openWithoutLock() {
+    bool locked = true;
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        preferences.begin(Keys::base);
+        locked = preferences.getBool(Keys::Base::isLocked, false);
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+    }
+    if (locked || !isPaddleLocked()) return;
+    ESP_LOGW(SYNC_LOCK_STATE_TAG,
+             "Paddle physically locked with no session - unlocking motor");
+    motor.unlock();
+}
+
 void LKBX::syncLockStateOnBootTask(void *pvParameters) {
     LKBX *plkbx = static_cast<LKBX *>(pvParameters);
 
@@ -394,16 +453,19 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
     bool paired = !offline && (signedInPaired || isPaired());
     ESP_LOGI(SYNC_LOCK_STATE_TAG, "offline: %d, paired: %d", offline, paired);
 
+    SyncOutcome outcome;
+    SyncResult result = SyncResult::FAILED;
     if (offline || !paired) {
         ESP_LOGW(SYNC_LOCK_STATE_TAG, "Offline or unpaired - skipping sync");
+    }
+    if (!pullSessionAtBoot(plkbx, !offline && paired, result, outcome)) {
+        ESP_LOGI(SYNC_LOCK_STATE_TAG,
+                 "The box has moved on - its state is read again");
+        plkbx->confirmServerClear();
         bootHttpDone = true;
-        plkbx->sm->process_event(Done{});
         vTaskDelete(nullptr);
         return;
     }
-
-    SyncOutcome outcome;
-    SyncResult result = pullSession(&outcome);
     ESP_LOGI(SYNC_LOCK_STATE_TAG, "pullSession result: %d",
              static_cast<int>(result));
     // What the dashboard's answer makes the box do is the dashboard's
@@ -442,12 +504,7 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
             // An emergency lockout that outlasts this answer is restored by
             // the home state (utils/emergencyRecord.h).
             ESP_LOGI(SYNC_LOCK_STATE_TAG, "Server reports no active session");
-            if (isPaddleLocked()) {
-                ESP_LOGW(SYNC_LOCK_STATE_TAG,
-                         "Paddle physically locked with no session - "
-                         "unlocking motor");
-                plkbx->motor.unlock();
-            }
+            plkbx->openWithoutLock();
             plkbx->sm->process_event(Done{});
             break;
         case SyncResult::FAILED:
@@ -455,6 +512,7 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
         default:
             ESP_LOGD(SYNC_LOCK_STATE_TAG,
                      "Sync failed or no change - proceeding to home");
+            plkbx->openWithoutLock();
             plkbx->sm->process_event(Done{});
             break;
     }
@@ -574,7 +632,7 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
     // Above SPIRAM_MALLOC_ALWAYSINTERNAL (4096), so both message buffers come
     // from PSRAM and leave internal RAM for the client task stack and TLS.
     mqtt_cfg.buffer_size = 8 * 1024;
-    mqtt_cfg.cert_pem = root_ca;
+    trustBroker(mqtt_cfg);
     // Commands are opened (signature check, decryption, JSON) and reports
     // sealed on the MQTT task: the 6 KB default overflowed once a box held a
     // command key. The stack comes from internal RAM, which TLS and AES DMA
@@ -660,7 +718,10 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
             ESP_LOGI(MQTT_CONNECT_TAG, "Reconciled: result=%d effect=%d",
                      static_cast<int>(reconciled),
                      static_cast<int>(outcome.effect));
-            applyReconciledEffect(plkbx, outcome.effect);
+            // No answer: the delay task asks until there is one. It leaves a
+            // local session alone.
+            if (reconciled == SyncResult::FAILED) plkbx->confirmServerClear();
+            applyReconciledOutcome(plkbx, outcome);
             // The server never recorded the lock this box holds: its accept
             // report was lost. Repeat it; the report carries the box's dates.
             if (outcome.serverMissedLock && isLocked()) {
@@ -750,26 +811,9 @@ void LKBX::serviceStateRead() {
         if (outcome.freezeChanged) bumpFreezeDisplayVersion();
         ESP_LOGI(MQTT_TAG, "Confirmed clear: result=%d effect=%d",
                  static_cast<int>(result), static_cast<int>(outcome.effect));
-        // The read now follows every reconnect, so it can land right after
-        // the box has ended a break, before the dashboard has heard of it.
-        // That stale "break" must not open the box again: the same rule as
-        // for a break that arrives by MQTT.
-        // Nor may a break the box has already taken and closed, which the
-        // dashboard still shows when the box's LOCKED report was lost. That
-        // report is repeated, so the dashboard hears again that the box is
-        // closed.
-        if (outcome.effect == SyncEffect::BREAK && serverBreakIsStale(outcome)) {
-            ESP_LOGW(MQTT_TAG,
-                     "Ignoring the break in the state read -- %s",
-                     outcome.breakAlreadyTaken
-                         ? "the box has already taken it"
-                         : "within post-break cooldown");
-            if (outcome.breakAlreadyTaken && isLocked() && !isOnActiveBreak()) {
-                sendMessage(Str::Protocol::LOCKED);
-            }
-        } else {
-            applyReconciledEffect(this, outcome.effect);
-        }
+        // The read follows every reconnect, so it can land right after the box
+        // has ended a break.
+        applyReconciledOutcome(this, outcome);
         // The server never recorded the lock this box holds: its accept
         // report was lost. Repeat it; the report carries the box's dates.
         if (outcome.serverMissedLock && isLocked()) {
@@ -832,8 +876,10 @@ void LKBX::serviceStateRead() {
 void LKBX::startUpdate() {
     if (firmwareUpdateIsStaged()) {
         // The check at boot (or an earlier visit of this page) has staged a
-        // verified release: nothing is left to ask.
-        startUpdateInstall();
+        // verified release: nothing is left to ask. The install starts as it
+        // does after the page's own check, once the task that led here has
+        // ended and given its stack back.
+        bootHandover.ask(bootStep::Step::UPDATE_INSTALL, millis());
         return;
     }
     if (TaskHandles::updateCheck != nullptr) {
@@ -887,18 +933,32 @@ void LKBX::runUpdateCheck() {
     }
 }
 
-// The install task, for a release a check has staged. Called from the page's
-// entry (the boot check staged it) or by the delay task after the page's own
-// check.
+// The start's own check found an update: leave the loading page to the
+// Updating page and remember that the start has not finished.
+void LKBX::holdStart() {
+    stopLoadingAnimation();
+    startWaits = true;
+}
+
+// Nothing was installed: back to the loading page, for the rest of the start.
+void LKBX::resumeStart() {
+    ESP_LOGW(UPDATE_TAG, "Nothing was installed; going on with the start");
+    startWaits = false;
+    drawLoadingAnimation();
+}
+
+// The install task, for a release a check has staged. Called by the delay
+// task (bootStep::Step::UPDATE_INSTALL), whichever check it was.
 void LKBX::startUpdateInstall() {
     if (!startTaskWithRetry(updateTask, Tasks::update, this,
                             &TaskHandles::update)) {
         // The Updating page has no buttons, and a locked box can be sent here
         // (forceUpdate), so it must not wait for a task that does not exist.
         // Leave through the "could not start" page: Back returns home, which
-        // restores a lock, and Retry tries again. Restarting instead (as a
-        // failed install does) could loop on a forced update while memory
-        // stays short. It is not "up to date": nothing was installed.
+        // restores a lock, and Retry tries again. A start goes on instead
+        // (resumeStart). Restarting instead (as a failed install does) could
+        // loop on a forced update while memory stays short. It is not "up to
+        // date": nothing was installed.
         TaskHandles::update = nullptr;
         ESP_LOGE(OTA_TAG, "Could not start the update; carrying on without it");
         updateCheck::record(updateCheck::Outcome::NOT_STARTED);

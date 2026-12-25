@@ -7,6 +7,7 @@ using namespace sml;
 namespace Str { namespace Protocol { constexpr const char* BREAK = "break"; } }
 
 struct Context {
+    bool locked = true;  // the box holds a stored lock
     bool active = false;
     uint64_t startedAt = 0;
     int unlocks = 0;
@@ -21,6 +22,7 @@ struct Context {
 };
 struct Fixture {
     auto operator()() const {
+        auto isLocked = [](Context& c) { return c.locked; };
         auto movePaddleToUnlock = [](Context& c) { ++c.unlocks; };
         auto startBreakTimer = [](Context& c) {
             ++c.timers;
@@ -76,6 +78,27 @@ void test_dashboard_break_reports_from_timer_lock() {
 void test_dashboard_break_reports_from_lock_menu() {
     assertBreakFrom("lockMenu"_s);
 }
+// Wi-Fi Settings and the unlock error page are shown over a stored lock and
+// without one.
+void test_dashboard_break_reports_from_pages_shared_with_an_open_box() {
+    assertBreakFrom("wmConfig"_s);
+    assertBreakFrom("locking.errorUnlock"_s);
+}
+template<class State> void assertNoBreakWithoutLock(State state) {
+    Context c;
+    c.locked = false;
+    Machine machine{c};
+    machine.set_current_states(state);
+    TEST_ASSERT_FALSE(machine.process_event(Break{}));
+    TEST_ASSERT_TRUE(machine.is(state));
+    TEST_ASSERT_EQUAL_INT(0, c.unlocks);
+    TEST_ASSERT_EQUAL_INT(0, c.timers);
+    TEST_ASSERT_EQUAL_INT(0, c.reports);
+}
+void test_the_shared_pages_take_no_break_without_a_lock() {
+    assertNoBreakWithoutLock("wmConfig"_s);
+    assertNoBreakWithoutLock("locking.errorUnlock"_s);
+}
 void test_local_preflight_reports_once_after_persisting_start() {
     assertBreakFrom("locked.breakPreflight"_s);
 }
@@ -116,6 +139,8 @@ int main() {
     RUN_TEST(test_dashboard_break_reports_from_permanent_lock);
     RUN_TEST(test_dashboard_break_reports_from_timer_lock);
     RUN_TEST(test_dashboard_break_reports_from_lock_menu);
+    RUN_TEST(test_dashboard_break_reports_from_pages_shared_with_an_open_box);
+    RUN_TEST(test_the_shared_pages_take_no_break_without_a_lock);
     RUN_TEST(test_local_preflight_reports_once_after_persisting_start);
     RUN_TEST(test_duplicate_break_does_not_restart_or_report);
     RUN_TEST(test_resumed_break_keeps_original_start_in_report);

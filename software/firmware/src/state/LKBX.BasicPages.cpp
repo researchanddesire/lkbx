@@ -20,6 +20,7 @@
 #include "ui/hintOutlines.h"
 #include "ui/offerText.h"
 #include "ui/setupHints.h"
+#include "ui/loadingPage.h"
 #include "ui/loadingSpinner.h"
 #include "utils/blePairingUi.h"
 #include "utils/clearDisplay.h"
@@ -33,6 +34,10 @@
 #include <cstring>
 
 namespace {
+
+static_assert(loadingPage::kSpinnerWidth == loading_spinner_width &&
+                  loadingPage::kSpinnerHeight == loading_spinner_height,
+              "ui/loadingPage.h is laid out for a spinner of another size");
 
 struct LoaderContext {
     LKBX* lkbx;
@@ -48,8 +53,6 @@ void loadingSpinnerTask(void* pvParameters) {
     auto* lkbx = static_cast<LKBX*>(pvParameters);
     LoaderContext ctx{.lkbx = lkbx};
 
-    const int bitmapX = (Display::WIDTH - loading_spinner_width) / 2;
-    const int bitmapY = (Display::HEIGHT - loading_spinner_height) / 2;
     const TickType_t frameTicks =
         pdMS_TO_TICKS(loading_spinner_loop_period_ms) /
         loading_spinner_frame_count;
@@ -76,7 +79,8 @@ void loadingSpinnerTask(void* pvParameters) {
             {
                 DisplayFrame frame(frameDiag::Part::SPINNER);
                 if (frame) {
-                    lkbx->display.blit(bitmapX, bitmapY, scratch,
+                    lkbx->display.blit(loadingPage::kSpinnerX,
+                                       loadingPage::kSpinnerY, scratch,
                                        loading_spinner_width,
                                        loading_spinner_height);
                 }
@@ -664,25 +668,15 @@ void LKBX::drawPage(const TextPage* page) {
 
 // dark Loading Screen
 void LKBX::drawLoadingScreen(const String& title, const String& description) {
-    ui::TextCanvas canvas(Display::WIDTH - Display::Padding::P4,
-                          Display::HEIGHT / 3);
-    canvas.fillScreen(0);
-    canvas.setCursor(0, 12);
-    canvas.setFont(&FreeSans9pt7b);
-    canvas.setTextColor(ST77XX_WHITE);
-    wrapText(canvas, description.c_str());
-
     {
         DisplayFrame frame(frameDiag::Part::PAGE);
         if (frame) {
             clearScreen(display);
-            drawHeading(display, title);
-            if (canvas.ready()) {
-                display.drawBitmap(
-                    Display::Padding::P2, Display::HEIGHT - Display::HEIGHT / 3,
-                    canvas.getBuffer(), Display::WIDTH - Display::Padding::P4,
-                    Display::HEIGHT / 3, Colors::white, Colors::black);
-            }
+            const int top = drawHeading(display, title);
+            display.setFont(&FreeSans9pt7b);
+            display.setTextColor(Colors::white);
+            wrapText(display, description.c_str(), loadingPage::kTextX,
+                     top + 14, loadingPage::kTextRight);
         }
     }
 

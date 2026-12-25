@@ -19,6 +19,7 @@
 #include "ui/countdownFrame.h"
 #include "ui/lockoutTimeLine.h"
 #include "ui/timeLine.h"
+#include "utils/calibration.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
 #include "utils/printableText.h"
@@ -260,13 +261,14 @@ void LKBX::startBootStep(bootStep::Step step) {
                                     &TaskHandles::syncLockState)) {
                 // No memory for the task: carry on as after a failed pull,
                 // through the delay task, instead of waiting here forever.
+                openWithoutLock();
                 bootHttpDone = true;
                 delayTimeout = 1000;
             }
             break;
         case Step::UPDATE_INSTALL:
             // Leaves through the "could not start" page when there is no
-            // memory for the task (LKBX.wifi.cpp).
+            // memory for the task; a start goes on (LKBX.wifi.cpp).
             startUpdateInstall();
             break;
         case Step::NONE:
@@ -1055,7 +1057,8 @@ void LKBX::calibrateTask(void *pvParameters) {
 
 void LKBX::calibrateButton() {
     bool pressed = false;
-    bool switchPins = false;
+    // The press showed on the motor's pin, not on the button's.
+    bool pressedOnMotorPin = false;
 
     // make Motor::A and Buttons::buttonEnter inputs
     pinMode(Pins::MOTOR::A, INPUT);
@@ -1078,14 +1081,14 @@ void LKBX::calibrateButton() {
             // therefore, do not change.
             pressed = true;
             presses++;
-            switchPins = false;
+            pressedOnMotorPin = false;
             ESP_LOGD(CALIBRATE_TAG, "Button Pin pressed, not switching pins");
         } else if (motorState != motorInitialState) {
             // When asked to press the button, the motor pin changed!
             // therefore, change the pins.
             pressed = true;
             presses++;
-            switchPins = true;
+            pressedOnMotorPin = true;
             ESP_LOGD(CALIBRATE_TAG, "Motor Pin pressed, switching pins");
         }
 
@@ -1095,19 +1098,21 @@ void LKBX::calibrateButton() {
         vTaskDelay(250 / portTICK_PERIOD_MS);
     }
 
+    // The two pins are where an earlier calibration put them (initPinConfig),
+    // so the press says whether to keep them or to change them over.
+    const bool swapped =
+        calibration::judgeButton(Pins::isButtonSwapped(), pressedOnMotorPin);
+
     // get preferences and save this
     if (xSemaphoreTake(preferencesMutex, portMAX_DELAY) == pdTRUE) {
         preferences.begin(Keys::base, false);
-        preferences.putBool(Keys::Base::isButtonInverted, switchPins);
+        preferences.putBool(Keys::Base::isButtonInverted, swapped);
         preferences.putBool(Keys::Base::isButtonCalibrated, true);
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
 
-    if (switchPins) {
-        Pins::MOTOR::A = 12;
-        Pins::Buttons::buttonEnter = 46;
-    }
+    Pins::setButtonSwapped(swapped);
 
     pinMode(Pins::MOTOR::A, OUTPUT);
     pinMode(Pins::Buttons::buttonEnter, INPUT);
