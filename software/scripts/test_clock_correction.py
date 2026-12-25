@@ -216,6 +216,37 @@ void dashboardTimerStays() {
   assert(!setClock(wallMs + kHour));
   assert(storedEnd() == 5000);
 }
+
+// A timer the wearer starts on the box follows its own rules only: nobody
+// holds it, its time is shown, and nobody else decides about its end.
+void localTimerHasItsOwnRules() {
+  clearPreferences();
+  start(kNow);
+  preferences.begin(Keys::session);
+  preferences.putString(Keys::Session::sessionId, "session-1");
+  preferences.putString(Keys::Session::lockState, "locked");
+  preferences.putBool(Keys::Session::isFrozen, true);
+  preferences.putULong64(Keys::Session::frozenAt, kNow - kHour);
+  preferences.putString(Keys::Session::freezeReason, "Held");
+  preferences.putBool(Keys::Session::isTimeDisp, false);
+  preferences.putBool(Keys::Session::displayElapsedTime, true);
+  preferences.putBool(Keys::Session::chasterControlled, true);
+  preferences.end();
+  SessionTiming timing;
+  assert(preferences.getSessionTiming(timing) && timing.frozen);
+
+  assert(saveLocalLockTimerDuration(3 * kHour));
+  assert(left() == 3 * kHour);
+  assert(preferences.getSessionTiming(timing));
+  assert(!timing.frozen && timing.frozenAt == 0 && timing.timeDisplayed);
+  assert(timing.freezeReason == String(""));
+  preferences.begin(Keys::session);
+  assert(!preferences.getBool(Keys::Session::displayElapsedTime, false));
+  assert(!preferences.getBool(Keys::Session::chasterControlled, false));
+  // Which session it was is still known.
+  assert(preferences.getString(Keys::Session::sessionId, "") == String("session-1"));
+  preferences.end();
+}
 }  // namespace
 
 int main() {
@@ -225,6 +256,7 @@ int main() {
   timerOfThisRunKeepsItsTime();
   busyPreferencesAreTriedAgain();
   dashboardTimerStays();
+  localTimerHasItsOwnRules();
 }
 '''
 
@@ -247,6 +279,21 @@ class ClockCorrectionTests(unittest.TestCase):
                 "-o", str(temp / "test"),
             ], check=True)
             subprocess.run([str(temp / "test")], check=True)
+
+    def test_every_local_lock_follows_its_own_rules(self):
+        # The timer is played above. The lock without an end and a start of
+        # the box that finds a local lock are read here.
+        places = {
+            "src/utils/clockCorrection.cpp": "if (stored) dropSessionRules(preferences);",
+            "src/state/Actions.h": "auto setLocalPlay = []() {",
+            "src/state/LKBX.wifi.cpp": "if (keepsLocalSession) {",
+        }
+        for name, start in places.items():
+            with self.subTest(name):
+                source = (ROOT / name).read_text()
+                self.assertEqual(source.count("dropSessionRules("), 1)
+                after = source[source.index(start):]
+                self.assertIn("dropSessionRules(preferences)", after[:500])
 
 
 if __name__ == "__main__":
