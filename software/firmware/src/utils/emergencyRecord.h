@@ -17,9 +17,10 @@
 //   - A dashboard that had ended the session meanwhile could not lift the
 //     lockout of a box that came back online.
 //
-// So the box keeps, with the lockout, the session the emergency unlock ended
-// (empty for a local session, which the dashboard never knew) and whether the
-// report is still owed, which it is until the broker has acknowledged it.
+// So the box keeps, with the lockout, the dashboard's session an emergency
+// unlock ended (a local session, which the dashboard never knew, leaves that
+// record as it is) and whether the report is still owed, which it is until the
+// broker has acknowledged it.
 //
 // The rules:
 //
@@ -41,7 +42,7 @@
 //          way. The lockout stays. If it were lifted here, no lockout would
 //          outlast the report that announces it.
 //
-//   3. A lockout that belongs to no dashboard session (a local session, or
+//   3. A lockout with no dashboard session on record (a local session's, or
 //      one already settled by rule 2) is the box's own. The dashboard
 //      reporting no session says nothing about it: it runs out after its 24
 //      hours or ends when a new lock is accepted on the box.
