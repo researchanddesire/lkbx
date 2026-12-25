@@ -38,12 +38,13 @@ ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "press", "ti
 BUTTONS = ("enter", "back")
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 BOOT_KEYS = {"primed", "after"}
-WORLD = {                 # what "world" may say, and the values each takes (world.py, wiring.py)
+WORLD = {                 # what "world" may say, and the values each takes (world.py, wiring.py, offer.py)
     "paddle": ("open", "locked", "as left"),
     "backplate": (True, False),
     "usb": (True, False),
     "board": ("v1.1", "v1.0"),
     "motor": ("usual", "turned"),
+    "update": ("none", "not begun", "fails"),
     "expect_restart": (True, False),
 }
 
