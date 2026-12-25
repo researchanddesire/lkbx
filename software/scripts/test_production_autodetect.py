@@ -177,6 +177,16 @@ class DispatchTests(unittest.TestCase):
             MODULE.dispatch_action("production-r8", ["upload"]), "skip"
         )
 
+    def test_community_profile_detects_the_board_and_its_builds_do_not(self):
+        self.assertEqual(
+            MODULE.dispatch_action("community", ["upload"]), "detect"
+        )
+        for environment in MODULE.DETECTING_PROFILES["community"].values():
+            self.assertTrue(environment.startswith("community-"))
+            self.assertEqual(
+                MODULE.dispatch_action(environment, ["upload"]), "skip"
+            )
+
     def test_does_not_probe_for_introspection_or_clean(self):
         self.assertEqual(
             MODULE.dispatch_action("production", ["idedata"]), "skip"
@@ -267,7 +277,7 @@ class DispatchTests(unittest.TestCase):
             ],
         )
 
-    def test_hook_propagates_selected_child_failure(self):
+    def run_hook(self, profile, child_exit_code):
         class Platform:
             def __init__(self, directory):
                 self.directory = directory
@@ -279,7 +289,7 @@ class DispatchTests(unittest.TestCase):
         class Environment:
             def __init__(self, project_dir, tool_dir):
                 self.values = {
-                    "$PIOENV": "production",
+                    "$PIOENV": profile,
                     "$PROJECT_DIR": str(project_dir),
                     "$PYTHONEXE": "/platformio/python",
                     "$UPLOAD_PORT": "COM27",
@@ -302,7 +312,7 @@ class DispatchTests(unittest.TestCase):
             tool_dir.mkdir()
             (tool_dir / "esptool.py").touch()
             environment = Environment(root, tool_dir)
-            completed = subprocess.CompletedProcess(["pio"], 9)
+            completed = subprocess.CompletedProcess(["pio"], child_exit_code)
             identity = MODULE.HardwareIdentity("r2", 1, 0)
             with mock.patch.object(
                 MODULE, "available_serial_ports",
@@ -316,10 +326,19 @@ class DispatchTests(unittest.TestCase):
                     environment, ["upload"], verbose=False
                 )
 
-        self.assertEqual(environment.exit_codes, [9])
-        child_command = run.call_args.args[0]
+        self.assertEqual(environment.exit_codes, [child_exit_code])
+        return run.call_args.args[0]
+
+    def test_hook_propagates_selected_child_failure(self):
+        child_command = self.run_hook("production", 9)
         self.assertIn("production-r2", child_command)
         self.assertIn("COM27", child_command)
+
+    def test_community_hook_flashes_the_community_build_only(self):
+        child_command = self.run_hook("community", 0)
+        self.assertIn("community-r2", child_command)
+        self.assertEqual(child_command[-2:], ["-t", "upload"])
+        self.assertFalse([part for part in child_command if "production" in part])
 
 
 class StandaloneCliTests(unittest.TestCase):

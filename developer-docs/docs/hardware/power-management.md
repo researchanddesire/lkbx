@@ -23,8 +23,7 @@ PSEUDO_SLEEP_TIMEOUT = 120000   // 2 minutes
 SLEEP_TIMEOUT        = 600000   // 10 minutes
 ```
 
-!!! note "Reconcile with architecture.md"
-    These constants give a 30s → 2min → 10min progression (deep sleep at `SLEEP_TIMEOUT = 600000` ms). The [Architecture](/lockbox/architecture/) page currently documents the idle chain as 30s → 2min → ~5min for deep sleep. The two should be reconciled against the firmware source; the constants above are authoritative.
+They are in `src/services/lastInteraction.h`.
 
 ## LED backlight PWM values
 

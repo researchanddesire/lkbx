@@ -1,21 +1,23 @@
 name: Documentation
-description: User docs (simple-docs) or developer docs (developer-docs / dev-docs)
+description: Something in a guide is wrong, missing or hard to follow
 title: "[Docs] "
 labels: ["documentation"]
 body:
   - type: dropdown
     id: doc-type
     attributes:
-      label: Documentation type
+      label: Which guide?
       options:
-        - User guide → simple-docs
-        - Developer docs → Lockbox/developer-docs/
-        - Cross-product → dev-docs repo
+        - Using the Lockbox (docs.researchanddesire.com)
+        - Building a Lockbox (ohai.researchanddesire.com)
+        - Building or changing the firmware (this repository)
+        - Something else
     validations:
       required: true
   - type: textarea
     id: description
     attributes:
       label: What should change?
+      description: A link to the page helps.
     validations:
       required: true

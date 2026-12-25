@@ -3,11 +3,71 @@
 What changed in the Chastity Lockbox firmware, written for the person using the box. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), newest version first.
 
 - Each entry is a firmware version built from the `main` branch of this repository. The date is the day the version was built.
+- **Unreleased** lists what the next version brings.
 - Versions are rolled out through the [R+D dashboard](https://dashboard.researchanddesire.com), which offers your Lockbox the newest version available to it, so a version listed here may reach your box some days later, or not at all if a newer one replaces it first.
 - Version numbers missing from the list were never built from `main`.
 - Changes to the hardware files, assembly guide and build tooling are not listed here; see the [commit history](https://github.com/researchanddesire/lkbx/commits/main).
 
 For help using the Lockbox, see the [user guide](https://docs.researchanddesire.com/lockbox/).
+
+## Unreleased
+
+### Added
+
+- **Build your own firmware.** One command builds the firmware from this repository and puts it on your own Lockbox. The start page then says "Community build", and it stays on the box until you choose Settings > Update Device. See [Build your own firmware](developer-docs/docs/build-your-own.md).
+
+### Changed
+
+- The small icons in the menus and the status bar are now the ones the dashboard uses, from the open [Lucide](https://lucide.dev) set. They look much the same as before.
+- The dial of the Lock Timer page has new steps, each longer than the one before, up to 1000 years. One step below 1 minute used to be 119 seconds, and 28 and 29 days came before 4 weeks. When you turn back at the shortest or the longest time, the page follows at once.
+- The box also knows the newer certificates that its connection to the dashboard will use one day, so it stays online when today's is retired.
+
+### Fixed
+
+- A local timer could end decades too late when the box lost all power while the timer ran. It now keeps its end.
+- The box stayed shut when it was unlocked from the dashboard while a break page, Wi-Fi Settings or the result of an update was on the screen. It opened only at its next restart.
+- Locking could fail with E-LOCK-1 when you accepted a lock right after the dashboard had offered it.
+- The box could open again and stay on the New Lock Session page when you accepted a lock in the moment that page appeared.
+- Calibrate on an error page could turn a working box round, if its motor is wired the other way or its board is v1.0. After it, the box could not lock, or its right button did nothing. If yours shows E-LOCK-1 since then, choose Calibrate once more with this version.
+- A lock you start on the box follows its own rules only: its time is shown, nobody holds it, and it opens at its own end.
+- A break from the dashboard also opens the box from Wi-Fi Settings and from the E-LOCK-2 page. A break ends by itself only when its own time is up.
+- A start goes on without an update that could not be installed, and the next start tries again. After every start the box is back in its lock, or on the home page with the paddle open.
+- The spinner no longer covers part of the text on the Updating and Calibrating Motor pages.
+- The box could restart by itself while it locked or unlocked, most likely with an app connected over Bluetooth.
+- After a Bluetooth connection that broke while it was being set up, no app could find the box until it was restarted.
+
+## 2.0.2 - 2026-12-22
+
+### Added
+
+- **Bluetooth pairing with a code.** A phone or computer pairs by typing the six-digit code the box shows: Settings > Bluetooth Pairing, or the welcome page during first setup. Settings > Forget Bluetooth removes every paired phone and computer.
+- **Lock history.** The box keeps a log of when it was locked, unlocked, on a break or opened by emergency unlock. A paired phone or computer can read it over Bluetooth.
+
+### Changed
+
+- **Faster menus and buttons.** The menus follow the dial smoothly, a press is answered at once, and the home menu appears about seven seconds sooner after a start.
+- With a hidden timer that the dashboard controls, the box no longer shows when the time is up. The lock menu offers Unlock at any time, and the box opens once the time is up and the dashboard allows it.
+- At the end of a dashboard session's timer, the box asks the dashboard before it unlocks. Without an answer it opens at the end time it knows.
+- Menus and button hints are easier to read, the Lock Timer page has a title, and long names and texts fit on the screen.
+- The hints on the setup error pages say what each button does.
+- Take A Break is no longer in the lock menu of a session without breaks.
+- When Chaster cannot be reached, the box says so instead of pointing to your Wi-Fi.
+
+### Fixed
+
+- A restart, waking from sleep or a reconnect could open the box while a session was still locked, or open it again for a break you had already taken.
+- When the paddle did not open at the end of a session, the box treated the session as finished. The session now stays locked until the box has opened, and Retry on E-LOCK-2 tries again.
+- An unlock or a new lock from the dashboard no longer ends the 24-hour lockout after an emergency unlock. The lockout page shows the time that is left.
+- On battery, a sleeping box wakes itself before a break ends, so that the break ends on time.
+- Emergency Unlock stays in the lock menu of a local lock after you decline a lock from the dashboard.
+- Settings > Update Device says when a check has failed, and why, instead of "You're up to date!".
+- The box keeps more memory free, so Wi-Fi setup, update checks and the connection to the dashboard start reliably.
+
+### Security
+
+- An update over Wi-Fi is installed only when it is signed by R+D for that box. The box takes no updates over Bluetooth.
+- The box takes no lock or unlock commands over Bluetooth, and its Wi-Fi settings cannot be changed over Bluetooth during a session.
+- The clock is set only from the dashboard's own time.
 
 ## 2.0.1 - 2026-11-20
 

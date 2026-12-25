@@ -375,7 +375,8 @@ def compose(root: Path, action: str, backend: str | None = None) -> None:
         raise RuntimeError("Local fixtures are not configured; run configure first")
     executable = shutil.which("docker")
     if not executable:
-        raise RuntimeError("Docker with Compose is required to run local fixtures")
+        raise RuntimeError("Docker with Compose is required to run local fixtures. A development build talks to nothing else; "
+                           "to flash firmware for your own Lockbox, use: pio run -e community -t upload")
     base = [executable, "compose", "--project-name", "lkbx-local-" + __import__("hashlib").sha256(str(root).encode()).hexdigest()[:10],
             "--env-file", str(config), "-f", str(root / "compose.yaml")]
     every = ["--profile", "fixture", "--profile", "rad-app"]

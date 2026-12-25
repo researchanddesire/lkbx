@@ -1,7 +1,7 @@
 site_name: Lockbox Developer Docs
 site_url: https://dev.researchanddesire.com/lkbx/
-repo_url: https://github.com/researchanddesire/Open-Source-Chastity-Lockbox_LKBX
-repo_name: Open-Source-Chastity-Lockbox_LKBX
+repo_url: https://github.com/researchanddesire/lkbx
+repo_name: lkbx
 
 theme:
   name: material
@@ -12,6 +12,7 @@ theme:
 
 nav:
   - Overview: index.md
+  - Build your own firmware: build-your-own.md
   - Architecture: architecture.md
   - Testing: testing.md
   - Hardware:

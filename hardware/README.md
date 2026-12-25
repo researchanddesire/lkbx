@@ -1,20 +1,19 @@
-# Lockbox Hardware
+# Lockbox hardware
 
-This directory contains the Lockbox open hardware files.
+Everything needed to build a Lockbox, and the sources to change it.
 
-## Contents
+| | |
+| --- | --- |
+| [`bom.csv`](bom.csv) | The parts list: printed parts, circuit board, bought parts, accessories and packaging |
+| [`cad/`](cad/) | The printed parts and the assembly as STEP files, and variants as FreeCAD projects |
+| [`pcb/`](pcb/) | The circuit board as a KiCad project, and the files to order it, revision v1.4 |
+| [`cables/`](cables/) | Cable harnesses |
 
-- `bom.csv` - top-level Lockbox assembly BOM with 3D-printed parts, PCB
-  sourcing, off-board hardware, accessories, packaging, source links, and
-  supplier details.
-- `pcb/` - KiCad PCB source, schematic sheets, board layout, local symbols and
-  footprints, component STEP models, datasheets, and production fabrication
-  exports through PCB revision `v1.4`.
-- `cad/` - mechanical enclosure CAD landing zone.
-
-See `hardware/pcb/README.md` for PCB design notes and revision history.
+Put it together with the [assembly guide](https://ohai.researchanddesire.com/lockbox), then
+[flash the firmware](../README.md#build-your-own).
 
 ## License
 
 Hardware designs in this directory are licensed under CERN-OHL-S v2. See
-`LICENSES/CERN-OHL-S-2.0.txt` from the repository root.
+[`LICENSES/CERN-OHL-S-2.0.txt`](../LICENSES/CERN-OHL-S-2.0.txt). Models, footprints and data
+sheets of bought parts belong to others; [LICENSE](../LICENSE) lists them.
