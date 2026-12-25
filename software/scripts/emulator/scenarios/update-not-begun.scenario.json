@@ -2,7 +2,7 @@
   "schema": "rad-scenario/1",
   "id": "update-not-begun",
   "name": "A locked box cannot begin its update at a start",
-  "description": "The next start of a box that lost its power while locked (locked-box), with an update on offer. The attempt cannot be noted, so nothing is installed. The start then has to go on from the Updating page as it does when no update is due: back to the locked page with the paddle closed, and not to the page that says the box could not check. A start that ends there has not signed in and has not read its session.",
+  "description": "The next start of a box that lost its power while locked (locked-box), with an update on offer. The attempt cannot be noted, so nothing is installed. The start then has to go on from the Updating page as it does when no update is due: back to the locked page with the paddle closed, and not to the page that says the box could not check.",
   "boot": {"after": "locked-box"},
   "world": {"paddle": "locked", "update": "not begun"},
   "milestones": [
