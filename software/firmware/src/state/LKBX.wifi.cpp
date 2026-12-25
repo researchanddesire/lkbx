@@ -14,6 +14,7 @@
 #include "services/rad_ble.h"
 #include "services/wm.h"
 #include "utils/dashboard.hpp"
+#include "utils/localLock.h"
 #include "utils/PairingPromptPoll.h"
 namespace {
 
@@ -418,6 +419,11 @@ void LKBX::syncLockStateOnBootTask(void *pvParameters) {
             preferences.getBool(Keys::Base::isLocalPlay, false),
             preferences.getBool(Keys::Base::isLocked, false));
         preferences.end();
+        if (keepsLocalSession) {
+            preferences.begin(Keys::session, false);
+            dropSessionRules(preferences);
+            preferences.end();
+        }
         xSemaphoreGive(preferencesMutex);
         stateKnown = true;
     }
