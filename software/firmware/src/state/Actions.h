@@ -12,6 +12,7 @@
 #include "motor/Motor.h"
 #include "services/display.h"
 #include "services/mqtt.h"
+#include "services/ownerSession.h"
 #include "services/rad_ble.h"
 #include "services/settings.h"
 #include "services/wm.h"
@@ -23,6 +24,7 @@
 auto setLocalPlay = []() {
     ESP_LOGD(ACTIONS_TAG, "Setting local play");
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+        ownerSession::dropEndedLocked();
         preferences.begin(Keys::base, false);
         preferences.putBool(Keys::Base::isLocalPlay, true);
         preferences.end();
@@ -106,6 +108,7 @@ auto switchToLock = []() {
 // The guard commits acceptance before any motor action. An invalid clock or
 // missing duration must never produce a zero-length or overflowing timer.
 auto acceptOfferedLockSession = []() {
+    if (ownerSession::holds()) return ownerSession::accept();
     struct timeval tv{};
     lockboxGetTimeOfDay(&tv, nullptr);
     const uint64_t now = uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
@@ -188,6 +191,7 @@ inline bool acceptExpiredTimer(bool localOnly) {
 // Motor::unlock does, because the paddle is open and that must be on record.
 inline void finishNaturalUnlock() {
     if (xSemaphoreTake(preferencesMutex, portMAX_DELAY) != pdTRUE) return;
+    ownerSession::endLocked(ownerSession::End::TIMER);
     preferences.begin(Keys::base, false);
     const bool locked = preferences.getBool(Keys::Base::isLocked, false);
     if (locked) preferences.putBool(Keys::Base::isLocked, false);

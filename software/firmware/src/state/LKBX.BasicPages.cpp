@@ -12,6 +12,7 @@
 #include "BleControlPolicy.h"
 #include "constants/menuPalette.h"
 #include "qrcode.h"
+#include "services/ownerSession.h"
 #include "services/rad_ble.h"
 #include "structs/Action.h"
 #include "ui/Animation.h"
@@ -19,6 +20,7 @@
 #include "ui/breakEndText.h"
 #include "ui/hintOutlines.h"
 #include "ui/offerText.h"
+#include "ui/ownerText.h"
 #include "ui/setupHints.h"
 #include "ui/loadingPage.h"
 #include "ui/loadingSpinner.h"
@@ -97,8 +99,9 @@ void loadingSpinnerTask(void* pvParameters) {
 }  // namespace
 
 // A glyph of the description font (FreeSans 9 pt) for the text-fitting
-// helpers (ui/offerText.h, ui/breakEndText.h), or nullptr for a character the
-// font lacks, which Adafruit_GFX neither draws nor advances over.
+// helpers (ui/offerText.h, ui/breakEndText.h, ui/ownerText.h), or nullptr for
+// a character the font lacks, which Adafruit_GFX neither draws nor advances
+// over.
 static const GFXglyph* freeSans9Glyph(char c) {
     const GFXfont& font = FreeSans9pt7b;
     const auto u = static_cast<uint8_t>(c);
@@ -344,18 +347,48 @@ void LKBX::drawBreakEndRequest(const String& requestedBy) {
 void LKBX::drawAcceptLock() {
     String name;
     String requestedBy;
-    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
+    String app;
+    bool byOwner = false;
+    uint64_t duration = 0;
+    bool timeShown = true;
+    bool emergencyUnlock = true;
+    // However long it takes: the wearer decides on what this page says.
+    if (xSemaphoreTake(preferencesMutex, portMAX_DELAY) == pdTRUE) {
         preferences.begin(Keys::session);
-        name = preferences.getString(Keys::Session::lockName, "");
-        requestedBy = preferences.getString(Keys::Session::requestedBy, "");
+        name = preferences.getStoredString(Keys::Session::lockName);
+        requestedBy = preferences.getStoredString(Keys::Session::requestedBy);
+        if (lockbox::security::kOwnerControlEnabled &&
+            preferences.isKey(Keys::Session::ownerApp)) {
+            byOwner = true;
+            app = preferences.getStoredString(Keys::Session::ownerApp);
+            duration = preferences.getULong64(Keys::Session::duration, 0);
+            timeShown = preferences.getBool(Keys::Session::isTimeDisp, true);
+            emergencyUnlock = preferences.getBool(Keys::Session::isEUnlock,
+                                                  true);
+        }
         preferences.end();
         xSemaphoreGive(preferencesMutex);
+    }
+    if (byOwner) {
+        // From the box's owner (services/ownerSession.h). It can switch
+        // emergency unlock off, so nobody accepts it before this page is on
+        // the screen (checkOfferedLock tries again).
+        const bool shown = drawNotice(
+            Str::Screen::ACCEPT_LOCK_TITLE,
+            ownerText::offering(freeSans9Glyph, app.c_str(),
+                                requestedBy.c_str(), name.c_str(), duration,
+                                timeShown, emergencyUnlock)
+                .c_str(),
+            {Str::Action::ACCEPT}, {Str::Action::DECLINE});
+        offerShownMs = offerShownAt(shown, millis());
+        return;
     }
     const std::string description =
         offerText::describe(freeSans9Glyph, requestedBy.c_str(), name.c_str());
     drawQRCode(Str::Screen::ACCEPT_LOCK_TITLE, description.c_str(),
                Str::Url::DOCS_QUICK_START, Str::Label::INFO,
                {Str::Action::ACCEPT}, {Str::Action::DECLINE});
+    offerShownMs = offerShownAt(true, millis());
 }
 
 void LKBX::drawVoteQR() {
@@ -505,10 +538,10 @@ bool LKBX::paintLockedPage(bool repaint) {
 // A plain page: a heading, a few lines and its buttons. The Chaster questions
 // and the timer page's notice use it. It has no QR code, so the whole width is
 // left for the text, and it is drawn here and now, without a task.
-void LKBX::drawNotice(const char* title, const String& body,
+bool LKBX::drawNotice(const char* title, const String& body,
                       const Action& right, const Action& left) {
     DisplayFrame frame(frameDiag::Part::PAGE);
-    if (!frame) return;
+    if (!frame) return false;
     clearScreen(display);
     const int top = drawHeading(display, title);
     display.setFont(&FreeSans9pt7b);
@@ -516,6 +549,7 @@ void LKBX::drawNotice(const char* title, const String& body,
     wrapText(display, body.c_str(), Display::Padding::P2, top + 14,
              Display::WIDTH - Display::Padding::P4);
     drawButtons(display, right, left);
+    return true;
 }
 
 // The Lock Timer page (home > Lock) around its dial: the title, and the hints
@@ -692,8 +726,15 @@ void LKBX::drawLoadingScreen(const String& title, const String& description) {
 // 1 KB of internal RAM each).
 
 using lockbox::security::kBlePairingRequired;
+using lockbox::security::kOwnerControlEnabled;
 
 namespace {
+
+// A text that names the app that controls the box, or asks to, with the name
+// cut to fit the page.
+String namingApp(const char* before, const char* app, const char* after) {
+    return ownerText::naming(freeSans9Glyph, before, app, after).c_str();
+}
 
 // Only a press of the box's own buttons opens the Settings window. In a
 // development build a Bluetooth client can send the same button events
@@ -713,6 +754,29 @@ void dropPendingChange() {
 
 }  // namespace
 
+// More time comes from whoever started the lock: the dashboard, or the app
+// that controls the box, which the dashboard knows nothing of.
+void LKBX::drawAddTime() {
+    if (kOwnerControlEnabled) {
+        String app;
+        if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            app = ownerSession::reportLocked().inUseBy;
+            xSemaphoreGive(preferencesMutex);
+        }
+        if (!app.isEmpty()) {
+            drawNotice(Str::Screen::ADD_TIME_TITLE,
+                       namingApp(Str::Screen::OWNER_ADD_TIME_BEFORE,
+                                 app.c_str(),
+                                 Str::Screen::OWNER_ADD_TIME_AFTER),
+                       Action{.visible = false}, backAction);
+            return;
+        }
+    }
+    drawQRCode(Str::Screen::ADD_TIME_TITLE, Str::Screen::ADD_TIME_DESC,
+               String(RAD_SERVER) + "/app", "Dashboard",
+               Action{.visible = false}, backAction);
+}
+
 void LKBX::serviceBlePairing() {
     if (!kBlePairingRequired) return;
     // The window first, then the page: a page opens its window after the
@@ -720,8 +784,12 @@ void LKBX::serviceBlePairing() {
     // that page's.
     const bool windowOpen = radBleServer.pairingWindowOpen();
     const bool onWelcomePage = sm->is("init.preflight.welcome"_s);
-    if (blePairing::closesStrayWindow(
-            windowOpen, onWelcomePage || sm->is("blePairing"_s))) {
+    if (blePairing::closesStrayWindow(windowOpen,
+                                      onWelcomePage ||
+#if LKBX_OWNER
+                                          sm->is("lockMenu.pairing"_s) ||
+#endif
+                                          sm->is("blePairing"_s))) {
         radBleServer.closePairingWindow();
         dropPendingChange();
         return;
@@ -765,6 +833,10 @@ bool LKBX::blePairingCanRetry() const {
 }
 
 void LKBX::forgetBlePairings() {
+    if (kOwnerControlEnabled && removesOwner) {
+        bleForgetOk = boxOwner::remove();
+        return;
+    }
     bleForgetOk = radBleServer.forgetAllPairings();
     // A phone or computer still connected keeps its encrypted link until it
     // disconnects: end it, so nothing stays paired after this page.
@@ -832,12 +904,38 @@ void LKBX::drawWelcomePage() {
                {Str::Action::NEXT}, {Str::Action::DONT_SHOW_AGAIN});
 }
 
+// Forget Bluetooth and Remove Owner have the two pages below in common: each
+// asks first, then says what came of it.
+#if LKBX_OWNER
+bool LKBX::choseForget() {
+    const int chosen = normalizeOption(encoder.readEncoder(), menuSize);
+    const MenuItemE item = activeMenu[chosen].id;
+    removesOwner = item == MenuItemE::REMOVE_OWNER;
+    return removesOwner || item == MenuItemE::FORGET_BLUETOOTH;
+}
+#endif
+
 void LKBX::drawBleForgetConfirm() {
+    if (kOwnerControlEnabled && removesOwner) {
+        drawNotice(Str::Screen::OWNER_REMOVE_TITLE,
+                   namingApp("", boxOwner::storedName().c_str(),
+                             Str::Screen::OWNER_REMOVE_AFTER),
+                   {Str::Action::REMOVE}, backAction);
+        return;
+    }
     drawNotice(Str::Screen::BLE_FORGET_TITLE, Str::Screen::BLE_FORGET_DESC,
                {Str::Action::FORGET}, backAction);
 }
 
 void LKBX::drawBleForgotten() {
+    if (kOwnerControlEnabled && removesOwner) {
+        drawNotice(bleForgetOk ? Str::Screen::OWNER_REMOVED_TITLE
+                               : Str::Screen::OWNER_REMOVE_FAILED_TITLE,
+                   bleForgetOk ? Str::Screen::OWNER_REMOVED_DESC
+                               : Str::Screen::OWNER_REMOVE_FAILED_DESC,
+                   {Str::Action::DONE}, backAction);
+        return;
+    }
     if (bleForgetOk) {
         drawNotice(Str::Screen::BLE_FORGOTTEN_TITLE,
                    Str::Screen::BLE_FORGOTTEN_DESC, {Str::Action::DONE},
@@ -848,3 +946,83 @@ void LKBX::drawBleForgotten() {
                Str::Screen::BLE_FORGET_FAILED_DESC, {Str::Action::DONE},
                backAction);
 }
+
+#if LKBX_OWNER
+
+// The page of an app that asks to control the box (services/owner.h; not in
+// staging and production builds yet, BleControlPolicy.h).
+//
+// The question comes up over the home menu, Settings or Bluetooth Pairing,
+// and only a press of the box's own button says yes. The page then waits for
+// the app to confirm its key, and says how that ended (utils/ownerPage.h).
+// Requests and phones that leave change the question on other tasks; the
+// delay task takes each change and sends the page a BlePairingChanged, so the
+// drawing runs there (OwnerTransitions.inc).
+
+void LKBX::serviceOwner() {
+    const bool changed =
+        sm->is("ownerClaim"_s)
+            ? ownerScreen.isOutOfDate(boxOwner::question().revision)
+            : boxOwner::asks() &&
+                  (sm->is("home.idle"_s) || sm->is("home.settings"_s) ||
+                   sm->is("blePairing"_s));
+    if (changed) sm->process_event(BlePairingChanged{});
+}
+
+ownerPage::Page LKBX::nextOwnerPage(const boxOwner::Question& question) const {
+    return ownerPage::next(ownerScreen.page(), question.state,
+                           boxOwner::exists());
+}
+
+void LKBX::openOwnerPage() {
+    ownerScreen.open();
+    drawOwnerPage();
+}
+
+void LKBX::drawOwnerPage() {
+    const boxOwner::Question question = boxOwner::question();
+    const ownerPage::Page page = nextOwnerPage(question);
+    bool drawn = false;
+    switch (page) {
+        case ownerPage::Page::CLOSED:
+            return;  // the delay task's next pass leaves the page
+        case ownerPage::Page::ASKING:
+            drawn = drawNotice(Str::Screen::OWNER_ASK_TITLE,
+                               namingApp(Str::Screen::OWNER_ASK_BEFORE,
+                                         question.app,
+                                         Str::Screen::OWNER_ASK_AFTER),
+                               {Str::Action::ALLOW}, {Str::Action::REFUSE});
+            break;
+        case ownerPage::Page::WAITING:
+            drawn = drawNotice(Str::Screen::OWNER_WAITING_TITLE,
+                               namingApp(Str::Screen::OWNER_WAITING_BEFORE,
+                                         question.app,
+                                         Str::Screen::OWNER_WAITING_AFTER),
+                               Action{.visible = false},
+                               {Str::Action::CANCEL});
+            break;
+        case ownerPage::Page::DONE:
+            drawn = drawNotice(
+                Str::Screen::OWNER_DONE_TITLE,
+                namingApp("", question.app, Str::Screen::OWNER_DONE_AFTER),
+                {Str::Action::DONE}, backAction);
+            break;
+        case ownerPage::Page::FAILED:
+            drawn = drawNotice(
+                Str::Screen::OWNER_FAILED_TITLE,
+                namingApp("", question.app, Str::Screen::OWNER_FAILED_AFTER),
+                {Str::Action::DONE}, backAction);
+            break;
+    }
+    // A busy display: the delay task's next pass tries again.
+    if (!drawn) return;
+    ownerScreen.drew(page, question.revision);
+    if (page == ownerPage::Page::ASKING)
+        boxOwner::questionShown(question.revision);
+}
+
+void LKBX::allowOwner() {
+    if (pressedOnTheBox() && boxOwner::allow()) drawOwnerPage();
+}
+
+#endif  // LKBX_OWNER

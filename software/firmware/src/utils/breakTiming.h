@@ -7,11 +7,15 @@
 // can be unit-tested natively (no hardware). See test/test_break.
 
 // Wait one regularity period from lock start before the first break, then
-// from the end of the most recent break. Clamp elapsed cooldowns for display.
+// from the end of the most recent break. `breakFrom` stands in for a break from
+// before the box lost its clock: the wait is over then
+// (utils/ownerSession.h). Clamp elapsed cooldowns for display.
 inline uint64_t breakCooldownRemaining(uint64_t breakLast, uint64_t lockStart,
-                                       uint64_t breakReg, uint64_t now) {
-    const uint64_t anchor = breakLast > 0 ? breakLast : lockStart;
-    const uint64_t availableAt = anchor + breakReg;
+                                       uint64_t breakReg, uint64_t now,
+                                       uint64_t breakFrom = 0) {
+    const uint64_t availableAt = breakLast > 0   ? breakLast + breakReg
+                                 : breakFrom > 0 ? breakFrom
+                                                 : lockStart + breakReg;
     return now < availableAt ? availableAt - now : 0;
 }
 
@@ -132,10 +136,12 @@ inline constexpr bool kBreakAllowedWhenUnset = false;
 inline BreakPreflight evaluateBreakPreflight(bool isBreak, bool keyholderOnly,
                                              uint64_t breakLast,
                                              uint64_t lockStart,
-                                             uint64_t breakReg, uint64_t now) {
+                                             uint64_t breakReg, uint64_t now,
+                                             uint64_t breakFrom = 0) {
     if (!isBreak) return BreakPreflight::NOT_ENABLED;
     if (keyholderOnly) return BreakPreflight::KEYHOLDER_ONLY;
-    if (breakCooldownRemaining(breakLast, lockStart, breakReg, now) > 0) {
+    if (breakCooldownRemaining(breakLast, lockStart, breakReg, now,
+                               breakFrom) > 0) {
         return BreakPreflight::TOO_SOON;
     }
     return BreakPreflight::ALLOWED;

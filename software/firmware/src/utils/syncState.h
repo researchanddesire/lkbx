@@ -15,6 +15,7 @@
 #include "constants/strings.h"
 #include "services/deviceIdentity.h"
 #include "services/magnetics.h"
+#include "services/ownerSession.h"
 #include "services/settings.h"
 #include "services/wm.h"
 #include "state/Guard.h"
@@ -29,6 +30,23 @@
 #include "utils/syncEffect.h"
 #include "utils/getEfuseMac.h"
 #include "utils/voteLink.h"
+
+// The dashboard does not know a session the box's owner started
+// (services/ownerSession.h). A report from a box that holds one, or has just
+// ended one, names no session of the dashboard's and carries none of the
+// owner's dates; it says which app uses the box instead. Only on builds with
+// owner control. The caller holds preferencesMutex with no namespace open.
+inline void reportOwnerSessionLocked(JsonDocument& doc) {
+    if (!lockbox::security::kOwnerControlEnabled) return;
+    const ownerSession::Report report = ownerSession::reportLocked();
+    doc[Str::Json::IN_USE_BY] = report.inUseBy;
+    if (!report.owners) return;
+    doc[Str::Json::SESSION_ID] = ownerSession::kNotTheDashboards;
+    doc.remove(Str::Json::BREAK_LAST);
+    doc.remove(Str::Json::BREAK_START);
+    doc.remove(Str::Json::LOCK_START);
+    doc.remove(Str::Json::LOCK_END);
+}
 
 static String createStateMessage(const String& state,
                                  bool includeState = true,
@@ -84,6 +102,7 @@ static String createStateMessage(const String& state,
         if (lockStart != 0) doc[Str::Json::LOCK_START] = lockStart;
         if (lockEnd != 0) doc[Str::Json::LOCK_END] = lockEnd;
         preferences.end();
+        reportOwnerSessionLocked(doc);
         xSemaphoreGive(preferencesMutex);
     }
 
@@ -147,6 +166,7 @@ static String createActivityLogMessage(const String& state,
         preferences.begin(Keys::session);
         doc[Str::Json::SESSION_ID] = preferences.getString(Keys::Session::sessionId, "");
         preferences.end();
+        reportOwnerSessionLocked(doc);
         xSemaphoreGive(preferencesMutex);
     }
 
@@ -319,23 +339,31 @@ inline FreezeState readStoredFreezeLocked() {
     return stored;
 }
 
+// Ends the stored session. FAILED when the settings were not to be had: then
+// nothing has ended, and nobody has looked whose session it is.
 static SyncResult clearState() {
-    // clear settings
-    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-        preferences.begin(Keys::session, false);
-        preferences.clear();
-        preferences.end();
-
-        preferences.begin(Keys::base, false);
-        preferences.putBool(Keys::Base::isLocked, false);
-        preferences.putBool(Keys::Base::isLockTimer, false);
-        // No lock is stored, so none is held (utils/heldLock.h).
-        if (preferences.getBool(Keys::Base::lockHeld, false)) {
-            preferences.putBool(Keys::Base::lockHeld, false);
-        }
-        preferences.end();
-        xSemaphoreGive(preferencesMutex);
+    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE) {
+        ESP_LOGE(SYNC_STATE_TAG, "Failed to acquire preferencesMutex in clearState");
+        return SyncResult::FAILED;
     }
+    if (ownerSession::storedLocked()) {
+        // Not the dashboard's to end.
+        xSemaphoreGive(preferencesMutex);
+        return SyncResult::NO_CHANGE;
+    }
+    preferences.begin(Keys::session, false);
+    preferences.clear();
+    preferences.end();
+
+    preferences.begin(Keys::base, false);
+    preferences.putBool(Keys::Base::isLocked, false);
+    preferences.putBool(Keys::Base::isLockTimer, false);
+    // No lock is stored, so none is held (utils/heldLock.h).
+    if (preferences.getBool(Keys::Base::lockHeld, false)) {
+        preferences.putBool(Keys::Base::lockHeld, false);
+    }
+    preferences.end();
+    xSemaphoreGive(preferencesMutex);
     ESP_LOGD(SYNC_STATE_TAG, "Cleared settings");
     return SyncResult::UNLOCKED;
 }
@@ -356,6 +384,13 @@ static SyncResult saveState(SyncMessage lockSession,
     // the box again at the next boot. Nothing is stored and nothing moves;
     // the report is sent again.
     if (refusesEmergencyEndedSessionLocked(lockSession.sessionId)) {
+        xSemaphoreGive(preferencesMutex);
+        return SyncResult::NO_CHANGE;
+    }
+    // The first session wins: while the box holds one of its owner's, or
+    // shows its offer, the dashboard's is not taken up. Nor for the moment
+    // until what is left of it has gone; the box asks again then.
+    if (ownerSession::storedLocked()) {
         xSemaphoreGive(preferencesMutex);
         return SyncResult::NO_CHANGE;
     }
@@ -586,6 +621,11 @@ static SyncResult saveState(SyncMessage lockSession,
 // alone cannot preserve a decline through offline sleep or reboot.
 static String declineOfferedLockSession() {
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE) return "";
+    if (ownerSession::endLocked(ownerSession::End::DECLINED)) {
+        // The offer of the box's owner, who reads the answer over Bluetooth.
+        xSemaphoreGive(preferencesMutex);
+        return "";
+    }
     preferences.begin(Keys::session, false);
     const String id = preferences.getString(Keys::Session::sessionId, "");
     const bool pending = preferences.getString(Keys::Session::lockState, "") == Str::Protocol::PENDING;
@@ -655,6 +695,11 @@ static SyncResult applySessionResponse(int httpResponseCode,
         return SyncResult::FAILED;
     }
 
+    // While the box holds a session of its owner's, whatever the dashboard has
+    // for it waits. It is asked again when that session is over
+    // (LKBX::checkOfferedLock).
+    if (ownerSession::holds()) return SyncResult::NO_CHANGE;
+
     auto lockSession = data[Str::Json::DATA];
     bool shouldClear = data[Str::Json::CLEAR].as<bool>();
 
@@ -667,7 +712,7 @@ static SyncResult applySessionResponse(int httpResponseCode,
         const bool lockoutStays = emergencyLockoutOutlastsClear(recordRead);
         if (!recordRead) return SyncResult::FAILED;
         const SyncResult result = clearState();
-        if (outcome) {
+        if (outcome && result == SyncResult::UNLOCKED) {
             outcome->effect =
                 lockoutStays ? SyncEffect::NONE : SyncEffect::MOTOR_UNLOCK;
         }
@@ -758,6 +803,8 @@ inline SyncResult syncState(SyncOutcome* outcome = nullptr) {
         preferences.begin(Keys::base);
         isLocalPlay = preferences.getBool(Keys::Base::isLocalPlay, false);
         preferences.end();
+        // Nor is a session of the box's owner the dashboard's.
+        isLocalPlay = isLocalPlay || ownerSession::holdsLocked();
         xSemaphoreGive(preferencesMutex);
     }
 

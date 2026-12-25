@@ -16,6 +16,7 @@
 #include "lastInteraction.h"
 #include "magnetics.h"
 #include "nimble.h"
+#include "owner.h"
 #include "radHil.h"
 #include "services/helpers/initMQTT.h"
 #include "settings.h"
@@ -67,6 +68,11 @@ void initPowerDetect() {
 }
 
 void initServices() {
+    // Before Bluetooth answers anyone: a box that did not know its owner yet
+    // would take unsigned requests.
+    if (lockbox::security::kOwnerControlEnabled) boxOwner::load();
+    // Before anything can set the clock.
+    ownerSession::checkAtStart();
     initNimble(lkbx);
 
     initWM();

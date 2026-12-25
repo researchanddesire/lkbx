@@ -43,6 +43,29 @@ void test_zero_regularity_allows_first_break_immediately(void) {
         breakCooldownRemaining(0, 1700000000000, 0, 1700000000000));
 }
 
+// A box that lost its clock no longer knows when the last break ended. It
+// knows when the wait is over, and goes by that until the next break.
+void test_a_wait_from_before_a_lost_clock_ends_when_it_was_to_end(void) {
+    const uint64_t now = 90000;
+    const uint64_t regularity = 2 * 60 * 60 * 1000;
+    const uint64_t over = now + 30 * 60 * 1000;
+    TEST_ASSERT_EQUAL_UINT64(30 * 60 * 1000,
+        breakCooldownRemaining(0, now, regularity, now, over));
+    TEST_ASSERT_EQUAL_UINT64(1,
+        breakCooldownRemaining(0, now, regularity, over - 1, over));
+    TEST_ASSERT_EQUAL_UINT64(0,
+        breakCooldownRemaining(0, now, regularity, over, over));
+    TEST_ASSERT_EQUAL(BreakPreflight::TOO_SOON,
+        evaluateBreakPreflight(true, false, 0, now, regularity, over - 1,
+                               over));
+    TEST_ASSERT_EQUAL(BreakPreflight::ALLOWED,
+        evaluateBreakPreflight(true, false, 0, now, regularity, over, over));
+    // The next break starts an ordinary wait again.
+    const uint64_t endedAt = over + 1000;
+    TEST_ASSERT_EQUAL_UINT64(regularity,
+        breakCooldownRemaining(endedAt, now, regularity, endedAt, over));
+}
+
 // --- shouldResumeBreak ------------------------------------------------------
 
 void test_resume_when_active_with_start(void) {
@@ -258,6 +281,7 @@ int runUnityTests(void) {
     RUN_TEST(test_first_break_waits_one_regularity_period);
     RUN_TEST(test_next_break_waits_from_actual_break_end);
     RUN_TEST(test_zero_regularity_allows_first_break_immediately);
+    RUN_TEST(test_a_wait_from_before_a_lost_clock_ends_when_it_was_to_end);
     RUN_TEST(test_resume_when_active_with_start);
     RUN_TEST(test_no_resume_when_not_active);
     RUN_TEST(test_no_resume_when_no_start);

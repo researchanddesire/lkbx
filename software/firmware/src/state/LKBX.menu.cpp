@@ -195,12 +195,16 @@ void LKBX::drawEmergencyMenu() {
     const MenuList menu = lockedMenuFor(settings.emergencyUnlock, settings.breaks);
 
     // With a voting link the menu offers it right after Go Back, and a hidden
-    // timer the dashboard decides offers Unlock after that. The longest menu
-    // with both still fits (maxLockedMenuItems).
+    // timer the dashboard decides offers Unlock after that. A box with an
+    // owner offers Bluetooth Pairing after Wi-Fi Settings. The longest menu
+    // with all of them still fits (maxLockedMenuItems).
     const bool offersVote = settings.voteLink;
     const bool offersUnlock = lockMenuAsksToUnlock();
-    if ((!offersVote && !offersUnlock) ||
-        menu.size + int(offersVote) + int(offersUnlock) > maxLockedMenuItems) {
+    const bool offersPairing =
+        lockbox::security::kBlePairingRequired && boxOwner::exists();
+    const int extras =
+        int(offersVote) + int(offersUnlock) + int(offersPairing);
+    if (extras == 0 || menu.size + extras > maxLockedMenuItems) {
         showMenu(menu.items, menu.size);
         return;
     }
@@ -209,6 +213,8 @@ void LKBX::drawEmergencyMenu() {
     int size = 0;
     for (int i = 0; i < menu.size; i++) {
         lockedMenuWithExtras[size++] = menu.items[i];
+        if (offersPairing && menu.items[i].id == MenuItemE::WIFI_SETTINGS)
+            lockedMenuWithExtras[size++] = pairingMenuItem;
         if (menu.items[i].id != MenuItemE::BACK) continue;
         if (offersVote) lockedMenuWithExtras[size++] = voteMenuItem;
         if (offersUnlock) lockedMenuWithExtras[size++] = askUnlockMenuItem;

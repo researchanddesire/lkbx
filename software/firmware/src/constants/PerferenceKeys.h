@@ -13,6 +13,22 @@ namespace Keys {
     // The Bluetooth event log (services/eventLog, lib/LockboxEventLog): its
     // head under "head" and one u64 per event under "e00" to "e31".
     constexpr char events[] = "events";
+    // The app that owns the box (services/owner).
+    constexpr char owner[] = "owner";
+
+    namespace Owner {
+        // The owner key, 32 bytes. There is an owner while it is stored.
+        constexpr char key[] = "key";
+        // The app's name, as the wearer allowed it.
+        constexpr char name[] = "name";
+        // The owner's last session that ended, for owner.status: how it ended
+        // and its id in one text (services/ownerSession), so that the two
+        // always belong together.
+        constexpr char lastSession[] = "lastSession";
+        // The dashboard's session that had ended when the owner's offer took
+        // its place, until that one is over (utils/ownerSession.h, Aside).
+        constexpr char aside[] = "aside";
+    }
 
     namespace Identity {
         constexpr char secret[] = "secret";
@@ -103,6 +119,22 @@ namespace Keys {
         // Page where others vote on the session (Chaster's Share links page),
         // shown as a QR code from the lock menu. Empty when there is none.
         constexpr char voteUrl[] = "voteUrl";
+
+        // The name of the app that started this session as the box's owner
+        // (services/ownerSession). Every other session has no such key.
+        constexpr char ownerApp[] = "ownerApp";
+        // An owner's session goes on without the dashboard's time. After the
+        // box lost its clock: that it did, and the start and end from before
+        // (utils/ownerSession.h restartAfterClockLoss).
+        constexpr char clockLost[] = "clockLost";
+        constexpr char keptStart[] = "keptStart";
+        constexpr char keptEnd[] = "keptEnd";
+        // What such a box goes on with: the time left until the end when it
+        // last wrote that down, how much of the break it is on was used
+        // before, and when the next break is due.
+        constexpr char timeLeft[] = "timeLeft";
+        constexpr char breakUsed[] = "breakUsed";
+        constexpr char breakFrom[] = "breakFrom";
     }
 }
 

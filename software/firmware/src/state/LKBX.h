@@ -19,6 +19,7 @@
 #include "../services/wm.h"
 #include "services/deviceIdentity.h"
 #include "services/eventLog.h"
+#include "services/owner.h"
 #include "../utils/RecusiveMutex.h"
 #include "../utils/StateLogger.h"
 #include "../utils/clockCorrection.h"
@@ -49,6 +50,7 @@
 #include "utils/missingTask.h"
 #include "utils/naturalUnlock.h"
 #include "utils/normalizeOption.h"
+#include "utils/ownerPage.h"
 #include "utils/psram.h"
 #include "utils/savedTimerSleep.h"
 #include "utils/stateRead.h"
@@ -91,8 +93,9 @@ class LKBX {
     void startChasterAsk();
     void serviceChasterAsk();
     void answerChasterAsk(const AskAnswer &answer);
-    // A plain page: a heading, a few lines and its buttons.
-    void drawNotice(const char *title, const String &body, const Action &right,
+    // A plain page: a heading, a few lines and its buttons. Returns whether
+    // it drew.
+    bool drawNotice(const char *title, const String &body, const Action &right,
                     const Action &left);
     void drawAskAnswer();
     // The newest question: its number and what it asks (nextAskOrder). Only
@@ -148,12 +151,29 @@ class LKBX {
     void drawWelcomePage();
     void drawBlePairingCode(uint32_t code, const Action &right,
                             const Action &left);
+    // Remove Owner asks and answers on the pages of Forget Bluetooth. The
+    // guard into them notes which of the two was chosen.
+#if LKBX_OWNER
+    bool choseForget();
+#endif
+    bool removesOwner = false;
     void drawBleForgetConfirm();
     void drawBleForgotten();
     // Whether the welcome page itself (not a pairing code over it) is on
     // screen, so a window that closes and opens again does not redraw it.
     bool welcomePageShown = false;
     bool bleForgetOk = false;
+#if LKBX_OWNER
+    // An app that asks to control the box (LKBX.BasicPages.cpp,
+    // services/owner.h). Its question changes on rad-ble's task; the delay
+    // task brings the page up and tells it of each change.
+    void serviceOwner();
+    void openOwnerPage();
+    void drawOwnerPage();
+    ownerPage::Page nextOwnerPage(const boxOwner::Question &question) const;
+    void allowOwner();
+    ownerPage::Screen ownerScreen;
+#endif
     // A menu page must have its task too (LKBX.menu.cpp,
     // utils/missingTask.h).
     void restoreMenu();
@@ -169,10 +189,15 @@ class LKBX {
     std::mutex pairingPollStart;
     MissingTask pairingWatch;
     void checkOfferedLock();
+    // When the page of the offer made it onto the screen (drawAcceptLock,
+    // utils/offeredLock.h).
+    std::atomic<uint32_t> offerShownMs{0};
     void repeatDecisionReport(const char *state, const String &sessionId);
     uint32_t offerStartedMs = 0;
     String offerSessionId;
     uint32_t decisionPublishedMs = 0;
+    // When the box last held a session of its owner's.
+    uint32_t ownerHeldMs = 0;
     void startUpdate();
     static void updateCheckTask(void *pvParameters);
     void runUpdateCheck();
@@ -264,18 +289,15 @@ class LKBX {
 
             auto drawMenu = [](LKBX &o) { o.drawMenu(mainMenu, numMainMenu); };
             auto drawSettingsMenu = [](LKBX &o) {
-                o.drawMenu(settingsMenu, numSettingsMenu);
+                const MenuList menu = settingsMenuFor(boxOwner::exists());
+                o.drawMenu(menu.items, menu.size);
             };
             auto drawEmergencyMenu = [](LKBX &o) { o.drawEmergencyMenu(); };
             auto drawTimerConfig = [](LKBX &o) { o.drawTimerConfig(); };
             auto drawLockAnimation = [](LKBX &o) { o.drawLockAnimation(); };
             auto drawLockedActions = [](LKBX &o) { o.drawLockedActions(); };
             auto drawReadyToUnlock = [](LKBX &o) { o.drawReadyToUnlock(); };
-            auto drawAddTimeQR = [](LKBX &o) {
-                o.drawQRCode("Add time", "Scan to add time to this session on your dashboard.",
-                             String(RAD_SERVER) + "/app", "Dashboard",
-                             Action{.visible = false}, backAction);
-            };
+            auto drawAddTime = [](LKBX &o) { o.drawAddTime(); };
 
             auto sendMessage = [](const char *message) {
                 return [message](LKBX &o) { o.sendMessage(message); };
@@ -423,9 +445,29 @@ class LKBX {
             auto blePairingCanRetry = [](LKBX &o) { return o.blePairingCanRetry(); };
             auto drawBlePairing = [](LKBX &o) { o.drawBlePairingPage(); };
             auto drawWelcomeBlePairing = [](LKBX &o) { o.drawWelcomeBlePairing(); };
+#if LKBX_OWNER
+            auto choseForget = [](LKBX &o) { return o.choseForget(); };
+#else
+            auto choseForget = isOption(MenuItemE::FORGET_BLUETOOTH);
+#endif
             auto drawBleForgetConfirm = [](LKBX &o) { o.drawBleForgetConfirm(); };
             auto forgetBlePairings = [](LKBX &o) { o.forgetBlePairings(); };
             auto drawBleForgotten = [](LKBX &o) { o.drawBleForgotten(); };
+#if LKBX_OWNER
+            // An app that asks to control the box (OwnerTransitions.inc).
+            auto ownerAsks = [](LKBX &) { return boxOwner::asks(); };
+            auto ownerPageCloses = [](LKBX &o) {
+                return o.nextOwnerPage(boxOwner::question()) ==
+                       ownerPage::Page::CLOSED;
+            };
+            auto ownerPageIsOver = [](LKBX &o) {
+                return ownerPage::isOver(o.ownerScreen.page());
+            };
+            auto openOwnerPage = [](LKBX &o) { o.openOwnerPage(); };
+            auto drawOwnerPage = [](LKBX &o) { o.drawOwnerPage(); };
+            auto allowOwner = [](LKBX &o) { o.allowOwner(); };
+            auto refuseOwner = [](LKBX &) { boxOwner::refuse(); };
+#endif
 
             auto setOnboardingComplete = []() {
                 if (xSemaphoreTake(preferencesMutex,
@@ -497,6 +539,10 @@ class LKBX {
 
             auto drawAcceptLockQR = [](LKBX &o) {
                 o.drawAcceptLock();
+            };
+            auto acceptShownOffer = [](LKBX &o) {
+                return offerReadable(o.offerShownMs, millis()) &&
+                       acceptOfferedLockSession();
             };
             auto declineLockAction = [](LKBX &o) {
                 const String id = declineOfferedLockSession();
@@ -599,6 +645,8 @@ class LKBX {
             auto emergencyUnlockAction = [](LKBX &o) {
                 // Whose session this ends, read before the local flag goes.
                 const bool wasLocal = isLocalPlay();
+                const bool wasOwners =
+                    ownerSession::end(ownerSession::End::EMERGENCY);
                 clearLocalPlay();
                 o.motor.unlock();
 
@@ -606,9 +654,10 @@ class LKBX {
                                    portTICK_PERIOD_MS * 1000) == pdTRUE) {
                     // The dashboard's session this ends, kept so that it is
                     // never taken up again (utils/emergencyRecord.h). A local
-                    // session is not the dashboard's: none is recorded.
+                    // session is not the dashboard's, nor is one the box's
+                    // owner started: none is recorded.
                     String endedSession;
-                    if (!wasLocal) {
+                    if (!wasLocal && !wasOwners) {
                         preferences.begin(Keys::session);
                         if (preferences.isKey(Keys::Session::sessionId)) {
                             endedSession = preferences.getString(
@@ -901,7 +950,7 @@ class LKBX {
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::PAIRING)) && isOffline] = "pairing.wifi"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::ENROL_IN_ALPHA))] = "enrolInAlpha"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::BLUETOOTH_PAIRING))] = "blePairing"_s,
-                "home.settings"_s + buttonPress [(isOption(MenuItemE::FORGET_BLUETOOTH))] = "bleForget"_s,
+                "home.settings"_s + buttonPress [choseForget] = "bleForget"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::BACK))] = "home"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::RESTART))] = "restart"_s,
                 "home.settings"_s + forceUpdate = "update"_s,
@@ -924,6 +973,9 @@ class LKBX {
                 "pairing.wifi"_s + backPress = "home.settings"_s,
                 "pairing.wifi"_s + wifiConnected = "pairing"_s,
 
+#if LKBX_OWNER
+#include "OwnerTransitions.inc"
+#endif
                 // Bluetooth pairing and Forget Bluetooth (Settings); the pages
                 // and the welcome page's window are in the shared fragment.
 #include "BlePairingTransitions.inc"
@@ -980,7 +1032,7 @@ class LKBX {
                 "locking.errorBackplate"_s + forceUpdate = "update"_s,
 
                 "acceptLock"_s + on_entry<_> / (drawAcceptLockQR, logOpen),
-                "acceptLock"_s + buttonPress[acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
+                "acceptLock"_s + buttonPress[acceptShownOffer] / (clearEBlock, lockTimerAction) = "locking"_s,
                 "acceptLock"_s + backPress / declineLockAction = "home"_s,
                 "acceptLock"_s + decline / declineLockAction = "home"_s,
                 "acceptLock"_s + lockOffered / drawAcceptLockQR,
@@ -1016,7 +1068,7 @@ class LKBX {
                 "locked.ready"_s + unlock / (clearActiveBreak, clearLocalPlay, unlockAction) = "locking"_s,
                 "locked.ready"_s + forceUpdate = "update"_s,
 
-                "locked.ready.addTime"_s + on_entry<_> / drawAddTimeQR,
+                "locked.ready.addTime"_s + on_entry<_> / drawAddTime,
                 "locked.ready.addTime"_s + backPress = "locked.ready"_s,
                 "locked.ready.addTime"_s + locktimer[!showsReadyToUnlock] / switchToTimer = "locked.timer"_s,
                 "locked.ready.addTime"_s + lock / switchToLock = "locked"_s,
@@ -1184,6 +1236,7 @@ class LKBX {
     bool drawLockedActions();
     bool paintLockedPage(bool repaint);
     void drawReadyToUnlock();
+    void drawAddTime();
     void drawMenu(const MenuItem *items, int size);
     void showMenu(const MenuItem *items, int size);
     bool onMenuPage() const;
@@ -1229,6 +1282,9 @@ class LKBX {
     // task: it only notes that the read is wanted. The delay task runs it and
     // tries until one read has completed (serviceStateRead).
     void confirmServerClear() { stateReadPlan.want(); }
+    // Has the activity log task send an activity log, as after a change of
+    // page. Safe from any task.
+    void reportActivitySoon() { logger.stateChangeMessagePending = true; }
     // Shown over the Wi-Fi setup page when its portal could not be opened,
     // so the page does not offer a network that is not there.
     void drawWifiSetupUnavailable();

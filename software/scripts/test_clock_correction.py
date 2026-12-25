@@ -16,8 +16,11 @@ ROOT = Path(__file__).resolve().parents[1] / "firmware"
 FAKE_ARDUINO = r'''
 #pragma once
 #include "Preferences.h"
+#define PROGMEM
 #define pdTRUE 1
 #define portTICK_PERIOD_MS 1
+#define pdMS_TO_TICKS(ms) (ms)
+#define portMAX_DELAY 0x7fffffff
 extern bool preferencesBusy;
 inline int xSemaphoreTake(void*, int) { return preferencesBusy ? 0 : pdTRUE; }
 inline void xSemaphoreGive(void*) {}
@@ -29,6 +32,8 @@ using portMUX_TYPE = int;
 #define ESP_LOGW(tag, ...) (void)(tag)
 #define ESP_LOGE(tag, ...) (void)(tag)
 #define ESP_LOGD(tag, ...) (void)(tag)
+extern int64_t monotonicUs;
+inline uint32_t millis() { return uint32_t(monotonicUs / 1000); }
 '''
 
 FAKE_TIMER = r'''
@@ -229,24 +234,35 @@ int main() {
 '''
 
 
+def run_with_firmware_clock(test, *flags):
+    """Builds `test` with the firmware's settings, clock correction and owner
+    session, against the fakes above, and runs it."""
+    with tempfile.TemporaryDirectory() as directory:
+        temp = Path(directory)
+        (temp / "Preferences.h").write_text(FAKE_PREFERENCES)
+        (temp / "Arduino.h").write_text(FAKE_ARDUINO)
+        (temp / "esp_log.h").write_text("#pragma once\n")
+        (temp / "esp_timer.h").write_text(FAKE_TIMER)
+        (temp / "test.cpp").write_text(test)
+        subprocess.run([
+            "c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", *flags,
+            f"-I{temp}", f"-I{ROOT / 'src'}",
+            f"-I{ROOT / 'lib/LockboxSecurity/src'}",
+            str(temp / "test.cpp"),
+            str(ROOT / "src/services/settings.cpp"),
+            str(ROOT / "src/services/ownerSession.cpp"),
+            str(ROOT / "src/utils/clockCorrection.cpp"),
+            "-o", str(temp / "test"),
+        ], check=True)
+        subprocess.run([str(temp / "test")], check=True)
+
+
 class ClockCorrectionTests(unittest.TestCase):
     def test_a_correction_moves_only_an_end_made_on_that_clock(self):
-        with tempfile.TemporaryDirectory() as directory:
-            temp = Path(directory)
-            (temp / "Preferences.h").write_text(FAKE_PREFERENCES)
-            (temp / "Arduino.h").write_text(FAKE_ARDUINO)
-            (temp / "esp_timer.h").write_text(FAKE_TIMER)
-            (temp / "test.cpp").write_text(CORRECTION_TEST)
-            subprocess.run([
-                "c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                f"-I{temp}", f"-I{ROOT / 'src'}",
-                f"-I{ROOT / 'lib/LockboxSecurity/src'}",
-                str(temp / "test.cpp"),
-                str(ROOT / "src/services/settings.cpp"),
-                str(ROOT / "src/utils/clockCorrection.cpp"),
-                "-o", str(temp / "test"),
-            ], check=True)
-            subprocess.run([str(temp / "test")], check=True)
+        # A build with owner control treats a local timer the same.
+        for flags in ((), ("-DLKBX_OWNER_CONTROL",)):
+            with self.subTest(flags=flags):
+                run_with_firmware_clock(CORRECTION_TEST, *flags)
 
 
 if __name__ == "__main__":

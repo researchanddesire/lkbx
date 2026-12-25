@@ -6,11 +6,15 @@
 #include "BleControlPolicy.h"
 #include "FirmwareProvenance.h"
 #include "FirmwareProvenanceResponse.h"
+#include "OwnerCommands.h"
+#include "OwnerKey.h"
 #include "utils/advertisingKeeper.h"
 #include "utils/bleSessionPolicy.h"
 #include "utils/bleUpdatePolicy.h"
 #include "utils/breakTiming.h"
+#include "utils/clockCorrection.h"
 #include "utils/freezeState.h"
+#include "utils/ownerSessionRequest.h"
 
 #include "constants/PerferenceKeys.h"
 #include "constants/Pins.h"
@@ -22,6 +26,8 @@
 #include "services/machine.h"
 #include "services/magnetics.h"
 #include "services/mqtt.h"
+#include "services/owner.h"
+#include "services/ownerSession.h"
 #include "services/serverOnline.h"
 #include "services/settings.h"
 #include "state/Events.h"
@@ -73,6 +79,14 @@ constexpr uint16_t LIBRARY_RWP = RP | radble::RESOURCE_WRITABLE |
 constexpr uint16_t ACT = action(R | radble::RESOURCE_WRITABLE |
                                 radble::RESOURCE_LEASE_REQUIRED);
 constexpr uint16_t ACTS = action(ACT | radble::RESOURCE_SAFETY_CRITICAL);
+#if LKBX_OWNER
+// What concerns the owner of the box (services/owner.h) does not depend on
+// kControl: the box decides about it by itself.
+constexpr uint16_t OWNER_W = radble::RESOURCE_AVAILABLE |
+                             radble::RESOURCE_WRITABLE |
+                             radble::RESOURCE_LEASE_REQUIRED;
+constexpr uint16_t OWNER_RW = R | OWNER_W;
+#endif
 
 const radble::Resource RESOURCES[] = {
     {"essential", "essential.live", "essential", "object", "", RS,
@@ -185,6 +199,23 @@ const radble::Resource RESOURCES[] = {
     {"backlight", "indicator.backlight", "indicator", "int", "percent", RW,
      "{\"min\":0,\"max\":100}"},
     {"wifi", "connectivity.wifi", "connectivity", "object", "", RS, ""},
+#if LKBX_OWNER
+    // protocol/lkbx-owner-v1.json in RadBLE.
+    {"owner_claim", lockbox::owner::kClaimPath, "setting", "object", "",
+     OWNER_RW, "{\"protocol\":\"lkbx-owner-v1\",\"args\":[\"name\"]}"},
+    {"owner_confirm", lockbox::owner::kConfirmPath, "setting", "object", "",
+     OWNER_W, "{\"protocol\":\"lkbx-owner-v1\",\"signed\":true}"},
+    {"owner_release", lockbox::owner::kReleasePath, "setting", "object", "",
+     OWNER_W, "{\"protocol\":\"lkbx-owner-v1\",\"signed\":true}"},
+    {"owner_challenge", lockbox::owner::kChallengePath, "setting", "object",
+     "", R, "{\"protocol\":\"lkbx-owner-v1\"}"},
+    {"owner_status", lockbox::owner::kStatusPath, "setting", "object", "", R,
+     "{\"protocol\":\"lkbx-owner-v1\",\"args\":[\"nonce\"]}"},
+    {"owner_session", lockbox::owner::kSessionPath, "setting", "object", "",
+     OWNER_W,
+     "{\"protocol\":\"lkbx-owner-v1\",\"operation\":\"session.apply\","
+     "\"signed\":true}"},
+#endif
 };
 
 void requestNetworkOtaTask(void*) {
@@ -436,8 +467,158 @@ radble::Result storedValue(const String& path) {
     return radble::Result::success(output);
 }
 
+// The stored lock, the session and the paddle, for a Bluetooth firmware
+// update on a development build (utils/bleUpdatePolicy.h), a Wi-Fi change
+// over Bluetooth (utils/bleSessionPolicy.h) and a change of the box's owner
+// (utils/ownerPolicy.h).
+void readStoredLock(bleUpdate::BoxState& box) {
+    if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    String sessionId;
+    String lockState;
+    box.storedLocked = preferences.getLockedState();
+    box.storageRead = preferences.getSessionIdentity(sessionId, lockState);
+    // Also while the owner's offer waits for an answer.
+    const bool ownersSession = ownerSession::holdsLocked();
+    xSemaphoreGive(preferencesMutex);
+    box.sessionHeld =
+        ownersSession || bleUpdate::sessionKeepsBoxShut(lockState.c_str());
+    box.paddleLocked = getStablePaddleLocked() || isPaddleLocked();
+}
+
+radble::Result refusedByOwnerRules(ownerSession::Verdict verdict) {
+    return radble::Result::failure(ownerSession::code(verdict),
+                                   ownerSession::message(verdict));
+}
+
+// owner.status: what the box holds and does, signed.
+radble::Result readOwnerStatus(JsonObjectConst args) {
+    using namespace lockbox;
+    // The status and its signature, with everything rad-ble puts around it:
+    // the longest id, and before and after the name of the page, of which
+    // test_ble_control_wiring.py knows the longest.
+    constexpr size_t kPageNameChars = 31;
+    constexpr size_t kAnswerChars =
+        sizeof(R"({"v":1,"id":4294967295,"stage":"completed","ok":true,)"
+               R"("code":"ok","stateBefore":"","stateAfter":"","result":})") -
+        1 + 2 * kPageNameChars +
+        owner::signedStatusLength(ownerSession::kStatusTextChars);
+    static_assert(kAnswerChars <= radble::MAX_MESSAGE_BYTES,
+                  "a signed status must fit one RAD BLE message");
+
+    const JsonString nonce = args["nonce"].as<JsonString>();
+    if (args.size() != 1 || nonce.size() != owner::kNonceChars ||
+        !owner::isNonce(nonce.c_str())) {
+        return radble::Result::failure(
+            "invalid_value", "args.nonce is 16 random bytes as base64url");
+    }
+    const ownerSession::Stored box = ownerSession::read();
+    if (!box.read)
+        return refusedByOwnerRules(ownerSession::Verdict::STORAGE_BUSY);
+    char status[ownerSession::kStatusTextBytes];
+    ownerSession::writeStatus(
+        box, static_cast<uint64_t>(currentWallClockMs()),
+        {getStablePaddleLocked(), isBackplateClosed()},
+        eventLog::newestEvent(), status, sizeof(status));
+    return boxOwner::signStatus(nonce.c_str(), status);
+}
+
+// Tells the state machine what the owner's command, which is stored by now,
+// has changed. False when the page on the screen does not take it: the app
+// tries again.
+bool carryOutOwnerCommand(ownerSession::Action action) {
+    using ownerSession::Action;
+    switch (action) {
+        case Action::OFFER:
+            // A page that does not take it now gets it again
+            // (LKBX::checkOfferedLock).
+            lkbx->sm->process_event(LockOffered{});
+            return true;
+        case Action::SET_TIME:
+            // Without lighting the screen: a session can hide its timer, and
+            // then a change must not tell that its end is near.
+            bumpFreezeDisplayVersion();
+            lkbx->sm->process_event(FreezeChange{});
+            return true;
+        case Action::BREAK: return lkbx->sm->process_event(Break{});
+        // The break page looks for it, and asks the wearer.
+        case Action::BREAK_END: return true;
+        case Action::UNLOCK: return lkbx->sm->process_event(Unlock{});
+    }
+    return false;
+}
+
+// owner.session. The rules decide and the change goes into flash first
+// (services/ownerSession.h), so the box carries out nothing that a loss of
+// power could undo.
+radble::Result applyOwnerCommand(JsonObjectConst args) {
+    using ownerSession::Action;
+    using ownerSession::Verdict;
+    ownerSession::Request request;
+    const char* problem = ownerSession::parse(args, request);
+    if (problem != nullptr)
+        return radble::Result::failure("invalid_value", problem);
+
+    Verdict verdict = ownerSession::apply(request, getStablePaddleLocked());
+    if (ownerSession::changes(verdict) && request.action != Action::SET_TIME)
+        setNotIdle(Str::Input::OWNER_COMMAND);
+    if (verdict == Verdict::WITHDRAWN) {
+        // Not Unlock, which would open a lock the wearer started while the
+        // offer was on its way.
+        lkbx->sm->process_event(Decline{});
+    } else if (verdict == Verdict::GO &&
+               !carryOutOwnerCommand(request.action)) {
+        verdict = Verdict::OCCUPIED;
+    }
+    if (!ownerSession::succeeded(verdict)) {
+        ESP_LOGW(BLE_TAG, "The owner's command was refused: %s",
+                 ownerSession::message(verdict));
+        return refusedByOwnerRules(verdict);
+    }
+    char answer[80];
+    snprintf(answer, sizeof(answer), R"({"sessionId":"%s","changed":%s})",
+             request.id, ownerSession::changes(verdict) ? "true" : "false");
+    return radble::Result::success(answer);
+}
+
+// The owner paths (services/owner.h). On a box with an owner a write only
+// gets here signed (requestVerifyHandler); on any other box someone has to
+// say yes at the box itself.
+radble::Result handleOwnerCommand(const String& operation, const String& path,
+                                  JsonObjectConst args) {
+    using namespace lockbox;
+    if (lkbx == nullptr || lkbx->sm == nullptr)
+        return radble::Result::failure("not_ready", "LKBX is still starting");
+    // What the owner makes the box do came in over Bluetooth
+    // (services/eventLog).
+    eventLog::SourceScope bluetoothSource(eventLog::EventSource::bluetooth);
+    const bool reads = security::bleOperationOnlyReads(
+        std::string_view(operation.c_str(), operation.length()));
+    if (reads && path == owner::kClaimPath) return boxOwner::readClaim();
+    if (reads && path == owner::kChallengePath)
+        return boxOwner::readChallenge();
+    if (reads && path == owner::kStatusPath) return readOwnerStatus(args);
+    if (operation == "session.apply" && path == owner::kSessionPath)
+        return applyOwnerCommand(args);
+    if (operation != "setting.write")
+        return radble::Result::failure("unsupported",
+                                       "Operation is not supported");
+
+    const String state = stateName();
+    bleUpdate::BoxState box;
+    box.state = state.c_str();
+    readStoredLock(box);
+    if (path == owner::kClaimPath) return boxOwner::ask(args, box);
+    if (path == owner::kConfirmPath) return boxOwner::confirm(args, box);
+    if (path == owner::kReleasePath) return boxOwner::release(args, box);
+    return radble::Result::failure("unknown_path", "Unknown owner path");
+}
+
 radble::Result handleCommand(JsonObjectConst request, void*) {
     const String operation = request["op"] | "";
+    const String path = request["path"] | "";
+    const JsonObjectConst args = request["args"].as<JsonObjectConst>();
+    if (lockbox::security::kOwnerControlEnabled && path.startsWith("owner."))
+        return handleOwnerCommand(operation, path, args);
     // Outside development builds nothing but a read reaches the box
     // (BleControlPolicy.h).
     if (!lockbox::security::bleOperationAllowed(
@@ -449,8 +630,6 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
     // What a request makes the box do is recorded as Bluetooth's
     // (services/eventLog).
     eventLog::SourceScope bluetoothSource(eventLog::EventSource::bluetooth);
-    const String path = request["path"] | "";
-    const JsonObjectConst args = request["args"].as<JsonObjectConst>();
 
     if (operation == "ota.start" && String(args["transport"] | "") == "wifi") {
         if (WiFi.status() != WL_CONNECTED)
@@ -916,8 +1095,12 @@ String snapshot(radble::Surface surface, void*) {
 
             SessionTiming timing;
             bool timingAvailable = false;
+            // The dashboard's times count once the clock is verified. The
+            // owner's session runs by the clock of the box.
+            bool clockCounts = isTimeSynced;
             if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
                 timingAvailable = preferences.getSessionTiming(timing);
+                clockCounts = clockCounts || ownerSession::holdsLocked();
                 xSemaphoreGive(preferencesMutex);
             }
             const bool frozen = timing.frozen;
@@ -941,7 +1124,7 @@ String snapshot(radble::Surface surface, void*) {
             else
                 document["freezeReason"] = boundedReason;
             const int64_t wallMs = currentWallClockMs();
-            if (timingAvailable && locked && isTimeSynced && wallMs > 0 &&
+            if (timingAvailable && locked && clockCounts && wallMs > 0 &&
                 lockEnd > 0) {
                 if (frozen) {
                     // A frozen countdown is paused: report the time anchored at
@@ -962,7 +1145,7 @@ String snapshot(radble::Surface surface, void*) {
                 document["lockTimeRemainingMs"] = nullptr;
             }
 
-            if (timingAvailable && breakActive && isTimeSynced && wallMs > 0 &&
+            if (timingAvailable && breakActive && clockCounts && wallMs > 0 &&
                 breakStart > 0) {
                 const int64_t remaining = breakTimeRemaining(
                     breakStart, breakMax, static_cast<uint64_t>(wallMs));
@@ -1043,20 +1226,6 @@ String snapshot(radble::Surface surface, void*) {
     String output;
     serializeJson(document, output);
     return output;
-}
-
-// The stored lock, the session and the paddle, for a Bluetooth firmware
-// update on a development build (utils/bleUpdatePolicy.h) and a Wi-Fi change
-// over Bluetooth (utils/bleSessionPolicy.h).
-void readStoredLock(bleUpdate::BoxState& box) {
-    if (xSemaphoreTake(preferencesMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
-    String sessionId;
-    String lockState;
-    box.storedLocked = preferences.getLockedState();
-    box.storageRead = preferences.getSessionIdentity(sessionId, lockState);
-    xSemaphoreGive(preferencesMutex);
-    box.sessionHeld = bleUpdate::sessionKeepsBoxShut(lockState.c_str());
-    box.paddleLocked = getStablePaddleLocked() || isPaddleLocked();
 }
 
 // rad-ble asks before a direct OTA write ("application", "filesystem") and
@@ -1184,6 +1353,11 @@ bool initRadBle(NimBLEServer* server) {
             .readSnapshotHandler = nullptr,
             .otaVerifyHandler = nullptr,
             .authorizeHandler = authorizeRequest,
+            // Every request but a read, before rad-ble runs any part of it.
+            .requestVerifyHandler =
+                lockbox::security::kOwnerControlEnabled
+                    ? boxOwner::verifyRequest
+                    : nullptr,
         },
         .context = nullptr,
     };
