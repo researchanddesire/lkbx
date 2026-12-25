@@ -876,8 +876,10 @@ void LKBX::serviceStateRead() {
 void LKBX::startUpdate() {
     if (firmwareUpdateIsStaged()) {
         // The check at boot (or an earlier visit of this page) has staged a
-        // verified release: nothing is left to ask.
-        startUpdateInstall();
+        // verified release: nothing is left to ask. The install starts as it
+        // does after the page's own check, once the task that led here has
+        // ended and given its stack back.
+        bootHandover.ask(bootStep::Step::UPDATE_INSTALL, millis());
         return;
     }
     if (TaskHandles::updateCheck != nullptr) {
@@ -931,18 +933,32 @@ void LKBX::runUpdateCheck() {
     }
 }
 
-// The install task, for a release a check has staged. Called from the page's
-// entry (the boot check staged it) or by the delay task after the page's own
-// check.
+// The start's own check found an update: leave the loading page to the
+// Updating page and remember that the start has not finished.
+void LKBX::holdStart() {
+    stopLoadingAnimation();
+    startWaits = true;
+}
+
+// Nothing was installed: back to the loading page, for the rest of the start.
+void LKBX::resumeStart() {
+    ESP_LOGW(UPDATE_TAG, "Nothing was installed; going on with the start");
+    startWaits = false;
+    drawLoadingAnimation();
+}
+
+// The install task, for a release a check has staged. Called by the delay
+// task (bootStep::Step::UPDATE_INSTALL), whichever check it was.
 void LKBX::startUpdateInstall() {
     if (!startTaskWithRetry(updateTask, Tasks::update, this,
                             &TaskHandles::update)) {
         // The Updating page has no buttons, and a locked box can be sent here
         // (forceUpdate), so it must not wait for a task that does not exist.
         // Leave through the "could not start" page: Back returns home, which
-        // restores a lock, and Retry tries again. Restarting instead (as a
-        // failed install does) could loop on a forced update while memory
-        // stays short. It is not "up to date": nothing was installed.
+        // restores a lock, and Retry tries again. A start goes on instead
+        // (resumeStart). Restarting instead (as a failed install does) could
+        // loop on a forced update while memory stays short. It is not "up to
+        // date": nothing was installed.
         TaskHandles::update = nullptr;
         ESP_LOGE(OTA_TAG, "Could not start the update; carrying on without it");
         updateCheck::record(updateCheck::Outcome::NOT_STARTED);

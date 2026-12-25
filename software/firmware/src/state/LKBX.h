@@ -178,6 +178,11 @@ class LKBX {
     void runUpdateCheck();
     void startUpdateInstall();
     static void updateTask(void *pvParameters);
+    // A start waits while the update its own check found is installed, and
+    // goes on when nothing gets installed.
+    void holdStart();
+    void resumeStart();
+    bool startWaits = false;
     void startWifiConnection();
     void startMqttConnection();
     // The steps of a start get their tasks from the delay task, a moment
@@ -765,6 +770,15 @@ class LKBX {
 
             auto needsPairing = [](LKBX &o) { return o.initNeedsPairing; };
 
+            // The start's own check found an update. The start waits for it
+            // and goes on when nothing gets installed
+            // (UpdateResultTransitions.inc).
+            auto holdStart = [](LKBX &o) { o.holdStart(); };
+            auto startGoesOn = [](LKBX &o, const Error &e) {
+                return o.startWaits && updateCheck::nothingInstalled(e.error);
+            };
+            auto resumeStart = [](LKBX &o) { o.resumeStart(); };
+
             return make_transition_table(
                 // clang-format off
                 *"init"_s + on_entry<_> / (drawHello),
@@ -826,7 +840,7 @@ class LKBX {
 
                 "init.preflight.updateCheck"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_UPDATES), checkForUpdates),
                 "init.preflight.updateCheck"_s + done = "init.preflight.datetimeSync"_s,
-                "init.preflight.updateCheck"_s + forceUpdate / stopLoadingAnimation = "update"_s,
+                "init.preflight.updateCheck"_s + forceUpdate / holdStart = "update"_s,
 
                 "init.preflight.datetimeSync"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_DATE), syncClockOnBoot),
                 "init.preflight.datetimeSync"_s + done = "init.preflight.mqttConnecting"_s,
