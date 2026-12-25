@@ -62,6 +62,11 @@ def clock_setters(sources):
     return found
 
 
+def first_call_of_setup(text):
+    match = re.search(r"\bvoid\s+setup\s*\(\s*\)\s*\{\s*([^;]*);", code_only(text))
+    return match and match.group(1).strip()
+
+
 class ClockSourceTests(unittest.TestCase):
     def test_only_the_tls_bootstrap_sets_the_clock(self):
         self.assertEqual([], clock_setters(firmware_sources()))
@@ -72,6 +77,15 @@ class ClockSourceTests(unittest.TestCase):
         text = code_only((FIRMWARE / TRUSTED_CLOCK).read_text(encoding="utf-8"),
                          keep_strings=True)
         self.assertRegex(text, r'extern\s+"C"\s+void\s+sntp_sync_time\s*\(')
+
+    def test_every_start_settles_the_clock_before_anything_reads_it(self):
+        # A restart leaves the date of an unfinished time check on the system
+        # clock (test/test_trusted_clock).
+        text = (FIRMWARE / "src/main.cpp").read_text(encoding="utf-8")
+        self.assertEqual("settleClockAfterRestart()", first_call_of_setup(text))
+        self.assertEqual("initBoard()", first_call_of_setup(
+            "void setup() {\n    // settleClockAfterRestart();\n    initBoard();\n"
+            "    settleClockAfterRestart();\n}"))
 
     def test_scan_finds_a_clock_setter_outside_the_trusted_clock(self):
         sources = [

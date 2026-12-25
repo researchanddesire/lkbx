@@ -1,5 +1,6 @@
 #include <unity.h>
 #include <cstdint>
+#include <initializer_list>
 #include <sys/time.h>
 
 void setUp() {}
@@ -116,6 +117,118 @@ void correction_snapshot_survives_a_competing_sync_after_tls_finishes() {
     TEST_ASSERT_EQUAL_INT64(verifiedTime, correctionSnapshot);
 }
 
+// A restart (Restart Device, a restart over Bluetooth, a crash, waking from
+// deep sleep) clears the memory. The clock and the note about it stay.
+static void restartTheBox(int64_t takesMs = 1300) {
+    if (authority.active()) xSemaphoreGive(operationMutex());
+    authority = {};
+    clockEpoch = 0;
+    hintMs = 0;
+    mockMonotonicMs = 0;
+    mockSystemMs += takesMs;
+    settleClockAfterRestart();
+}
+
+// All power gone: the clock starts again in 1970.
+static void cutThePower() {
+    xSemaphoreGive(operationMutex());
+    authority = {};
+    mockMonotonicMs = 0;
+    mockSystemMs = 900;
+}
+
+void a_restart_in_the_middle_of_a_time_check_does_not_keep_the_hint() {
+    for (const int64_t hint : {int64_t(1789500000000), int64_t(1788799999000),
+                               int64_t(1704067200000), int64_t(4102444799999)}) {
+        mockSystemMs = 1788800000000;
+        mockMonotonicMs = 100;
+        TEST_ASSERT_TRUE(beginTlsClockBootstrap(hint));
+        mockSystemMs += 4000;
+        mockMonotonicMs += 4000;
+        TEST_ASSERT_EQUAL_INT64(1788800004000, applicationMs());
+        restartTheBox();
+        // The box's own clock, with the time the check and the restart took.
+        TEST_ASSERT_EQUAL_INT64(1788800005300, applicationMs());
+        TEST_ASSERT_EQUAL_INT64(1788800005300, mockSystemMs);
+    }
+}
+
+void a_box_that_slept_through_its_time_check_keeps_its_clock() {
+    mockSystemMs = 1788800000000;
+    TEST_ASSERT_TRUE(beginTlsClockBootstrap(1789500000000));
+    restartTheBox(4 * 3600 * 1000);
+    TEST_ASSERT_EQUAL_INT64(1788814400000, applicationMs());
+}
+
+void a_clock_that_was_never_set_stays_unset() {
+    mockSystemMs = 12000;
+    TEST_ASSERT_TRUE(beginTlsClockBootstrap(1789500000000));
+    restartTheBox();
+    TEST_ASSERT_EQUAL_INT64(13300, applicationMs());
+}
+
+// Dates before and after the box's own: a note that is left behind shows with
+// one or the other.
+const std::initializer_list<int64_t> kHints = {1704067200000, 1789500000000};
+
+void a_restart_after_the_time_check_changes_nothing() {
+    for (const int64_t hint : kHints) {
+        mockSystemMs = 12000;
+        TEST_ASSERT_TRUE(beginTlsClockBootstrap(hint));
+        TEST_ASSERT_TRUE(finishTlsClockBootstrap(1788900000000));
+        restartTheBox();
+        TEST_ASSERT_EQUAL_INT64(1788900001300, applicationMs());
+        TEST_ASSERT_TRUE(beginTlsClockBootstrap(hint));
+        TEST_ASSERT_FALSE(finishTlsClockBootstrap(0));
+        restartTheBox();
+        TEST_ASSERT_EQUAL_INT64(1788900002600, applicationMs());
+        // A check without a hint leaves the clock alone as well.
+        TEST_ASSERT_TRUE(beginTlsClockBootstrap(0));
+        restartTheBox();
+        TEST_ASSERT_EQUAL_INT64(1788900003900, applicationMs());
+    }
+}
+
+void a_second_restart_changes_nothing_more() {
+    for (const int64_t hint : kHints) {
+        mockSystemMs = 1788800000000;
+        TEST_ASSERT_TRUE(beginTlsClockBootstrap(hint));
+        restartTheBox();
+        restartTheBox();
+        TEST_ASSERT_EQUAL_INT64(1788800002600, applicationMs());
+    }
+}
+
+void a_loss_of_power_leaves_the_clock_unset() {
+    mockSystemMs = 1788800000000;
+    TEST_ASSERT_TRUE(beginTlsClockBootstrap(1789500000000));
+    cutThePower();
+    settleClockAfterRestart();
+    TEST_ASSERT_EQUAL_INT64(900, applicationMs());
+}
+
+void what_the_memory_holds_after_a_loss_of_power_is_no_note() {
+    mockSystemMs = 900;
+    for (const uint32_t state : {uint32_t(0), uint32_t(1), kHintOnClock, kChanging}) {
+        clockNote.state = state;
+        clockNote.ownMs = 1788800000000;
+        clockNote.hintMs = 7;
+        clockNote.seal = 0x5A5A5A5A;
+        settleClockAfterRestart();
+        TEST_ASSERT_EQUAL_INT64(900, applicationMs());
+    }
+}
+
+// The moment between the note and the clock, before and after the check: which
+// date the clock reads cannot be told, so it counts for nothing.
+void a_clock_that_was_just_being_set_counts_as_unset() {
+    mockSystemMs = 1788800000000;
+    TEST_ASSERT_TRUE(beginTlsClockBootstrap(1704067200000));
+    clockNote.state = kChanging;
+    restartTheBox();
+    TEST_ASSERT_LESS_THAN_INT64(1704067200000, applicationMs());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(unauthenticated_sntp_does_not_change_clock);
@@ -123,5 +236,13 @@ int main() {
     RUN_TEST(authenticated_time_is_applied_once_and_late_sntp_is_only_a_hint);
     RUN_TEST(concurrent_bootstrap_cannot_capture_another_callers_hint);
     RUN_TEST(correction_snapshot_survives_a_competing_sync_after_tls_finishes);
+    RUN_TEST(a_restart_in_the_middle_of_a_time_check_does_not_keep_the_hint);
+    RUN_TEST(a_box_that_slept_through_its_time_check_keeps_its_clock);
+    RUN_TEST(a_clock_that_was_never_set_stays_unset);
+    RUN_TEST(a_restart_after_the_time_check_changes_nothing);
+    RUN_TEST(a_second_restart_changes_nothing_more);
+    RUN_TEST(a_loss_of_power_leaves_the_clock_unset);
+    RUN_TEST(what_the_memory_holds_after_a_loss_of_power_is_no_note);
+    RUN_TEST(a_clock_that_was_just_being_set_counts_as_unset);
     return UNITY_END();
 }
