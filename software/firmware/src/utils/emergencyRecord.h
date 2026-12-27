@@ -33,14 +33,16 @@
 //      reports no session, or another one), it has ended it, and the box
 //      forgets the session's name. What that does to the lockout depends on
 //      why the dashboard ended it:
-//        - The report was still owed: the dashboard ended the session by
+//        - The report had not gone out: the dashboard ended the session by
 //          itself and has never heard of the emergency. The lockout is
 //          lifted, as it is for a box that is online when its session is
 //          ended, and the report is dropped.
-//        - The broker had acknowledged the report: the dashboard ended the
-//          session because of it, and it answers every emergency unlock that
-//          way. The lockout stays. If it were lifted here, no lockout would
-//          outlast the report that announces it.
+//        - The report had gone out: the dashboard ended the session because
+//          of it, and it answers every emergency unlock that way. The
+//          lockout stays. If it were lifted here, no lockout would outlast
+//          the report that announces it. The broker's acknowledgement is not
+//          waited for, because the dashboard's answer can be the first of the
+//          two to arrive; a report that has none yet stays owed until it has.
 //
 //   3. A lockout with no dashboard session on record (a local session's, or
 //      one already settled by rule 2) is the box's own. The dashboard
@@ -74,7 +76,8 @@ enum class EmergencySettle : uint8_t {
 };
 
 // The dashboard is seen without the emergency-ended session as its active
-// one (rule 2). `reportOwed`: the broker has not acknowledged the report.
+// one (rule 2). `reportOwed`: the report is owed and has not gone out
+// (emergencyReport::Owed::hasGoneOut).
 inline EmergencySettle settleEmergencySession(const char *endedSessionId,
                                               bool reportOwed) {
     if (endedSessionId == nullptr || endedSessionId[0] == '\0') {
