@@ -287,6 +287,72 @@ void test_a_local_report_is_sent_on_any_connection() {
     TEST_ASSERT_TRUE(owed.due(kInterval));
 }
 
+// The dashboard ends the session as soon as it has the report, and its answer
+// can be here before the broker's acknowledgement.
+void test_a_report_on_its_way_has_gone_out() {
+    emergencyReport::Owed owed;
+    TEST_ASSERT_FALSE(owed.hasGoneOut());
+    owed.owe(kReport, true);
+    TEST_ASSERT_FALSE(owed.hasGoneOut());
+    // Not sealed or not queued: nothing has left the box.
+    owed.onAttempt(-1, 1000);
+    TEST_ASSERT_FALSE(owed.hasGoneOut());
+    owed.onAttempt(7, 1000 + kInterval);
+    TEST_ASSERT_TRUE(owed.hasGoneOut());
+    // A repeat that could not be sent does not take the first copy back.
+    owed.onAttempt(-1, 1000 + 2 * kInterval);
+    TEST_ASSERT_TRUE(owed.hasGoneOut());
+    owed.onPublished(7);
+    TEST_ASSERT_TRUE(owed.isAcknowledged());
+    TEST_ASSERT_TRUE(owed.hasGoneOut());
+}
+
+// A new connection reads the state before the report goes out again.
+void test_only_a_copy_of_this_connection_counts() {
+    emergencyReport::Owed owed;
+    owed.owe(kReport, true);
+    owed.onAttempt(7, 1000);
+    owed.onConnected();
+    TEST_ASSERT_FALSE(owed.hasGoneOut());
+    owed.owe(kReport, true);
+    TEST_ASSERT_FALSE(owed.hasGoneOut());
+    owed.onAttempt(8, 60000);
+    TEST_ASSERT_TRUE(owed.hasGoneOut());
+
+    // Nor does a copy of another report, or one from before a restart.
+    owed.owe("{\"id\":\"def\",\"state\":\"emergency\"}", true);
+    TEST_ASSERT_FALSE(owed.hasGoneOut());
+    owed.onAttempt(9, 61000);
+    owed.restore(kReport, true);
+    TEST_ASSERT_FALSE(owed.hasGoneOut());
+    owed.onAttempt(10, 62000);
+    owed.drop();
+    TEST_ASSERT_FALSE(owed.hasGoneOut());
+}
+
+// The session is settled while the report has no acknowledgement yet: the
+// report is repeated until it has one, on any connection.
+void test_a_settled_sessions_report_is_repeated_on_any_connection() {
+    emergencyReport::Owed owed;
+    owed.owe(kReport, true);
+    owed.onAttempt(7, 1000);
+    owed.sessionSettled();
+    TEST_ASSERT_TRUE(owed.isOwed());
+    TEST_ASSERT_FALSE(owed.due(1000 + kInterval - 1));
+    TEST_ASSERT_TRUE(owed.due(1000 + kInterval));
+    owed.onConnected();
+    TEST_ASSERT_FALSE(owed.isWaitingForState());
+    TEST_ASSERT_TRUE(owed.due(1000 + kInterval));
+    owed.onAttempt(8, 1000 + kInterval);
+    owed.onPublished(8);
+    TEST_ASSERT_FALSE(owed.isOwed());
+
+    // Nothing is owed any more, and settling does not change that.
+    owed.sessionSettled();
+    TEST_ASSERT_FALSE(owed.isOwed());
+    TEST_ASSERT_FALSE(owed.due(1000 + 100 * kInterval));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_the_session_an_emergency_unlock_ended_is_never_taken_up_again);
@@ -311,5 +377,8 @@ int main() {
     RUN_TEST(test_a_session_report_waits_for_the_state_after_a_new_connection);
     RUN_TEST(test_a_restored_session_report_waits_for_the_state);
     RUN_TEST(test_a_local_report_is_sent_on_any_connection);
+    RUN_TEST(test_a_report_on_its_way_has_gone_out);
+    RUN_TEST(test_only_a_copy_of_this_connection_counts);
+    RUN_TEST(test_a_settled_sessions_report_is_repeated_on_any_connection);
     return UNITY_END();
 }
