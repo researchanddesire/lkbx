@@ -39,7 +39,7 @@ What happens then:
 
 ## Hardware
 
-- `hardware/bom.csv` follows the [BOM standard](https://dev.researchanddesire.com/meta/bom-standard/): fixed columns, a fixed list of category codes, `–` in empty cells. The `bom-lint` check tells you what to correct. The schema in `.github/workflows/scripts/` is a copy; do not edit it here.
+- `hardware/bom.csv` follows the [BOM standard](https://dev.researchanddesire.com/meta/bom-standard/): fixed columns, a fixed list of category codes, `–` in empty cells. The `bom-lint` check compares the file with the current standard and tells you what to correct.
 - Store every file as a plain Git file, not with Git LFS: a ZIP download from GitHub has only a pointer in place of an LFS file. A check looks for them.
 - Add the source of a design next to its export: a STEP or STL file alone cannot be changed.
 

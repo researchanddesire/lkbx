@@ -15,12 +15,14 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 ### Added
 
 - **Build your own firmware.** One command builds the firmware from this repository and puts it on your own Lockbox. The start page then says "Community build", and it stays on the box until you choose Settings > Update Device. See [Build your own firmware](developer-docs/docs/build-your-own.md).
+- **An ID for support.** Settings > Pairing shows a short ID when the box already belongs to an account. Support can find the box by it, for example when you bought it used.
 
 ### Changed
 
 - The small icons in the menus and the status bar are now the ones the dashboard uses, from the open [Lucide](https://lucide.dev) set. They look much the same as before.
 - The dial of the Lock Timer page has new steps, each longer than the one before, up to 1000 years. One step below 1 minute used to be 119 seconds, and 28 and 29 days came before 4 weeks. When you turn back at the shortest or the longest time, the page follows at once.
 - The box also knows the newer certificates that its connection to the dashboard will use one day, so it stays online when today's is retired.
+- A break that Chaster opened counts from that moment, also when the box woke up later. The time on the box now agrees with Chaster.
 
 ### Fixed
 
@@ -35,6 +37,9 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 - The spinner no longer covers part of the text on the Updating and Calibrating Motor pages.
 - The box could restart by itself while it locked or unlocked, most likely with an app connected over Bluetooth.
 - After a Bluetooth connection that broke while it was being set up, no app could find the box until it was restarted.
+- After you accepted a lock from Chaster, the box could go back to "Frozen by Chaster" and stay there.
+- When Chaster ended a break that the dashboard had never heard of, the box did not ask you to come back. It now reports the break again, and you are asked.
+- Retry on the E-LOCK-1 page did nothing once the session had ended. Now it leads home, and so does the end of the session itself.
 
 ## 2.0.2 - 2026-12-22
 
