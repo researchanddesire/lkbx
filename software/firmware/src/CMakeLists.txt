@@ -9,4 +9,5 @@ target_compile_options(${COMPONENT_LIB} PRIVATE
     -Wno-error=unused-function
     -Wno-error=unused-variable
     -Wno-error=unknown-pragmas
+    $<$<COMPILE_LANGUAGE:CXX>:-ftemplate-depth=1800>
 )

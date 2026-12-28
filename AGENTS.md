@@ -340,7 +340,7 @@ Calibrate on the error pages (E-LOCK-1, -2 and -3) runs it again, with the setti
 - An offer, the owner's or the dashboard's, is accepted only after its page has been on the screen for a second, and that second starts over whenever the page is drawn again (`offerReadable`, `utils/offeredLock.h`). Declining needs no wait. The owner's offer names the app the wearer allowed (`owner/name`) beside the name the app gives. After a No to a new owner the box asks nobody for a minute (`Claim::kPauseMs`).
 - When the stored key cannot be read, or is gone while the box holds an owner's session, nobody can open the box from afar: `boxOwner::load` gives the wearer emergency unlock back.
 - An answer of the box fits 509 bytes with the longest page name around it, twice. Check `kStatusTextChars` and the wiring test before adding a field or a longer page name.
-- It nests more templates than GCC allows by default (`-ftemplate-depth=1200` in `pre_build_script.py`) and takes about 5.4 GB of memory for each file that includes `state/LKBX.h`: two at a time (`pio run -j 2`) on a machine with 16 GB.
+- The state table nests one template per state its rows name, two a row. With owner control that is more than the 900 GCC allows by default (`-ftemplate-depth` in `src/CMakeLists.txt`), and it takes about 5.4 GB of memory for each file that includes `state/LKBX.h`: two at a time (`pio run -j 2`) on a machine with 16 GB.
 
 **HTTP (Server Sync):**
 - `GET/POST {RAD_SERVER}/api/lockbox/state/{MAC_ADDRESS}`
