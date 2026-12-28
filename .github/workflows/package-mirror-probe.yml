@@ -28,15 +28,18 @@ jobs:
             "https://packages.microsoft.com/ubuntu/$VERSION_ID/prod/dists/$VERSION_CODENAME/InRelease" \
             "https://archive.ubuntu.com/ubuntu/dists/$VERSION_CODENAME-updates/InRelease" \
             "https://security.ubuntu.com/ubuntu/dists/$VERSION_CODENAME-security/InRelease"; do
-            line=$(curl -sL -o /dev/null --max-time 15 -w '%{http_code} from %{remote_ip}, connected after %{time_connect} s, first byte %{time_starttransfer} s, done %{time_total} s, %{size_download} bytes' "$url") || { line="$line (gave up)"; slow=true; }
+            line=$(curl -sL -o /dev/null --max-time 15 -w '%{http_code} from %{remote_ip}, connected after %{time_connect} s, first byte %{time_starttransfer} s, done %{time_total} s, %{size_download} bytes' "$url") || line="$line (gave up)"
             echo "SERVER $url: $line"
+            # Slow: this server needs more than two seconds for a file of 140 KB.
+            if echo "$line" | grep -qE 'gave up|done ([2-9]|[1-9][0-9]+)\.'; then slow=true; fi
           done
           echo "slow=$slow" >> "$GITHUB_OUTPUT"
       - name: Which server the slow machine waits for
         if: steps.servers.outputs.slow == 'true'
         run: |
           start=$SECONDS
-          sudo timeout --kill-after=10 60 apt-get update || echo "PROBE apt-get update ended after $((SECONDS - start)) s"
+          sudo timeout --kill-after=10 60 apt-get update || echo "PROBE cut off"
+          echo "PROBE the old way: apt-get update ended after $((SECONDS - start)) s"
       - name: The repaired install step
         if: steps.servers.outputs.slow == 'true'
         run: |
