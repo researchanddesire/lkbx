@@ -15,6 +15,7 @@
 #include "services/sleep.h"
 #include "state/LKBX.h"
 #include "utils/memory.h"
+#include "utils/trustedClock.h"
 
 Motor *motor = nullptr;
 
@@ -56,6 +57,8 @@ static void print_wakeup_reason() {
 // Weak linkage: test builds override these with their own setup()/loop().
 // PIO_UNIT_TESTING is unreliable with the arduino+espidf combined framework.
 __attribute__((weak)) void setup() {
+    // Before anything that reads the clock.
+    settleClockAfterRestart();
     sleepOnAfterNote();
     initBoard();
     radHilStart();
