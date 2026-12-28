@@ -17,6 +17,7 @@ NOT_THE_DASHBOARDS = {
     "LKBX::startBreakPreflight": "the wearer's own break",
     "LKBX::answerChasterAsk": "the answer to the box's own question",
     "handleCommand": "Bluetooth, development builds only",
+    "carryOutOwnerCommand": "a signed request of the app that owns the box",
 }
 ASKS_FIRST = {"mqtt_event_handler", "LKBX::syncLockStateOnBootTask"}
 # Applies what a read found; applyReconciledOutcome asks for it.

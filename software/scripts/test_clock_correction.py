@@ -320,7 +320,7 @@ class ClockCorrectionTests(unittest.TestCase):
         # The timer is played above. The lock without an end and a start of
         # the box that finds a local lock are read here.
         places = {
-            "src/utils/clockCorrection.cpp": "if (stored) dropSessionRules(preferences);",
+            "src/utils/clockCorrection.cpp": "    if (stored) {\n",
             "src/state/Actions.h": "auto setLocalPlay = []() {",
             "src/state/LKBX.wifi.cpp": "if (keepsLocalSession) {",
         }
