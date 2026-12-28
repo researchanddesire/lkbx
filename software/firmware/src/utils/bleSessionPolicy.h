@@ -25,6 +25,9 @@
 //    rad-ble asks `authorizeRequest` (services/rad_ble.cpp) before running
 //    them. First setup and an open box with no session are unchanged, and
 //    `wifi.scan` and `wifi.status` stay available.
+// 3. Nor while the box joins the network saved on its setup page
+//    (services/setupJoin.h): until that has ended the driver keeps what it is
+//    given in RAM only, and puts the box's own network back over it.
 //
 // No Arduino dependencies, so it is unit-tested on the host
 // (test_ble_session_policy).
@@ -54,15 +57,18 @@ enum class Verdict {
     allowed,
     sessionHeld,  // the box is locked or holds a locked or break session
     storageBusy,  // the stored lock state could not be read
+    joining,      // the box is joining the network saved on its setup page
 };
 
 // `box` needs storageRead, storedLocked and sessionHeld (readStoredLock in
-// services/rad_ble.cpp); the rest is not used.
+// services/rad_ble.cpp); the rest is not used. `joining`: setupJoin::running().
 inline Verdict wifiChangeVerdict(const char* operation,
-                                 const bleUpdate::BoxState& box) {
+                                 const bleUpdate::BoxState& box,
+                                 bool joining) {
     if (!changesWifiNetwork(operation)) return Verdict::allowed;
     if (!box.storageRead) return Verdict::storageBusy;
     if (box.storedLocked || box.sessionHeld) return Verdict::sessionHeld;
+    if (joining) return Verdict::joining;
     return Verdict::allowed;
 }
 
@@ -71,7 +77,8 @@ inline const char* code(Verdict verdict) {
     switch (verdict) {
         case Verdict::allowed: return "";
         case Verdict::sessionHeld: return "invalid_state";
-        case Verdict::storageBusy: return "busy";
+        case Verdict::storageBusy:
+        case Verdict::joining: return "busy";
     }
     return "invalid_state";
 }
@@ -84,6 +91,9 @@ inline const char* message(Verdict verdict) {
                    "unlocked with no session";
         case Verdict::storageBusy:
             return "Could not read the lock state; try again";
+        case Verdict::joining:
+            return "The box is joining the network saved on its setup page; "
+                   "try again in a minute";
     }
     return "Refused";
 }
