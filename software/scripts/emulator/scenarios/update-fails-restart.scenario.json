@@ -1,0 +1,15 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "update-fails-restart",
+  "name": "The start after a failed update",
+  "description": "The next start of a box whose update failed (update-fails), with the same release still on offer. The box remembers the attempt, so it does not try this release again by itself and goes to its home menu. A box that forgot it would restart for ever.",
+  "boot": {"after": "update-fails"},
+  "world": {"update": "fails"},
+  "milestones": [{"symbol": "LKBX::startUpdate", "label": "updating"}],
+  "limits": {"firmware_ms": 60000, "wall_s": 1500},
+  "expect": {"restarts": 0, "never": ["updating"], "milestones": ["hello", "wifi setup", "menu"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "chapter": "Home", "do": [{"at": 5000, "end": true}]}
+  ]
+}

@@ -188,6 +188,12 @@ namespace Str {
         constexpr char INIT_PAIRING_DESC_PREFIX[] PROGMEM =
             "Scan the QR code or enter code: ";
 
+        // The box belongs to an account. Its ID (utils/supportId.h) follows.
+        constexpr char ALREADY_PAIRED_TITLE[] PROGMEM = "Already Paired";
+        constexpr char ALREADY_PAIRED_DESC_PREFIX[] PROGMEM =
+            "This Lockbox is linked to an account. Not your account? Contact "
+            "support with this ID: ";
+
         constexpr char CALIBRATING_MOTOR_TITLE[] PROGMEM = "Calibrating Motor";
         constexpr char CALIBRATING_MOTOR_DESC[] PROGMEM =
             "Please do not turn off the device, it will restart when the "
@@ -298,8 +304,6 @@ namespace Str {
         constexpr char HELD_WAITING[] PROGMEM = "WAITING";
         constexpr char HELD_WAITING_FOR[] PROGMEM = "for Chaster";
 
-        // Timer unit defaults
-        constexpr char TIMER_DEFAULT[] PROGMEM = "10 minutes";
         // The Lock Timer page (home > Lock): its title, over the dial. Its
         // hints are the shared Back and Lock labels (rad-app#3399).
         constexpr char TIMER_TITLE[] PROGMEM = "Lock Timer";

@@ -188,11 +188,15 @@ class CommandGate {
     // `trustedNowMs` is the server-verified wall clock, or 0 while the clock
     // is not verified (only the reorder window and the ring apply then). With
     // a verified clock a command outside [now - max age, now + max lead] is
-    // refused as stale.
+    // refused as stale. `signedAtMs` receives the time an opened command was
+    // signed, 0 for every other result: a command inside the reorder window
+    // can be older than one that was opened before it.
     CommandGateResult open(const char* recipient, EnvelopeBinding binding,
                            const char* frame, std::size_t size, std::string& command,
-                           std::uint64_t trustedNowMs = 0) {
+                           std::uint64_t trustedNowMs = 0,
+                           std::uint64_t* signedAtMs = nullptr) {
         command.clear();
+        if (signedAtMs != nullptr) *signedAtMs = 0;
         if (!hasKey_) {
             if (signaturesRequired_) return CommandGateResult::unsignedRefused;
             command.assign(frame, size);
@@ -289,6 +293,7 @@ class CommandGate {
         ringNext_ = (ringNext_ + 1) % COMMAND_REPLAY_RING;
         if (ringCount_ < COMMAND_REPLAY_RING) ++ringCount_;
         if (timestamp > lastTimestamp_) lastTimestamp_ = timestamp;
+        if (signedAtMs != nullptr) *signedAtMs = timestamp;
         command.assign(reinterpret_cast<const char*>(plain.data()), plainLength);
         return CommandGateResult::opened;
     }

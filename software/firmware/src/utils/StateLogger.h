@@ -13,6 +13,7 @@
 #include "services/lastInteraction.h"
 #include "services/mqtt.h"
 #include "services/radPerf.h"
+#include "typeName.h"
 
 namespace sml = boost::sml;
 using namespace sml;
@@ -31,27 +32,29 @@ struct StateLogger {
 
     template <class SM, class TEvent>
     [[gnu::used]] void log_process_event(const TEvent&) {
-        const char* eventName = sml::aux::get_type_name<TEvent>();
-        if (strncmp(eventName, Str::Debug::SML_PREFIX, strlen(Str::Debug::SML_PREFIX)) == 0) {
-            ESP_LOGV(STATE_MACHINE_TAG, "event: %s", eventName);
+        constexpr TypeName event = typeName<TEvent>();
+        if (strncmp(event.text, Str::Debug::SML_PREFIX, strlen(Str::Debug::SML_PREFIX)) == 0) {
+            ESP_LOGV(STATE_MACHINE_TAG, "event: %.*s", event.length, event.text);
         } else {
-            ESP_LOGD(STATE_MACHINE_TAG, "event: %s", eventName);
+            ESP_LOGD(STATE_MACHINE_TAG, "event: %.*s", event.length, event.text);
         }
     }
 
     template <class SM, class TGuard, class TEvent>
     [[gnu::used]] void log_guard(const TGuard&, const TEvent&, bool result) {
         const char* resultString = result ? Str::Debug::GUARD_PASS : Str::Debug::GUARD_FAIL;
-        ESP_LOGD(STATE_MACHINE_TAG, "%s: %s (event: %s)", resultString,
-                 sml::aux::get_type_name<TGuard>(),
-                 sml::aux::get_type_name<TEvent>());
+        constexpr TypeName guard = typeName<TGuard>();
+        constexpr TypeName event = typeName<TEvent>();
+        ESP_LOGD(STATE_MACHINE_TAG, "%s: %.*s (event: %.*s)", resultString,
+                 guard.length, guard.text, event.length, event.text);
     }
 
     template <class SM, class TAction, class TEvent>
     [[gnu::used]] void log_action(const TAction&, const TEvent&) {
-        ESP_LOGD(STATE_MACHINE_TAG, "action: %s (event: %s)",
-                 sml::aux::get_type_name<TAction>(),
-                 sml::aux::get_type_name<TEvent>());
+        constexpr TypeName action = typeName<TAction>();
+        constexpr TypeName event = typeName<TEvent>();
+        ESP_LOGD(STATE_MACHINE_TAG, "action: %.*s (event: %.*s)", action.length,
+                 action.text, event.length, event.text);
     }
 
     template <class SM, class TSrcState, class TDstState>

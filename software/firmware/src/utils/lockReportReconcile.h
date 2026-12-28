@@ -30,6 +30,18 @@ inline bool serverMissedLock(bool sameSession, const char* localState,
     return serverStateHoldsLock(serverState) && serverLockEnd == 0;
 }
 
+// Whether the server's answer shows it does not know of the break this box is
+// on: it says the held session is plainly locked while the box stands open.
+// The break report was lost. The server then took the box for closed: when
+// Chaster closed the hygiene opening, it finished the break without asking
+// the wearer to come back, and the box ran into its own deadline. So the box
+// reports its break again, with the start it had, and the server records the
+// break or asks the wearer to end it.
+inline bool serverMissedBreak(bool sameSession, bool localOnBreak,
+                              const char* serverState) {
+    return sameSession && localOnBreak && strcmp(serverState, "locked") == 0;
+}
+
 // Whether a sync must keep the deadline the box already holds: same session,
 // still locked on the server, but the server carries no end time. A new
 // session without an end time is a permanent lock and keeps the server's 0.

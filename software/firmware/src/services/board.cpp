@@ -27,19 +27,16 @@
 #include "wm.h"
 
 void initPinConfig() {
-    bool switchPins = false;
+    bool swapped = false;
 
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::base);
-        switchPins = preferences.getBool(Keys::Base::isButtonInverted, false);
+        swapped = preferences.getBool(Keys::Base::isButtonInverted, false);
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
 
-    if (switchPins) {
-        Pins::MOTOR::A = 12;
-        Pins::Buttons::buttonEnter = 46;
-    }
+    Pins::setButtonSwapped(swapped);
 }
 
 void initMotorGPIO() {
