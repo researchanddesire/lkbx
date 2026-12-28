@@ -11,9 +11,8 @@
     {"symbol": "LKBX::drawUpdateCheckFailed", "label": "update not checked"}
   ],
   "limits": {"firmware_ms": 60000, "wall_s": 1500},
-  "expect": {"restarts": 0, "never": ["update not checked", "motor unlock"], "milestones": ["hello", "wifi setup", "updating", "install task", "locking", "locked"]},
+  "expect": {"restarts": 0, "never": ["wifi setup", "update not checked", "motor unlock"], "milestones": ["hello", "updating", "install task", "locking", "locked"]},
   "steps": [
-    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "updating"}]},
     {"after": "updating", "chapter": "Updating"},
     {"after": "locked", "chapter": "Locked again", "do": [{"at": 5000, "end": true}]}
   ]

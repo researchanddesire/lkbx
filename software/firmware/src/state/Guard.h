@@ -12,6 +12,7 @@
 #include "services/wm.h"
 #include "utils/chasterAsk.h"
 #include "utils/emergencyLockout.h"
+#include "utils/firstSetup.h"
 #include "utils/freezeState.h"
 #include "utils/heldLock.h"
 
@@ -20,14 +21,20 @@ static auto isOffline = []() { return !isOnline(); };
 
 static auto hasSavedWifiCredentials = []() { return wm.getWiFiIsSaved(); };
 
+// True once the box has been set up, and while it holds a lock
+// (utils/firstSetup.h).
 static auto hasFinishedOnboarding = []() {
-    bool result = false;
+    firstSetup::Stored stored;
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::base);
-        result = preferences.getBool(Keys::Base::hasBeenOnboarded, false);
+        stored.finished = preferences.getBool(Keys::Base::hasBeenOnboarded, false);
+        stored.paired = preferences.getBool(Keys::Base::isPaired, false);
+        stored.locked = preferences.getBool(Keys::Base::isLocked, false);
+        stored.read = true;
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
+    const bool result = firstSetup::isOver(stored);
     ESP_LOGD(GUARD_TAG, "hasFinishedOnboarding: %d", result);
     return result;
 };

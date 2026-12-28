@@ -773,34 +773,19 @@ class LKBX {
                 // Start the looping loading animation; it persists across every
                 // init.preflight.* step. QR states pause it; exits stop it.
                 "init.preflight"_s + on_entry<_> / (startLoadingAnimation),
-                "init.preflight"_s + done[!hasFinishedOnboarding] = "init.preflight.welcome"_s,
-                "init.preflight"_s + done = "init.preflight.wifiCheck"_s,
+                // Where each step of a start leads, and which pages wait for a
+                // press: the welcome and the setup errors in a first setup.
+#include "FirstSetupTransitions.inc"
 
                 // Welcome screen (first boot only) — QR, so pause the animation
                 "init.preflight.welcome"_s + on_entry<_> / (pauseLoadingAnimation, drawWelcomeQR, openWelcomeBlePairing),
-                "init.preflight.welcome"_s + buttonPress = "init.preflight.wifiCheck"_s,
-                "init.preflight.welcome"_s + backPress / (setOnboardingComplete) = "init.preflight.wifiCheck"_s,
-                // BLE provisioning: skip the portal and connect directly
-                "init.preflight.welcome"_s + wifi / (setOnboardingComplete, saveWifiSync) = "init.preflight.wifiConnecting"_s,
 
                 // Check WiFi and route accordingly
                 "init.preflight.wifiCheck"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_WIFI), checkWifi),
-                "init.preflight.wifiCheck"_s + done[hasSavedWifiCredentials] = "init.preflight.wifiConnecting"_s,
-                "init.preflight.wifiCheck"_s + done = "init.preflight.wifiSetup"_s,
 
                 "init.preflight.wifiConnecting"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_WIFI), startWifiConnection),
-                "init.preflight.wifiConnecting"_s + done = "init.preflight.updateCheck"_s,
-                // Returning devices must resume their saved timer and local
-                // controls even when the network cannot be reached on wake.
-                "init.preflight.wifiConnecting"_s + error[hasFinishedOnboarding] = "init.preflight.datetimeSync"_s,
-                "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NETWORK_UNREACHABLE)] = "init.preflight.wifiErrorNetwork"_s,
-                "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_AUTH_FAILED)] = "init.preflight.wifiErrorAuth"_s,
-                "init.preflight.wifiConnecting"_s + error[isError(ErrorT::WIFI_NO_IP)] = "init.preflight.wifiErrorNoIp"_s,
-                "init.preflight.wifiConnecting"_s + error[isError(ErrorT::SERVER_UNREACHABLE)] = "init.preflight.wifiErrorServer"_s,
 
                 "init.preflight.wifiSetup"_s + on_entry<_> / (pauseLoadingAnimation, openFirstSetupWifi),
-                "init.preflight.wifiSetup"_s + wifiConnected = "init.preflight.wifiConnecting"_s,
-                "init.preflight.wifiSetup"_s + buttonPress = "init.preflight.updateCheck"_s,
 
                 "init.preflight.wifiErrorNetwork"_s + on_entry<_> / (pauseLoadingAnimation, drawWifiErrorNetworkQR),
                 "init.preflight.wifiErrorNetwork"_s + buttonPress = "init.preflight.wifiSetup"_s,
@@ -819,19 +804,10 @@ class LKBX {
                 "init.preflight.wifiErrorServer"_s + backPress = "init.preflight.wifiCheck"_s,
 
                 "init.preflight.updateCheck"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_UPDATES), checkForUpdates),
-                "init.preflight.updateCheck"_s + done = "init.preflight.datetimeSync"_s,
-                "init.preflight.updateCheck"_s + forceUpdate / holdStart = "update"_s,
 
                 "init.preflight.datetimeSync"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_DATE), syncClockOnBoot),
-                "init.preflight.datetimeSync"_s + done = "init.preflight.mqttConnecting"_s,
 
                 "init.preflight.mqttConnecting"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_SESSION), startMqttConnection),
-                "init.preflight.mqttConnecting"_s + done = "init.preflight.pairingCheck"_s,
-                "init.preflight.mqttConnecting"_s + error[hasFinishedOnboarding && isMqttConnectionError] = "init.preflight.pairingCheck"_s,
-                "init.preflight.mqttConnecting"_s + error[isError(ErrorT::AUTH_RATE_LIMITED)] = "init.preflight.authRateLimited"_s,
-                "init.preflight.mqttConnecting"_s + error[isError(ErrorT::DASHBOARD_SIGN_IN_FAILED)] = "init.preflight.signInFailed"_s,
-                "init.preflight.mqttConnecting"_s + error[isError(ErrorT::DEVICE_KEY_FAILED)] = "init.preflight.deviceKeyFailed"_s,
-                "init.preflight.mqttConnecting"_s + error[isMqttConnectionError] = "init.preflight.mqttError"_s,
 
                 "init.preflight.authRateLimited"_s + on_entry<_> / (pauseLoadingAnimation, drawAuthRateLimitedQR),
                 "init.preflight.authRateLimited"_s + buttonPress = "init.preflight.mqttConnecting"_s,
@@ -855,20 +831,13 @@ class LKBX {
                 // Pairing check (phase 1): decide whether the code is needed,
                 // without showing it. Keeps the loading animation running.
                 "init.preflight.pairingCheck"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_PAIRING), startPairingCheck),
-                "init.preflight.pairingCheck"_s + done[needsPairing] = "init.preflight.pairingPrompt"_s,
-                "init.preflight.pairingCheck"_s + done = "init.preflight.syncLockState"_s,
-                "init.preflight.pairingCheck"_s + error[hasFinishedOnboarding] = "init.preflight.syncLockState"_s,
-                "init.preflight.pairingCheck"_s + error = "init.preflight.wifiErrorServer"_s,
 
                 // Pairing prompt (phase 2): only shown when not yet paired
                 "init.preflight.pairingPrompt"_s + on_entry<_> / (pauseLoadingAnimation, drawInitPairingQR, startPairingPoll),
 #include "PairingDisplayTransitions.inc"
-                "init.preflight.pairingPrompt"_s + event<PairingConfirmed> = "init.preflight.pairingSuccess"_s,
-                "init.preflight.pairingPrompt"_s + buttonPress = "init.preflight.syncLockState"_s,
 
                 // Brief success screen after pairing
                 "init.preflight.pairingSuccess"_s + on_entry<_> / (pauseLoadingAnimation, drawPage(&initPairingSuccessPage), startDelay),
-                "init.preflight.pairingSuccess"_s + done = "init.preflight.syncLockState"_s,
 
                 "init.preflight.syncLockState"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_SYNC), syncLockStateOnBoot),
                 "home"_s + on_entry<_> / [](LKBX &) { bootHttpDone = true; },
