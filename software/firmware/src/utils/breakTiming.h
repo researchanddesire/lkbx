@@ -28,6 +28,29 @@ inline bool shouldResumeBreak(bool wasActiveBreak, uint64_t savedBreakStart) {
     return wasActiveBreak && savedBreakStart > 0;
 }
 
+// The least a break has left when it is counted from a start in the past.
+constexpr uint64_t kShortestBreakLeftMs = 60000;
+
+// When a break that opens the box now began. Chaster counts a hygiene opening
+// from the moment it opened there, and the dashboard reports that moment with
+// the break (`reportedStart`). A box that was asleep or offline opens minutes
+// later. Counted from its own opening, its page promised time that Chaster
+// does not give, and a wearer who came back with minutes left was late there.
+//
+// The box still counts from its own opening when there is no such date (a
+// break the wearer starts on the box, or one no box has opened for yet) and
+// when the date cannot be this break's: ahead of the box's clock, or no later
+// than its last moment on a break. The same goes for a start so long ago that
+// next to nothing is left: the return is late on Chaster whatever the wearer
+// does, and the paddle must not close on them seconds after it has opened.
+inline uint64_t breakOpenedAt(uint64_t reportedStart, uint64_t breakLast,
+                              uint64_t breakMax, uint64_t now) {
+    if (reportedStart == 0 || reportedStart >= now) return now;
+    if (reportedStart <= breakLast) return now;
+    if (now - reportedStart + kShortestBreakLeftMs > breakMax) return now;
+    return reportedStart;
+}
+
 // Milliseconds remaining in the break window. Negative means the user is over
 // their break (drives the red "YOU ARE LATE" screen).
 inline int64_t breakTimeRemaining(uint64_t breakStart, uint64_t breakMax,

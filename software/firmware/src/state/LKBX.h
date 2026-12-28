@@ -178,6 +178,11 @@ class LKBX {
     void runUpdateCheck();
     void startUpdateInstall();
     static void updateTask(void *pvParameters);
+    // A start waits while the update its own check found is installed, and
+    // goes on when nothing gets installed.
+    void holdStart();
+    void resumeStart();
+    bool startWaits = false;
     void startWifiConnection();
     void startMqttConnection();
     // The steps of a start get their tasks from the delay task, a moment
@@ -636,8 +641,7 @@ class LKBX {
                     preferences.putBool(Keys::Base::isEBlocked, true);
                     preferences.putULong64(Keys::Base::emergencyEnd,
                                            emergencyEndDatetimeMs);
-                    preferences.putString(Keys::Base::emergencySession,
-                                          endedSession);
+                    recordEndedSessionLocked(endedSession);
                     preferences.end();
                     xSemaphoreGive(preferencesMutex);
 
@@ -766,6 +770,15 @@ class LKBX {
 
             auto needsPairing = [](LKBX &o) { return o.initNeedsPairing; };
 
+            // The start's own check found an update. The start waits for it
+            // and goes on when nothing gets installed
+            // (UpdateResultTransitions.inc).
+            auto holdStart = [](LKBX &o) { o.holdStart(); };
+            auto startGoesOn = [](LKBX &o, const Error &e) {
+                return o.startWaits && updateCheck::nothingInstalled(e.error);
+            };
+            auto resumeStart = [](LKBX &o) { o.resumeStart(); };
+
             return make_transition_table(
                 // clang-format off
                 *"init"_s + on_entry<_> / (drawHello),
@@ -827,7 +840,7 @@ class LKBX {
 
                 "init.preflight.updateCheck"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_UPDATES), checkForUpdates),
                 "init.preflight.updateCheck"_s + done = "init.preflight.datetimeSync"_s,
-                "init.preflight.updateCheck"_s + forceUpdate / stopLoadingAnimation = "update"_s,
+                "init.preflight.updateCheck"_s + forceUpdate / holdStart = "update"_s,
 
                 "init.preflight.datetimeSync"_s + on_entry<_> / (setLoadingText(Str::Screen::LOADING_DATE), syncClockOnBoot),
                 "init.preflight.datetimeSync"_s + done = "init.preflight.mqttConnecting"_s,
@@ -962,23 +975,11 @@ class LKBX {
                 "locking.preflight"_s + done[isLockedTimer] / sendMessage(Str::Protocol::LOCKED) = "locked.timer"_s,
                 "locking.preflight"_s + done[isLocked] / sendMessage(Str::Protocol::LOCKED) = "locked"_s,
                 "locking.preflight"_s + done / sendMessage(Str::Protocol::UNLOCKED) = "home"_s,
-                "locking.preflight"_s + error[isError(ErrorT::CANNOT_LOCK)] / (movePaddleToUnlock) = "locking.errorLock"_s,
-                // CANNOT_UNLOCK is in UnlockErrorTransitions.inc, below.
-                "locking.preflight"_s + error[isError(ErrorT::NO_BACKPLATE)] / (movePaddleToUnlock) = "locking.errorBackplate"_s,
+                // Its errors are in the two fragments below.
                 "locking.preflight"_s + forceUpdate = "update"_s,
 
-                "locking.errorLock"_s + on_entry<_> / (drawErrorLockQR),
-                "locking.errorLock"_s + buttonPress[isLockedTimer] / (lockTimerAction) = "locking"_s,
-                "locking.errorLock"_s + buttonPress[isLocked] / (lockAction) = "locking"_s,
-                "locking.errorLock"_s + backPress / clearCalibration = "calibrate"_s,
-                "locking.errorLock"_s + forceUpdate = "update"_s,
-
+#include "LockErrorTransitions.inc"
 #include "UnlockErrorTransitions.inc"
-
-                "locking.errorBackplate"_s + on_entry<_> / (movePaddleToUnlock, drawErrorNoBackplateQR),
-                "locking.errorBackplate"_s + buttonPress = "restart"_s,
-                "locking.errorBackplate"_s + backPress / clearCalibration = "calibrate"_s,
-                "locking.errorBackplate"_s + forceUpdate = "update"_s,
 
                 "acceptLock"_s + on_entry<_> / (drawAcceptLockQR, logOpen),
                 "acceptLock"_s + buttonPress[acceptOfferedLockSession] / (clearEBlock, lockTimerAction) = "locking"_s,
@@ -1215,6 +1216,8 @@ class LKBX {
     static void pollPairingTask(void *pvParameters);
     static void runPairingPoll(LKBX *plkbx);
     static void syncLockStateOnBootTask(void *pvParameters);
+    void openWithoutLock();
+    static void recordEndedSessionLocked(const String &sessionId);
     static void syncClockOnBootTask(void *pvParameters);
     static void retryClockSyncTask(void *pvParameters);
 
@@ -1228,6 +1231,9 @@ class LKBX {
     // task: it only notes that the read is wanted. The delay task runs it and
     // tries until one read has completed (serviceStateRead).
     void confirmServerClear() { stateReadPlan.want(); }
+    // The dashboard's word shows that it has not heard of the break this box
+    // is on: report the break again (serverMissedBreak).
+    void repeatUnheardBreak(const SyncOutcome &outcome);
     // Shown over the Wi-Fi setup page when its portal could not be opened,
     // so the page does not offer a network that is not there.
     void drawWifiSetupUnavailable();
@@ -1339,8 +1345,8 @@ class LKBX {
         const String report =
             createStateMessage(Str::Protocol::EMERGENCY, true, "");
         bool stored = false;
-        // Whether it reports the end of a dashboard session, as
-        // emergencyUnlockAction has just recorded.
+        // Whether it reports the end of a dashboard session: the one on
+        // record (emergencyUnlockAction).
         bool forSession = false;
         if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) ==
             pdTRUE) {

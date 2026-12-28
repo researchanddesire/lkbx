@@ -1,6 +1,7 @@
 #include "mqtt.h"
 
 #include <Arduino.h>
+#include <esp_crt_bundle.h>
 #include <esp_heap_caps.h>
 
 #include <atomic>
@@ -363,6 +364,14 @@ void destroyMqtt() {
     autoReconnectOff.store(false);
     linkActive.store(false);
     portalPause.clientGone();
+}
+
+void trustBroker(esp_mqtt_client_config_t& config) {
+#ifdef VERSIONDEV
+    config.cert_pem = LKBX_DEV_CA_PEM;
+#else
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+#endif
 }
 
 void rememberMqttSettings(const esp_mqtt_client_config_t& config,

@@ -12,6 +12,7 @@
 #include "constants/LogTags.h"
 #include "constants/PerferenceKeys.h"
 #include "services/settings.h"
+#include "utils/localLock.h"
 
 namespace {
 
@@ -214,6 +215,7 @@ bool saveLocalLockTimerDuration(uint64_t durationMs) {
         preferences.putULong64(Keys::Session::lockEnd, lockEndDatetime) ==
             sizeof(uint64_t) &&
         preferences.getULong64(Keys::Session::lockEnd, 0) == lockEndDatetime;
+    if (stored) dropSessionRules(preferences);
     preferences.end();
 
     if (stored) {

@@ -1,0 +1,17 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "turned-motor-lock",
+  "name": "A box whose motor turns the other way locks after it was calibrated again",
+  "description": "The next start of that box (turned-motor-calibrate): the timer it could not start is still stored, so the box locks and opens at its end. A box that lost what it knew about its motor drives the paddle open instead and ends on the page that says it could not lock.",
+  "milestones": [{"symbol": "LKBX::drawQRCode", "label": "message page"}],
+  "boot": {"after": "turned-motor-calibrate"},
+  "world": {"motor": "turned", "paddle": "as left"},
+  "limits": {"firmware_ms": 120000, "wall_s": 2400},
+  "expect": {"restarts": 0, "never": ["calibration"], "milestones": ["hello", "wifi setup", "locking", "motor lock", "locked", "motor unlock", "menu"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "locking"}]},
+    {"after": "locked", "chapter": "Locked"},
+    {"after": "motor unlock", "chapter": "Unlock at the end of the timer"},
+    {"after": "menu", "chapter": "Home", "do": [{"at": 5000, "end": true}]}
+  ]
+}
