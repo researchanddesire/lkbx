@@ -51,7 +51,7 @@ the repository. Never commit or upload an ELF, a flash image, `serial.log` or `u
 | TMR 1-3, hall 1-2, USB detect, Enter, Back | `digitalRead` answers from the model: the TMR sensors trip at 80, 85 and 90 % of travel, the backplate is on, USB power is present | `gdbside/world.py` |
 | Dial | its counter is written, four counts per detent; it stops at the ends the page has set, or goes round, as the library does. The library's acceleration is left out | `gdbside/world.py`, `gdbside/dial.py` |
 | Bluetooth | the controller is replaced by a small HCI responder; NimBLE starts and advertises to nobody | `gdbside/fake_hci.py` |
-| Wi-Fi | `esp_wifi_start` returns without a radio. The box has no saved network and no network: it never reaches the dashboard or the broker | |
+| Wi-Fi | `esp_wifi_start` returns without a radio. The box has no network: it never reaches the dashboard or the broker. Only the logins of the setup page get an answer (`wifi_save`): `esp_wifi_connect` and `esp_wifi_disconnect` then return success, and the end of a login is written where the core and the firmware keep it (`WiFi.status()`, `lostReason` in `services/setupJoin.cpp`) | `gdbside/world.py` |
 | Update check | offline the firmware finds that no update is due. A scenario can have one offered (`"update"`): the task that asks sees a network, the world answers `checkDatabaseForUpdate` for it and writes the decision that a verified offer leaves behind. The Updating page, the hand-over to the install task, the note of the attempt, what the box stops for an install and the guard against trying a failed release again are the firmware's own. The download is not played: `updateSoftware` returns that it failed | `gdbside/world.py`, `gdbside/offer.py` |
 | Watchdogs | disabled in QEMU (`wdt_disable`); a watchdog or brownout line in the log is still a finding | |
 | eFuse | a blank 1 KB file, new for every run: the MAC reads zero, no device key is burned, nothing persists | |
@@ -82,6 +82,8 @@ setup page on every start, so every scenario presses Enter there first.
 | `old-board-lock` | the same three starts (`old-board-first-boot`, `old-board-calibrate`) on board v1.0, whose right button and first motor pin have changed places | calibrating a box again keeps the place of its button: Enter works, the box locks and opens. A box that lost it stays on the Wi-Fi setup page |
 | `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
 | `setup-network` | the Wi-Fi setup page of a first start, left alone until its network has closed; then Enter twice, the first time on the dark screen | the page says that its network is off instead of keeping the QR code, and a touch opens the network again. It takes seven and a half minutes of firmware time, so pull requests don't play it: start the workflow by hand with `scenarios: setup-network` |
+| `wifi-setup` | the Wi-Fi setup page of a first start; a phone saves a network with a wrong password, then with the right one | the page says that the box is joining and that the password was wrong, the setup network stays on, and the second try leads on |
+| `wifi-wrong-password` | the start after `wifi-setup`, of a box that has a network: Settings, Wi-Fi Settings; a phone saves the network with a wrong password, and Back leaves the page | the page says that the password was wrong, and the box logs in to its own network again |
 
 ### Write a scenario
 
@@ -103,10 +105,13 @@ of firmware time later: `press` (held ms; `which`: `enter` or `back`; `times`, `
 wakes the screen), `encoder` (counts; unlike the real dial
 it does not light a dark screen) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`
 (`true`; `false`: off; `"passing"`: off, with its magnets at the first two sensors of the paddle),
-`usb`, `paddle` (`stuck`: it stays where it is and the motor stalls; `free`), `end`. `label` puts an event into the run, `chapter` a chapter. Milestones: `hello`,
+`usb`, `paddle` (`stuck`: it stays where it is and the motor stalls; `free`), `wifi_save` (`"joins"` or
+`"fails"`: a phone saves a network on the setup page, and the router takes its password or refuses
+it), `end`. `label` puts an event into the run, `chapter` a chapter. Milestones: `hello`,
 `calibration`, `motor calibration`, `welcome`, `wifi setup`, `menu`, `timer page`, `locking`,
-`locked`, `ready to unlock`, `lock menu`, `motor lock`, `motor unlock`, `restart`; a scenario can
-add its own with `"milestones": [{"symbol": "LKBX::drawSettings", "label": "settings"}]`.
+`locked`, `ready to unlock`, `lock menu`, `motor lock`, `motor unlock`, `restart`, `wifi joined`,
+`wifi refused` and `own wifi login` (a login to the saved network, not to one from the setup page);
+a scenario can add its own with `"milestones": [{"symbol": "LKBX::drawSettings", "label": "settings"}]`.
 `"world"` sets the model: `{"paddle": "locked", "backplate": false, "usb": false, "expect_restart": true}`,
 and which box it is: `"board": "v1.0"` has the right button on GPIO46 and the motor's first pin on
 GPIO12 (from v1.1 on they are the other way round), and `"motor": "turned"` turns the other way.

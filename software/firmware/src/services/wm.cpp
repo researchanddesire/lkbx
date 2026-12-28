@@ -19,6 +19,7 @@
 #include "services/memoryWatch.h"
 #include "services/mqtt.h"
 #include "services/serverOnline.h"
+#include "services/setupJoin.h"
 #include "tasks/TaskStart.h"
 #include "utils/networkRecovery.h"
 #include "utils/setupNetwork.h"
@@ -98,6 +99,7 @@ void initWM() {
     wm.setDebugOutput(false);
     WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
         clearServerOnline();
+        setupJoin::noteStationLost(info.wifi_sta_disconnected.reason);
         // Why the station dropped, with the memory picture: a box that lost
         // its network for minutes (2026-11-16 rig run on R8) left nothing in
         // the log to say whether the link itself had gone. At most one line
@@ -118,12 +120,12 @@ void initWM() {
                      heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
     }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
-    // Leave WiFi.persistent at its default (true) so WiFiManager's
-    // post-portal WiFi.begin(ssid, pass) writes credentials to NVS and
-    // they survive reboots. Setting persistent(false) here was the bug
-    // that caused the captive portal to reappear on every boot.
+    // Leave WiFi.persistent at its default (true): the driver then keeps the
+    // box's network in NVS, and it survives reboots. Setting
+    // persistent(false) here was the bug that caused the captive portal to
+    // reappear on every boot. Only a network that the box has not joined yet
+    // is held in RAM (services/setupJoin.h).
     WiFi.begin();
-    wm.setCleanConnect(true);
     // No "info" page: it shows the station MAC, which identifies the box to
     // the dashboard and broker, to anyone who joins the open setup network.
     const char *portalMenu[] = {"wifinoscan", "exit"};
@@ -142,14 +144,15 @@ void initWM() {
         for (const char *route : lockbox::security::PORTAL_REFUSED_ROUTES) {
             wm.server->on(route, HTTP_ANY, refused, []() {});
         }
+        // Save, in place of WiFiManager's own: the network is stored once the
+        // box is on it, and the phone hears how it went.
+        wm.server->on("/wifisave", HTTP_ANY, setupJoin::answerPhone);
     });
     wm.setAPStaticIPConfig(kPortalApIp, kPortalGateway, kPortalSubnet);
     wm.setCaptivePortalEnable(true);
     wm.setClass(Str::Wifi::WM_CLASS);
     wm.setConfigPortalBlocking(false);
     wm.setConfigPortalTimeout(setupNetwork::kUnattendedS);
-    wm.setSaveConfigCallback(
-        []() { lkbx->sm->process_event(WifiConnected{}); });
 }
 
 namespace {
@@ -228,27 +231,46 @@ void processWifiTask(void *pvParameters) {
     // activity log task takes the page over (serviceClosedPage).
     OpenSetupNetwork network(lastTouch);
     while (pageStillOpen()) {
-        wm.setConfigPortalTimeout(network.timeLimitS(lastTouch));
+        // The network stays on while the box joins the one that was saved.
+        wm.setConfigPortalTimeout(
+            setupJoin::running() ? 0 : network.timeLimitS(lastTouch));
         wm.process();
         if (!wm.getConfigPortalActive()) {
-            // Joining a network closes it as well, and has left the page.
             if (pageStillOpen()) {
                 portalClosedTouch.store(network.touchedMs());
                 portalClosedItself.store(true);
             }
             break;
         }
+        switch (setupJoin::service()) {
+            case setupJoin::Step::CHANGED:
+                // The person is looking at the phone: light the box's screen,
+                // which says the same.
+                setNotIdle(Str::Input::WIFI_JOIN);
+                lkbx->sm->process_event(WifiJoinChanged{});
+                break;
+            case setupJoin::Step::JOINED:
+                // Leaves the page, which ends this loop.
+                lkbx->sm->process_event(WifiConnected{});
+                break;
+            case setupJoin::Step::NOTHING:
+                break;
+        }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 
-    // Guard: only stop the portal if it's still active.
-    // WiFiManager may have already torn down its web server
-    // after a successful connection, so calling stop blindly
-    // would dereference a null pointer.
+    // A box that was taken off its own network for one it could not join.
+    const bool offOwnNetwork = setupJoin::cancel();
+
+    // Guard: only stop the portal if it's still active. WiFiManager has torn
+    // down its web server when it closed the portal by itself, so calling
+    // stop blindly would dereference a null pointer.
     if (wm.getConfigPortalActive()) {
         wm.stopConfigPortal();
         wm.process();
     }
+    // Before the client: it needs the network.
+    if (offOwnNetwork && wm.getWiFiIsSaved()) WiFi.begin();
     resumeMqttAfterPortal();
     // The most this task ever needed of its stack, for the rig: Tasks::wifi
     // is sized from this line, and R8 often has no free block much larger
