@@ -38,7 +38,7 @@ Development profiles talk only to the local fixture services; their generated cr
 
 ## Hardware BOMs
 
-`hardware/<product>/bom.csv` follows the [BOM standard](https://dev.researchanddesire.com/meta/bom-standard/) — fixed columns, closed category codes, `–` for empty cells. **Anyone is welcome to edit `bom.csv` directly and push/PR — as long as `bom-lint` passes, it's good.** Only the schema is vendored read-only at `.github/workflows/scripts/bom.schema.json` (do not hand-edit — synced from [`dev-docs`](https://github.com/researchanddesire/dev-docs)).
+`hardware/<product>/bom.csv` follows the [BOM standard](https://dev.researchanddesire.com/meta/bom-standard/) — fixed columns, closed category codes, `–` for empty cells. **Anyone is welcome to edit `bom.csv` directly and push/PR — as long as `bom-lint` passes, it's good.** `bom-lint` reads the schema from [`dev-docs`](https://github.com/researchanddesire/dev-docs) on every run.
 
 ## Licenses
 
