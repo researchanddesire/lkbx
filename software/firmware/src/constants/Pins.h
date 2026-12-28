@@ -46,6 +46,12 @@ namespace Pins {
         constexpr int mode = 47;  // Mode
     }
 
+    // Two boards are about: up to v1.0 the right button is on GPIO46 and the
+    // motor's first pin on GPIO12, and from v1.1 on the other way round.
+    // Calibration finds out which one it is (isButtonInverted).
+    void setButtonSwapped(bool swapped);
+    bool isButtonSwapped();
+
     namespace Encoder {
         // Encoder input pins
         constexpr int encoderA = 13;

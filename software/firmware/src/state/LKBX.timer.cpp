@@ -3,6 +3,7 @@
 #include "LockboxDuration.h"
 
 #include "Fonts/FreeSans9pt7b.h"
+#include "utils/timerDial.h"
 #include "utils/timerDialLabel.h"
 
 namespace {
@@ -21,17 +22,17 @@ constexpr uint32_t kAfterPictureMs = 5;
 
 }  // namespace
 
-static void drawArc(Adafruit_GFX &gfx, int rawSteps, int value, int min,
-                    int max) {
+// The arc over the time: how far the dial is through the unit it is in.
+static void drawArc(Adafruit_GFX &gfx, const timerDial::Step &step) {
     const int RADIUS = 64;
     const int INNER_RADIUS = 54;
     const int CENTER_X = 64;
     const int CENTER_Y = 64;
 
-    float percent = map(value, min, max, 0, 100);
+    float percent = map(step.index, 0, step.steps, 0, 100);
 
     // Set the max steps to 90 and min steps to 2
-    int steps = constrain(rawSteps, 2, 45);
+    int steps = constrain(step.steps, 2, 45);
 
     int activeSteps = round(steps * (percent / 100.0));
 
@@ -49,21 +50,6 @@ static void drawArc(Adafruit_GFX &gfx, int rawSteps, int value, int min,
     }
 }
 
-const int offsetMinutes = 1;
-const int offsetHours = 2;
-const int offsetDays = 1;
-const int offsetWeeks = 4;
-const int offsetMonths = 2;
-const int offsetYears = 1;
-
-const int maxSeconds = 120;
-const int maxMinutes = maxSeconds + 120 - offsetMinutes;
-const int maxHours = maxMinutes + 24 - offsetHours;
-const int maxDays = maxHours + 30 - offsetDays;
-const int maxWeeks = maxDays + 8 - offsetWeeks;
-const int maxMonths = maxWeeks + 12 - offsetMonths;
-const int maxYears = maxMonths + 1000 - offsetYears;
-
 // The timer page's work, until the page is left.
 static void runTimerConfig(LKBX *lkbx) {
     // The title and hints at once, then the dial. The page this visit asked
@@ -79,12 +65,10 @@ static void runTimerConfig(LKBX *lkbx) {
     auto isInCorrectState = [](LKBX *lkbx) { return lkbx->sm->is("timer"_s); };
 
     bool isFirstRun = true;
-    int lastEncoderValue = 0;
+    int lastPosition = -1;
 
-    // 10 minutes, written in ms.
-    uint64_t duration = 600000;
+    uint64_t duration = 0;
     char durationString[24];
-    strncpy(durationString, Str::Screen::TIMER_DEFAULT, sizeof(durationString));
 
     while (isInCorrectState(lkbx)) {
         // If we're sleeping, don't draw anything. The idle task watches the
@@ -94,15 +78,17 @@ static void runTimerConfig(LKBX *lkbx) {
             continue;
         }
 
-        int encoderValue =
-            constrain(maxYears - lkbx->encoder.readEncoder(), 30, maxYears);
+        // The encoder's count falls while the dial is turned up.
+        const int position =
+            constrain(timerDial::kLastPosition - lkbx->encoder.readEncoder(),
+                      0L, static_cast<long>(timerDial::kLastPosition));
 
         // The page was entered again while this task was still running, or
         // a notice was drawn over the dial: paint the whole page again, its
         // title and hints included. A notice stays up until the dial is
         // turned.
         const LKBX::TimerPage shown = lkbx->timerPage.load();
-        const bool turned = encoderValue != lastEncoderValue;
+        const bool turned = position != lastPosition;
         if (shown == LKBX::TimerPage::REDRAW ||
             (shown == LKBX::TimerPage::NOTICE && turned)) {
             if (!lkbx->drawTimerFrame()) {
@@ -120,57 +106,11 @@ static void runTimerConfig(LKBX *lkbx) {
             continue;
         }
 
-        // the first 120 ticks are in units of seconds,
-        // the next 120 ticks are in units of minutes,
-        // then next 22 ticks are in units of hours,
-        // the next 30 ticks are in units of days.
-        // the next 52 ticks are in units of weeks.
-        // the next 12 ticks are in units of months.
-        // all the remaining ticks are in units of years.
-        using lockbox::security::DurationUnit;
-        using lockbox::security::durationMilliseconds;
-        int count = 0;
-        DurationUnit unit = DurationUnit::Seconds;
-        // The first and last tick of the unit the dial is in.
-        int first = 0;
-        int last = maxSeconds;
-        // The arc starts at 30 seconds, the shortest lock.
-        int arcFrom = 30;
-        if (encoderValue < maxSeconds) {
-            count = encoderValue;
-        } else if (encoderValue < maxMinutes) {
-            count = encoderValue - maxSeconds + offsetMinutes;
-            unit = DurationUnit::Minutes;
-            arcFrom = first = maxSeconds;
-            last = maxMinutes;
-        } else if (encoderValue < maxHours) {
-            count = encoderValue - maxMinutes + offsetHours;
-            unit = DurationUnit::Hours;
-            arcFrom = first = maxMinutes;
-            last = maxHours;
-        } else if (encoderValue < maxDays) {
-            count = encoderValue - maxHours + offsetDays;
-            unit = DurationUnit::Days;
-            arcFrom = first = maxHours;
-            last = maxDays;
-        } else if (encoderValue < maxWeeks) {
-            count = encoderValue - maxDays + offsetWeeks;
-            unit = DurationUnit::Weeks;
-            arcFrom = first = maxDays;
-            last = maxWeeks;
-        } else if (encoderValue < maxMonths) {
-            count = encoderValue - maxWeeks + offsetMonths;
-            unit = DurationUnit::Months;
-            arcFrom = first = maxWeeks;
-            last = maxMonths;
-        } else {
-            count = encoderValue - maxMonths + offsetYears;
-            unit = DurationUnit::Years;
-            arcFrom = first = maxMonths;
-            last = maxYears;
-        }
-        const bool validDuration = durationMilliseconds(count, unit, duration);
-        timerDial::formatLabel(durationString, sizeof(durationString), count, unit);
+        const timerDial::Step step = timerDial::at(position);
+        const bool validDuration = lockbox::security::durationMilliseconds(
+            step.count, step.unit, duration);
+        timerDial::formatLabel(durationString, sizeof(durationString),
+                               step.count, step.unit);
 
         if (!validDuration) {
             ESP_LOGW(TIMER_TAG, "Rejected invalid timer duration");
@@ -193,7 +133,7 @@ static void runTimerConfig(LKBX *lkbx) {
             Adafruit_GFX &gfx = lkbx->display;
             gfx.fillRect(kDialLeft, kDialTop, kDialSize, kDialSize,
                          ST77XX_BLACK);
-            drawArc(gfx, last - first, encoderValue, arcFrom, last);
+            drawArc(gfx, step);
 
             int16_t x1, y1;
             uint16_t w, h;
@@ -206,7 +146,7 @@ static void runTimerConfig(LKBX *lkbx) {
 
         lkbx->duration = duration;
 
-        lastEncoderValue = encoderValue;
+        lastPosition = position;
         isFirstRun = false;
 
         vTaskDelay(pdMS_TO_TICKS(kAfterPictureMs));
@@ -238,8 +178,8 @@ void LKBX::drawTimerConfig() {
     timerPage.store(TimerPage::REDRAW);
 
     encoder.setAcceleration(100);
-    encoder.setBoundaries(30, maxYears, false);
-    encoder.setEncoderValue(maxYears - 120);
+    encoder.setBoundaries(0, timerDial::kLastPosition, false);
+    encoder.setEncoderValue(timerDial::kLastPosition - timerDial::kOpensAt);
 
     if (TaskHandles::timerConfig != nullptr) {
         // The task of the previous visit has not ended yet: it repaints the

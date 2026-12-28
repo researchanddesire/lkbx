@@ -87,14 +87,48 @@ class BuiltInScenarios(unittest.TestCase):
             own = {m["label"] for m in sc.get("milestones", [])}       # milestones the scenario adds itself
             self.assertLessEqual(set(sc.get("expect", {}).get("milestones", [])), known | own, name)
 
-    def test_a_scenario_that_starts_after_another_names_one_that_starts_from_the_primed_image(self):
+    def test_a_scenario_that_starts_after_another_plays_the_same_box(self):
+        def box(sc):
+            return {key: value for key, value in sc.get("world", {}).items() if key in ("board", "motor")}
+
         chained = 0
         for name in sorted(os.listdir(os.path.join(HERE, "scenarios"))):
             sc = load(name[:-len(".scenario.json")])
             if "after" in sc.get("boot", {}):
                 chained += 1
-                self.assertEqual(load(sc["boot"]["after"]).get("boot", {}), {}, name)
-        self.assertGreaterEqual(chained, 1)
+                self.assertEqual(box(load(sc["boot"]["after"])), box(sc), name)
+        self.assertGreaterEqual(chained, 6)
+
+    def test_a_box_that_was_calibrated_again_has_to_lock_and_open(self):
+        for box, world in (("turned-motor", {"motor": "turned"}), ("old-board", {"board": "v1.0"})):
+            w, p = play(load(f"{box}-first-boot"), {
+                2000: "hello", 4700: "calibration", 6500: "motor calibration", 6600: "motor lock",
+                9900: "motor unlock", 13000: "restart"})
+            self.assertTrue(p.finished, box)
+
+            again = load(f"{box}-calibrate")
+            self.assertEqual(again["world"], dict(world, paddle="as left", expect_restart=True))
+            w, p = play(again, {
+                2000: "hello", 5150: "message page", 5250: "welcome", 7600: "message page", 7700: "wifi setup",
+                11000: "menu", 14500: "timer page", 20300: "motor lock", 20600: "locking", 22600: "motor unlock",
+                22700: "message page", 28000: "calibration", 30500: "motor calibration", 30600: "motor lock",
+                33900: "motor unlock", 38000: "restart"})
+            self.assertTrue(p.finished, box)
+            self.assertEqual([what for _, kind, what in w.log if kind == "backplate"], [False, True])
+
+            lock = load(f"{box}-lock")
+            self.assertEqual(lock["world"], dict(world, paddle="as left"))
+            w, p = play(lock, {2000: "hello", 5250: "wifi setup", 9000: "motor lock", 9300: "locking", 11500: "locked",
+                               49000: "motor unlock", 51000: "menu"})
+            self.assertTrue(p.finished, box)
+
+        # The two boxes that lost their settings: one drives its paddle open at "lock" and shows its
+        # error page, the other does not see its right button. Neither run comes to its end.
+        _, p = play(load("turned-motor-lock"), {2000: "hello", 5250: "wifi setup", 9000: "motor lock", 9300: "locking",
+                                                11400: "motor unlock", 11500: "message page"})
+        self.assertFalse(p.finished)
+        _, p = play(load("old-board-lock"), {2000: "hello", 5250: "wifi setup"})
+        self.assertFalse(p.finished)
 
     def test_held_lock_restart_ends_locked_and_never_asks_for_an_open_paddle(self):
         sc = load("held-lock-restart")
@@ -189,6 +223,10 @@ class Validation(unittest.TestCase):
             self.base(boot={"primed": 0}),
             self.base(boot={"after": "x"}),                        # itself
             self.base(boot={"after": "locked-box", "primed": False}),
+            self.base(world={"motor": "sideways"}),
+            self.base(world={"board": "v2"}),
+            self.base(world={"padle": "locked"}),
+            self.base(world={"paddle": "as left"}),                # by which run?
             self.base(expect={"never": ["no such milestone"]}),
             self.base(expect={"never": "menu"}),
         ]

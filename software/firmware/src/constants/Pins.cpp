@@ -11,4 +11,11 @@ namespace Pins {
         int B = 45;  // MTR2
     }
 
+    void setButtonSwapped(bool swapped) {
+        Buttons::buttonEnter = swapped ? 46 : 12;
+        MOTOR::A = swapped ? 12 : 46;
+    }
+
+    bool isButtonSwapped() { return Buttons::buttonEnter == 46; }
+
 }

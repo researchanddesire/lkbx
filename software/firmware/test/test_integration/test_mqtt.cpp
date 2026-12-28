@@ -53,7 +53,7 @@ void test_mqtt_status() {
     mqtt_cfg.lwt_retain = true;
     mqtt_cfg.keepalive = 15;
     mqtt_cfg.buffer_size = 4096;
-    mqtt_cfg.cert_pem = root_ca;
+    trustBroker(mqtt_cfg);
 
     mqttClient = esp_mqtt_client_init(&mqtt_cfg);
     TEST_ASSERT_NOT_NULL_MESSAGE(mqttClient, "MQTT client should init");

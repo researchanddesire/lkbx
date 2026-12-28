@@ -22,7 +22,7 @@
 "locked.frozen"_s + freezeState[!isFrozen] = "locked"_s,
 "locked.frozen"_s + locktimer / switchToTimer,
 "locked.frozen"_s + lock / switchToLock,
-"locked.frozen"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+"locked.frozen"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "locked.frozen"_s + unlock / (clearLocalPlay, unlockAction) = "locking"_s,
 "locked.frozen"_s + breakE = "locked.break"_s,
 "locked.frozen"_s + forceUpdate = "update"_s,

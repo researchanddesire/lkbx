@@ -39,6 +39,26 @@ static void stampBreakEnd() {
     xSemaphoreGive(preferencesMutex);
 }
 
+// When the break that opens the box now began (utils/breakTiming.h). The
+// caller holds the preferences with the session namespace open.
+static uint64_t newBreakStartLocked(uint64_t now) {
+    // The dashboard knows nothing of the breaks of an owner's session, which
+    // count from the box's own opening (services/ownerSession.h).
+    const uint64_t reported = preferences.isKey(Keys::Session::ownerApp)
+                                  ? 0
+                                  : reportedBreakStart();
+    const uint64_t start = breakOpenedAt(
+        reported, preferences.getULong64(Keys::Session::breakLast, 0),
+        preferences.getULong64(Keys::Session::breakMax, 0), now);
+    if (start != now) {
+        ESP_LOGI(BREAK_TIMER_TAG,
+                 "This break began %llu s before the box opened; counting "
+                 "from there",
+                 (now - start) / 1000);
+    }
+    return start;
+}
+
 // A break begins. The session's namespace is open. What the box remembers of a
 // break it lost its clock on is not this one's (utils/ownerSession.h).
 static void storeBreakStart(uint64_t startMs) {
@@ -116,7 +136,7 @@ static void runBreakTimer(LKBX *plkbx) {
             ESP_LOGD(BREAK_TIMER_TAG, "Resuming break from %llu", breakStart);
         } else if (onBreakPage) {
             // Start new break - persist the start time and set active flag
-            breakStart = currentDatetimeMs;
+            breakStart = newBreakStartLocked(currentDatetimeMs);
             storeBreakStart(breakStart);
             ESP_LOGD(BREAK_TIMER_TAG, "Starting new break at %llu", breakStart);
         } else {
@@ -270,7 +290,8 @@ static void runBreakTimer(LKBX *plkbx) {
                 ESP_LOGI(BREAK_TIMER_TAG,
                          "Break expired (late by %llu ms), ending break",
                          lateMs);
-                breakEnded = plkbx->sm->process_event(Done{});
+                breakEnded = plkbx->sm->process_event(
+                    Error{.error = ErrorT::BREAK_OVER});
             }
         } else {
             snprintf(breakMsg, sizeof(breakMsg), "%s%s",
@@ -353,7 +374,7 @@ void LKBX::startBreakTimer() {
             lockboxGetTimeOfDay(&tv, nullptr);
             now = ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
 
-            storeBreakStart(now);
+            storeBreakStart(newBreakStartLocked(now));
             ESP_LOGD(TASKDEBUG_TAG, "Break flag set synchronously at %llu",
                      now);
         }
@@ -366,6 +387,20 @@ void LKBX::startBreakTimer() {
     startTaskWithRetry(startBreakTimerTask, Tasks::breakTimer, this,
                        &TaskHandles::breakTimer);
 }
+
+// The dashboard says the session is locked while the box stands open on a
+// break (serverMissedBreak in utils/lockReportReconcile.h). Report the break
+// again. The dashboard then records it, or asks the wearer to end it when
+// Chaster has closed the opening by now. Asked wherever the dashboard's word
+// arrives while the box is running; a box that starts reports the break it
+// resumes from the break page itself.
+void LKBX::repeatUnheardBreak(const SyncOutcome &outcome) {
+    if (!outcome.serverMissedBreak || !isOnActiveBreak()) return;
+    ESP_LOGW(MQTT_TAG,
+             "Server has no record of the break this box is on, re-reporting");
+    sendMessage(Str::Protocol::BREAK);
+}
+
 void LKBX::checkBreakCooldown() {
     if (sm->is("locked.breakCooldown"_s) &&
         uint32_t(millis() - breakCooldownUpdatedMs) >= 1000) {

@@ -6,6 +6,7 @@
 #include "constants/PerferenceKeys.h"
 #include "constants/strings.h"
 #include "tasks/TaskParams.h"
+#include "utils/calibration.h"
 #include "utils/motorWatch.h"
 
 // The end of a movement; see utils/motorWatch.h. Every movement counts lockId
@@ -232,17 +233,12 @@ void Motor::calibrate(bool force) {
     delay(3000);
     bool isUnlocked = !isPaddleLocked();
 
-    if (isLocked && isUnlocked) {
-        // the motor is not inverted.
-        isInverted = false;
-        isCalibrated = true;
-    } else if (!isLocked && !isUnlocked) {
-        // the motor is inverted.
-        isInverted = true;
-        isCalibrated = true;
-    } else {
-        isCalibrated = false;
-    }
+    // Both movements ran with the direction the box had stored, so they say
+    // whether that one is right.
+    const auto result =
+        calibration::judgeMotor(isInverted, isLocked, isUnlocked);
+    isInverted = result.inverted;
+    isCalibrated = result.calibrated;
 
     ESP_LOGD(MOTOR_TAG, "isInverted: %d", isInverted);
 
