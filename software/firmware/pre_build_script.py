@@ -23,10 +23,6 @@ if "espidf" in env.get("PIOFRAMEWORK", []):
     # Every image for a device gets the reviewed SDK fix, whatever its profile is called.
     load(project.parent / "scripts/patch_sdk_security.py").install(env)
     load(project / "heavy_sources.py").install(env)
-    # The transition table in src/state/LKBX.h nests one template per state its
-    # rows name, two a row. A build with owner control has more of them than
-    # the 900 GCC allows by default (src/state/OwnerTransitions.inc).
-    env.Append(CXXFLAGS=["-ftemplate-depth=1200"])
 
 if profile in {"development-r2", "development-r8", "development-r8-virtual-efuse"}:
     # Local fixture configuration and services live in software/dev.
