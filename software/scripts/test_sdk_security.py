@@ -41,7 +41,7 @@ class PatchTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), original_bytes)
 
     def test_copies_do_not_overwrite_each_other(self):
-        names = [backport.source.name for backport in security.BACKPORTS]
+        names = [(backport.sdk.folder, backport.source.name) for backport in security.BACKPORTS]
         self.assertEqual(len(names), len(set(names)))
 
     def test_a_missing_or_repeated_line_is_refused(self):
@@ -50,6 +50,82 @@ class PatchTests(unittest.TestCase):
                 security.free_hung_crash_handler(text)
         with self.assertRaisesRegex(RuntimeError, "Expected one"):
             security.stop_other_core_before_caches(security.DISABLE_CACHES)
+
+
+# Excerpt of arduino-esp32 2.0.17 libraries/WebServer/src/Parsing.cpp.
+PARSER = '''bool WebServer::_parseRequest(WiFiClient& client) {
+        } else if (headerValue.startsWith(F("multipart/"))){
+          boundaryStr = headerValue.substring(headerValue.indexOf('=') + 1);
+          boundaryStr.replace("\\"","");
+          isForm = true;
+        }
+      if (!_parseForm(client, boundaryStr, _clientContentLength)) {
+        return false;
+      }
+}
+'''
+PARSE_REQUEST = ".text._ZN9WebServer13_parseRequestER10WiFiClient"
+CHECK = ".text." + security.BOUNDARY_CHECK
+
+
+def sections(*names, address="0x42012340"):
+    return "".join(f" {name}\n                {address}      0x9b6 libWebServer.a(Parsing.cpp.o)\n" for name in names)
+
+
+def link_map(kept="", discarded=""):
+    return f"Discarded input sections\n\n{discarded}\nLinker script and memory map\n\n{kept}"
+
+
+class BoundaryTests(unittest.TestCase):
+    def test_the_check_stands_before_the_form_is_read(self):
+        patched = security.bound_multipart_boundary(PARSER)
+        self.assertTrue(patched.startswith(security.BOUNDARY_RULE))
+        check = patched.index(f"if (!{security.BOUNDARY_CHECK}(boundaryStr.length())) {{")
+        self.assertLess(check, patched.index("isForm = true;"))
+        self.assertLess(check, patched.index("_parseForm(client, boundaryStr"))
+        self.assertIn("return false;\n          }\n          isForm = true;", patched)
+
+    def test_another_parser_is_refused(self):
+        for changed in (PARSER.replace("boundaryStr.replace(", "boundaryStr.remove("),
+                        PARSER.replace("WiFiClient& client", "NetworkClient &client"), PARSER + PARSER):
+            with self.subTest(changed[:40]), self.assertRaisesRegex(RuntimeError, "Expected one"):
+                security.bound_multipart_boundary(changed)
+
+    def test_boundaries_of_1_to_70_characters_pass(self):
+        compiler = os.environ.get("CXX") or shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        self.assertIsNotNone(compiler, "A C++ compiler is required")
+        with tempfile.TemporaryDirectory(prefix="lkbx-boundary-") as temporary:
+            source, program = Path(temporary) / "rule.cpp", Path(temporary) / "rule"
+            source.write_text("#include <cstddef>\n#include <cstdio>\n" + security.BOUNDARY_RULE + f"""
+int main() {{
+  const size_t lengths[] = {{0, 1, 38, 70, 71, 1000}};
+  for (size_t length : lengths)
+    if ({security.BOUNDARY_CHECK}(length)) std::printf("%zu ", length);
+}}
+""")
+            subprocess.run([compiler, "-std=c++17", str(source), "-o", str(program)], check=True)
+            passed = subprocess.run([str(program)], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(passed.split(), ["1", "38", "70"])
+
+    def verify(self, text):
+        with tempfile.TemporaryDirectory(prefix="lkbx-map-") as temporary:
+            path = Path(temporary) / "firmware.map"
+            path.write_text(text)
+            security.verify_link_map(path)
+
+    def test_an_image_with_the_check_is_accepted(self):
+        self.verify(link_map(sections(PARSE_REQUEST, CHECK)))
+        self.verify(link_map(sections(PARSE_REQUEST) + f" {CHECK} 0x42012340 0x10 libWebServer.a(Parsing.cpp.o)\n"))
+        self.verify(link_map(sections(".text.setup")))                       # no web server in the image
+
+    def test_an_image_without_the_check_is_refused(self):
+        for text in (link_map(sections(PARSE_REQUEST)),
+                     link_map(sections(PARSE_REQUEST), discarded=sections(CHECK, address="0x0")),
+                     link_map(sections(PARSE_REQUEST) + sections(CHECK, address="0x0"))):
+            with self.assertRaisesRegex(RuntimeError, "without the multipart boundary check"):
+                self.verify(text)
+        with self.assertRaisesRegex(RuntimeError, "no unique list"):
+            self.verify("")
 
 
 class BuildTests(unittest.TestCase):
@@ -62,20 +138,33 @@ class BuildTests(unittest.TestCase):
             for backport in security.BACKPORTS)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            framework = root / "framework"
             for backport in backports:
-                (framework / backport.source).parent.mkdir(parents=True, exist_ok=True)
-                (framework / backport.source).write_bytes(original_bytes)
-            env = FakeEnvironment(root / "project", framework)
+                (root / backport.sdk.package / backport.source).parent.mkdir(parents=True, exist_ok=True)
+                (root / backport.sdk.package / backport.source).write_bytes(original_bytes)
+            env = FakeEnvironment(root)
             with patch.object(security, "BACKPORTS", backports), patch("builtins.print"):
                 security.install(env)
                 for backport in backports:
-                    target, source = env.emit("object.o", framework / backport.source)
+                    target, source = env.emit("object.o", root / backport.sdk.package / backport.source)
                     self.assertEqual(target, ["object.o"])
-                    self.assertEqual(source, [str(root / "project/.dev/sdk-security/esp-idf-4.4.7" / backport.source.name)])
-                other = framework / "components/esp_system/other.c"
-                target, source = env.emit("other.o", other)
-                self.assertEqual((target, [node.path for node in source]), (["other.o"], [other]))
+                    self.assertEqual(source, [str(root / "project/.dev/sdk-security" / backport.sdk.folder / backport.source.name)])
+                for other in (root / "framework-espidf/components/esp_system/other.c",
+                              root / "framework-arduinoespressif32/libraries/WebServer/src/WebServer.cpp"):
+                    target, source = env.emit("other.o", other)
+                    self.assertEqual((target, [node.path for node in source]), (["other.o"], [other]))
+
+    def test_the_image_is_checked_after_every_link(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            env = FakeEnvironment(Path(temporary).resolve())
+            with patch.object(security, "BACKPORTS", ()):
+                security.install(env)
+            (target, action), = env.post_actions
+            self.assertEqual(target, "$BUILD_DIR/${PROGNAME}.elf")
+            self.assertEqual(security.linker_map(env), env.root / "build/lkbx.map")
+            security.linker_map(env).parent.mkdir()
+            security.linker_map(env).write_text(link_map(sections(PARSE_REQUEST)))
+            with self.assertRaisesRegex(RuntimeError, "without the multipart boundary check"):
+                action([], [], env)
 
 
 class FakeNode:
@@ -92,31 +181,40 @@ class FakeNode:
 class FakeEnvironment:
     """As much of the PlatformIO build environment as install() uses."""
 
-    def __init__(self, project: Path, framework: Path):
-        self.project, self.framework = project, framework
-        self.emitter = {".c": lambda target, source, env: (target, source)}
-        self.builders = {"StaticObject": self}
+    def __init__(self, root: Path):
+        self.root, self.post_actions = root, []
+        self.emitter = {suffix: lambda target, source, env: (target, source) for suffix in (".c", ".cpp")}
+        self.values = {"BUILDERS": {"StaticObject": self}, "LINKFLAGS": ["-O2", ["-Wl,--Map=$BUILD_DIR/lkbx.map"]]}
 
     def __getitem__(self, key):
-        return {"BUILDERS": self.builders}[key]
+        return self.values[key]
+
+    def get(self, key, default):
+        return self.values.get(key, default)
 
     def subst(self, text: str) -> str:
-        return text.replace("$PROJECT_DIR", str(self.project))
+        return text.replace("$PROJECT_DIR", str(self.root / "project")).replace("$BUILD_DIR", str(self.root / "build"))
 
     def PioPlatform(self):
         return self
 
     def get_package_dir(self, name: str) -> str:
-        return {"framework-espidf": str(self.framework)}[name]
+        return str(self.root / name)
 
     def File(self, path: str) -> str:
         return path
+
+    def Flatten(self, values):
+        return [item for value in values for item in (value if isinstance(value, list) else [value])]
+
+    def AddPostAction(self, target: str, action) -> None:
+        self.post_actions.append((target, action))
 
     def add_emitter(self, suffix: str, emitter) -> None:
         self.emitter[suffix] = emitter
 
     def emit(self, target: str, source: Path):
-        return self.emitter[".c"]([target], [FakeNode(source)], self)
+        return self.emitter[source.suffix]([target], [FakeNode(source)], self)
 
 
 DHCP_PREFIX = r"""
@@ -259,16 +357,16 @@ int main(void) {
 """
 
 
-def selected_framework(explicit: Path | None) -> Path:
+def selected_framework(sdk: security.Sdk, explicit: Path | None) -> Path:
     if explicit:
         return explicit
     core = Path(os.environ.get("PLATFORMIO_CORE_DIR", str(Path.home() / ".platformio")))
-    for candidate in sorted((core / "packages").glob("framework-espidf*")):
+    for candidate in sorted((core / "packages").glob(f"{sdk.package}*")):
         if all((candidate / backport.source).is_file()
                and hashlib.sha256((candidate / backport.source).read_bytes()).hexdigest() == backport.sha256
-               for backport in security.BACKPORTS):
+               for backport in security.BACKPORTS if backport.sdk == sdk):
             return candidate
-    raise RuntimeError("Install the pinned firmware SDK by compiling a firmware profile first, or pass --framework-dir")
+    raise RuntimeError(f"Install the pinned {sdk.name} by compiling a firmware profile first, or pass its folder")
 
 
 def run_harness(name: str, source: str) -> subprocess.CompletedProcess:
@@ -318,18 +416,28 @@ def check_crash_watchdog(original: str, patched: str) -> None:
     print("Crash handler: only the action of its watchdog changed")
 
 
+def check_form_boundary(original: str, patched: str) -> None:
+    if patched.replace(security.BOUNDARY_RULE, "").replace(security.CHECK_BOUNDARY, "") != original:
+        raise RuntimeError("The web server's parser changed in other places than its boundary check")
+    request = patched.index(security.PARSE_REQUEST)
+    if not request < patched.index(security.CHECK_BOUNDARY) < patched.index("if (!_parseForm(client, boundaryStr,"):
+        raise RuntimeError("The boundary is not checked before the form is read")
+    print("Web server: only the boundary check was added, in front of the reading of the form")
+
+
 CHECKS = {
     security.DHCP_OPTIONS: check_dhcp_parser,
     security.RESTART_ORDER: check_restart_order,
     security.CRASH_HANDLER: check_crash_watchdog,
+    security.FORM_BOUNDARY: check_form_boundary,
 }
 
 
-def regression(framework: Path) -> None:
+def regression(frameworks: dict[security.Sdk, Path]) -> None:
     if set(CHECKS) != set(security.BACKPORTS):
         raise RuntimeError("Every backport needs a regression check")
     for backport, check in CHECKS.items():
-        source = framework / backport.source
+        source = frameworks[backport.sdk] / backport.source
         original = source.read_bytes()
         check(original.decode(), backport.patched(original).decode())
         if source.read_bytes() != original:
@@ -340,9 +448,11 @@ def regression(framework: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--regression", action="store_true")
-    parser.add_argument("--framework-dir", type=Path)
+    parser.add_argument("--framework-dir", type=Path, help="ESP-IDF")
+    parser.add_argument("--arduino-dir", type=Path, help="Arduino core")
     args, rest = parser.parse_known_args()
     if args.regression:
-        regression(selected_framework(args.framework_dir))
+        regression({security.ESP_IDF: selected_framework(security.ESP_IDF, args.framework_dir),
+                    security.ARDUINO: selected_framework(security.ARDUINO, args.arduino_dir)})
     else:
         unittest.main(argv=[__file__, *rest])
