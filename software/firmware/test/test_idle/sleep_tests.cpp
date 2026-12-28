@@ -98,7 +98,7 @@ void test_late_serial_wake_restores_panel_and_peripherals() {
     TEST_ASSERT_EQUAL(IdleState::NOT_IDLE, idleState);
 }
 
-// --- A box that writes down the time left of its owner's session ------------
+// --- A box that writes down how much time is left ---------------------------
 
 namespace {
 
@@ -210,6 +210,39 @@ void test_a_note_or_a_wake_that_fails_starts_the_box() {
     TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
 }
 
+// A timer the wearer started and the day after an emergency unlock are
+// written down in every build, with an owner's session or without one.
+void test_a_local_end_is_written_down_as_well() {
+    sleepFake.keepsEnd = true;
+    enterSleep(7 * 24 * kHourMs);
+    TEST_ASSERT_EQUAL(1, sleepFake.endNotes);
+    TEST_ASSERT_EQUAL(1, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL_UINT64(kNoteUs, sleepFake.timerUs);
+
+    sleepFake = {};
+    sleepFake.keepsEnd = true;
+    sleepFake.savedDelayMs = kHourMs;
+    sleepFake.wakeCause = ESP_SLEEP_WAKEUP_TIMER;
+    sleepOnAfterNote();
+    TEST_ASSERT_EQUAL(1, sleepFake.endNotes);
+    TEST_ASSERT_EQUAL(1, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL_UINT64(kHourMs * 1000, sleepFake.timerUs);
+}
+
+// The one that fails keeps the box up, and the other is written all the same.
+void test_one_note_does_not_wait_for_the_other() {
+    for (const bool ownersFails : {true, false}) {
+        sleepFake = {};
+        sleepFake.keepsTime = sleepFake.keepsEnd = true;
+        sleepFake.noteFails = ownersFails;
+        sleepFake.endNoteFails = !ownersFails;
+        enterSleep(kHourMs);
+        TEST_ASSERT_EQUAL(1, sleepFake.notes);
+        TEST_ASSERT_EQUAL(1, sleepFake.endNotes);
+        TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
+    }
+}
+
 void test_a_box_without_a_time_to_keep_sleeps_in_one_go() {
     enterSleep(7 * 24 * kHourMs);
     TEST_ASSERT_EQUAL(1, sleepFake.deepSleeps);
@@ -219,6 +252,7 @@ void test_a_box_without_a_time_to_keep_sleeps_in_one_go() {
     sleepOnAfterNote();
     TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
     TEST_ASSERT_EQUAL(0, sleepFake.notes);
+    TEST_ASSERT_EQUAL(0, sleepFake.endNotes);
 }
 
 void runSleepTests() {
@@ -237,5 +271,7 @@ void runSleepTests() {
     RUN_TEST(test_the_button_that_woke_the_box_before_still_does);
     RUN_TEST(test_a_press_the_cable_or_a_restart_starts_the_box);
     RUN_TEST(test_a_note_or_a_wake_that_fails_starts_the_box);
+    RUN_TEST(test_a_local_end_is_written_down_as_well);
+    RUN_TEST(test_one_note_does_not_wait_for_the_other);
     RUN_TEST(test_a_box_without_a_time_to_keep_sleeps_in_one_go);
 }
