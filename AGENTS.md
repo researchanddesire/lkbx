@@ -462,7 +462,7 @@ The platform is `espressif32@6.13.0` (Arduino core 2.0.17 on ESP-IDF 4.4.7). ESP
 
 ## Hardware BOMs
 
-When editing any `hardware/<product>/bom.csv`, follow the RAD BOM standard (fixed columns, closed category codes, `–` for empty cells). See `.cursor/rules/bom.mdc` for the inline contract and https://dev.researchanddesire.com/meta/bom-standard/ for the full reference. The vendored schema is `.github/workflows/scripts/bom.schema.json` (read-only); the `bom-lint` check enforces conformance.
+When editing any `hardware/<product>/bom.csv`, follow the RAD BOM standard (fixed columns, closed category codes, `–` for empty cells). See `.cursor/rules/bom.mdc` for the inline contract and https://dev.researchanddesire.com/meta/bom-standard/ for the full reference. The `bom-lint` check enforces conformance and reads the schema from `dev-docs` on every run; keep no copy here.
 
 ## Workflow
 
