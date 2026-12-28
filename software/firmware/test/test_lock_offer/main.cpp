@@ -172,10 +172,10 @@ void test_a_new_offer_while_locking_still_opens_the_offer_page() {
 
 void test_every_page_takes_an_offer_only_while_it_is_open() {
     assertEachTakesOnlyAnOpenOffer(
-        "home.idle"_s, "home.settings"_s, "enrolInAlpha"_s, "pairing"_s,
-        "pairing.wifi"_s, "blePairing"_s, "bleForget"_s, "bleForget.done"_s,
-        "home.sleep"_s, "timer"_s, "permalock.confirm"_s, "wmConfig"_s,
-        "wmConfig.error"_s, "update.wifi"_s);
+        "home.idle"_s, "home.settings"_s, "pairing"_s, "pairing.wifi"_s,
+        "blePairing"_s, "bleForget"_s, "bleForget.done"_s, "home.sleep"_s,
+        "timer"_s, "permalock.confirm"_s, "wmConfig"_s, "wmConfig.error"_s,
+        "update.wifi"_s);
     assertEachTakesOnlyAnOpenOffer(
         "locking"_s, "locking.preflight"_s, "locking.errorLock"_s,
         "locking.errorBackplate"_s, "locked"_s, "locked.timer"_s,

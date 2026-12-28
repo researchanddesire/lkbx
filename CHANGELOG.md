@@ -24,6 +24,10 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 - The box also knows the newer certificates that its connection to the dashboard will use one day, so it stays online when today's is retired.
 - A break that Chaster opened counts from that moment, also when the box woke up later. The time on the box now agrees with Chaster.
 
+### Removed
+
+- Settings > Enrol in Alpha. It never changed which versions a box gets: the dashboard decides that.
+
 ### Fixed
 
 - A local timer could end decades too late when the box lost all power while the timer ran. It now keeps its end.
@@ -40,6 +44,9 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 - After you accepted a lock from Chaster, the box could go back to "Frozen by Chaster" and stay there.
 - When Chaster ended a break that the dashboard had never heard of, the box did not ask you to come back. It now reports the break again, and you are asked.
 - Retry on the E-LOCK-1 page did nothing once the session had ended. Now it leads home, and so does the end of the session itself.
+- The Wi-Fi Setup page no longer shows the QR code of a network that has switched itself off. Touching the box keeps the network on, or brings it back.
+- In rare cases the box could get stuck while it restarted, or stay dark after a crash until its power was cut. It now comes back by itself.
+- The box keeps the right time through every restart.
 
 ## 2.0.2 - 2026-12-22
 

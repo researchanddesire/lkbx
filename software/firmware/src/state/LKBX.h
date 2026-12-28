@@ -94,6 +94,8 @@ class LKBX {
     // A plain page: a heading, a few lines and its buttons.
     void drawNotice(const char *title, const String &body, const Action &right,
                     const Action &left);
+    // The buttons of the Wi-Fi setup page on the screen.
+    setupHints::Hints wifiSetupHints();
     void drawAskAnswer();
     // The newest question: its number and what it asks (nextAskOrder). Only
     // the newest question may answer; an older one's result is dropped.
@@ -570,13 +572,6 @@ class LKBX {
                 o.drawPairingCode(true);
             };
 
-            auto drawEnrolInAlphaQR = [](LKBX &o) {
-                o.drawQRCode(Str::Screen::ENROL_ALPHA_TITLE,
-                             Str::Screen::ENROL_ALPHA_DESC,
-                             Str::Url::DOCS_ENROL_ALPHA, Str::Label::INFO,
-                             {Str::Action::ENROL});
-            };
-
             auto lockAction = [](LKBX &o) {
                 o.motor.lock();
                 switchToLock();
@@ -657,23 +652,6 @@ class LKBX {
                 o.reportEmergencyUnlock();
             };
             auto calibrateButton = [](LKBX &o) { o.calibrate(); };
-
-            auto toggleAlpha = [](LKBX &o) {
-                if (xSemaphoreTake(preferencesMutex,
-                                   portTICK_PERIOD_MS * 1000) == pdTRUE) {
-                    preferences.begin(Keys::base, false);
-                    bool isAlpha =
-                        preferences.getBool(Keys::Base::isAlpha, false);
-                    preferences.putBool(Keys::Base::isAlpha, !isAlpha);
-                    preferences.end();
-                    xSemaphoreGive(preferencesMutex);
-
-                    ESP_LOGD(TOGGLE_ALPHA_TAG, "isAlpha: %d", isAlpha);
-                }
-
-                // restart the device
-                esp_restart();
-            };
 
             auto restart = [](LKBX &o) {
                 // since ESP_RESTART does not reset peripherals, we need to do
@@ -913,7 +891,6 @@ class LKBX {
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::UPDATE) && isOffline)] = "update.wifi"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::PAIRING)) && isOnline] = "pairing"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::PAIRING)) && isOffline] = "pairing.wifi"_s,
-                "home.settings"_s + buttonPress [(isOption(MenuItemE::ENROL_IN_ALPHA))] = "enrolInAlpha"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::BLUETOOTH_PAIRING))] = "blePairing"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::FORGET_BLUETOOTH))] = "bleForget"_s,
                 "home.settings"_s + buttonPress [(isOption(MenuItemE::BACK))] = "home"_s,
@@ -923,10 +900,6 @@ class LKBX {
                 "home.settings"_s + lock / (clearLocalPlay, lockAction) = "locking"_s,
                 "home.settings"_s + locktimer / (clearLocalPlay, lockTimerAction) = "locking"_s,
                 "home.settings"_s + unlock / (clearLocalPlay, unlockAction) = "home.settings"_s,
-
-                "enrolInAlpha"_s + on_entry<_> / (drawEnrolInAlphaQR),
-                "enrolInAlpha"_s + backPress = "home.settings"_s,
-                "enrolInAlpha"_s + buttonPress / (toggleAlpha) = X,
 
                 "pairing"_s + on_entry<_> / (drawPairingQR, startPairingPoll),
                 "pairing"_s + backPress = "home.settings"_s,
@@ -1235,8 +1208,11 @@ class LKBX {
     // is on: report the break again (serverMissedBreak).
     void repeatUnheardBreak(const SyncOutcome &outcome);
     // Shown over the Wi-Fi setup page when its portal could not be opened,
-    // so the page does not offer a network that is not there.
+    // or has closed by itself, so the page does not offer a network that is
+    // not there. drawWifiSetup brings the QR code back.
     void drawWifiSetupUnavailable();
+    void drawWifiSetupClosed();
+    void drawWifiSetup();
 
     BufferedDisplay &display;
     AiEsp32RotaryEncoder &encoder;
