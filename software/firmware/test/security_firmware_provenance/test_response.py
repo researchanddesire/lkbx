@@ -65,6 +65,7 @@ struct Preferences {
  bool begin(const char*,bool){return true;} void end(){}
  String getString(const char* key,const char*){auto found=fixturePreferences.find(key);return found==fixturePreferences.end()?String(""):String(found->second);}
  size_t putString(const char* key,const char* value){fixturePreferences[key]=value;return std::strlen(value);}
+ bool isKey(const char* key){return fixturePreferences.count(key)>0;}
  bool remove(const char* key){return fixturePreferences.erase(key)>0;}
 };
 ''')

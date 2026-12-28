@@ -308,6 +308,7 @@ jobs:
           FIRMWARE: ${{ needs.changes.outputs.firmware }}
           BUILD_RESULT: ${{ needs.build_required.result }}
           HARDWARE_RESULT: ${{ needs.hardware.result }}
+          FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           test "$CHANGES_RESULT" = success
           if [ "$FIRMWARE" != true ]; then
@@ -315,6 +316,10 @@ jobs:
             exit 0
           fi
           test "$BUILD_RESULT" = success
+          if [ "$FROM_FORK" = true ]; then
+            echo "::error title=Waiting for a maintainer::The build passed. A pull request from a fork cannot start the test on real devices. A maintainer reviews it and copies the branch into this repository, and the test runs there. You do not have to do anything; CONTRIBUTING.md explains the steps."
+            exit 1
+          fi
           test "$HARDWARE_RESULT" = success
   hardware_evidence:
     name: Hardware evidence
@@ -350,7 +355,9 @@ jobs:
           name: hardware-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: hardware-evidence
       - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: |
+          install_ffmpeg() { sudo timeout --kill-after=10 180 sh -c 'apt-get update -qq && apt-get install -y -qq ffmpeg'; }
+          install_ffmpeg || { echo "::warning::The ffmpeg install failed or took over three minutes. Trying once more."; install_ffmpeg; }
       - name: Comment with the rig video and result
         env:
           GH_TOKEN: ${{ github.token }}

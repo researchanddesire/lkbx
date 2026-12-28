@@ -1,12 +1,19 @@
-*.step filter=lfs diff=lfs merge=lfs -text
-*.stp filter=lfs diff=lfs merge=lfs -text
-*.stl filter=lfs diff=lfs merge=lfs -text
-*.kicad_pcb filter=lfs diff=lfs merge=lfs -text
-*.kicad_pro filter=lfs diff=lfs merge=lfs -text
-*.kicad_sch filter=lfs diff=lfs merge=lfs -text
-# The KiCanvas viewer needs this board as a plain file; keep it out of LFS.
-assembly-docs/assets/kicanvas/LockBox.kicad_pcb -filter -diff -merge -text
+# Every file here is a plain Git file; do not track anything with Git LFS.
+# GitHub's "Download ZIP" and a clone without Git LFS contain only small text
+# stubs of LFS files, so people would miss the parts to print and the board.
+# software/scripts/test_public_tree.py checks this.
 
-# Keep the small button models directly downloadable with their print files.
-hardware/cad/back-button.step -filter -diff -merge -text
-hardware/cad/enter-button.step -filter -diff -merge -text
+# Exact bytes on every system, and no line-by-line diffs of CAD exports.
+*.step binary
+*.STEP binary
+*.stp binary
+*.stl binary
+*.3mf binary
+*.FCStd binary
+
+# KiCad writes LF line endings on every system.
+*.kicad_pcb -text
+*.kicad_pro -text
+*.kicad_sch -text
+*.kicad_sym -text
+*.kicad_mod -text

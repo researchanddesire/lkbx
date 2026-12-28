@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Select and run the safe production environment for attached LKBX hardware."""
+"""Select and run the build for the attached Lockbox board (R2 or R8).
+
+Run on its own, it selects a production build. As the script of a detecting
+profile in platformio.ini (`pio run -e community -t upload`), it selects between
+that profile's R2 and R8 builds.
+"""
 
 from __future__ import annotations
 
@@ -27,6 +32,14 @@ EFUSE_BLOCK1_WORD5_OFFSET = 0x1C
 PRODUCTION_ENVIRONMENTS = {
     "r2": "production-r2",
     "r8": "production-r8",
+}
+# A detecting profile, and the build it starts for each board.
+DETECTING_PROFILES = {
+    "production": PRODUCTION_ENVIRONMENTS,
+    "community": {
+        "r2": "community-r2",
+        "r8": "community-r8",
+    },
 }
 INTROSPECTION_TARGETS = frozenset({"idedata", "__idedata", "envdump"})
 CLEAN_TARGETS = frozenset({"clean", "cleanall", "fullclean"})
@@ -182,7 +195,7 @@ def dispatch_action(
     environment: str, targets: Sequence[str], *, is_clean: bool = False
 ) -> str:
     """Return detect, clean, or skip for a PlatformIO/SCons invocation."""
-    if environment != "production":
+    if environment not in DETECTING_PROFILES:
         return "skip"
     if is_clean:
         return "clean"
@@ -309,12 +322,12 @@ def _run_platformio_hook(
     fullclean: bool = False,
     verbose: bool,
 ) -> None:
-    action = dispatch_action(
-        scons_env.subst("$PIOENV"), targets, is_clean=is_clean
-    )
+    profile = scons_env.subst("$PIOENV")
+    action = dispatch_action(profile, targets, is_clean=is_clean)
     if action == "skip":
         return
 
+    environments = DETECTING_PROFILES[profile]
     project_dir = Path(scons_env.subst("$PROJECT_DIR"))
     python_executable = scons_env.subst("$PYTHONEXE") or sys.executable
     if action == "clean":
@@ -322,7 +335,7 @@ def _run_platformio_hook(
         command = platformio_command(
             python_executable,
             project_dir,
-            tuple(PRODUCTION_ENVIRONMENTS.values()),
+            tuple(environments.values()),
             (clean_target,),
             verbose=verbose,
         )
@@ -343,11 +356,15 @@ def _run_platformio_hook(
                 )
             identity = probe_hardware(python_executable, esptool, port)
         except ProductionAutodetectError as error:
-            sys.stderr.write(f"Error: Production hardware auto-detection failed: {error}\n")
+            sys.stderr.write(
+                f"Error: could not tell which Lockbox board to build for: {error}\n"
+                f"To build without a connected board, use one of: "
+                f"{', '.join(environments.values())}\n"
+            )
             scons_env.Exit(1)
             return
 
-        selected_environment = PRODUCTION_ENVIRONMENTS[identity.variant]
+        selected_environment = environments[identity.variant]
         power_source = (
             "VDD_SPI" if identity.pin_power_selection else "VDD3P3_CPU"
         )
@@ -355,7 +372,7 @@ def _run_platformio_hook(
             f"Detected LKBX {identity.variant.upper()} on {port} "
             f"(PSRAM capacity code {identity.psram_capacity_code}, {power_source})"
         )
-        print(f"Switching production profile to {selected_environment}")
+        print(f"Switching from {profile} to {selected_environment}")
         command = platformio_command(
             python_executable,
             project_dir,

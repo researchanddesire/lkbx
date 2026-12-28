@@ -1,7 +1,18 @@
 # Lockbox PCB
 
-This directory contains the Lockbox PCB source imported from
-`researchanddesire/Lockbox-Hardware` at commit `d19d84b`.
+This directory contains the Lockbox circuit board as a KiCad project, and the
+files to have it made.
+
+## Order a board
+
+[`production/v1.4/`](production/v1.4/) has what a board maker needs for the current revision:
+
+- `LockBox_V1.4.zip`: the Gerber and drill files.
+- `bom_v1.4.csv`: the parts, with LCSC part numbers.
+- `positions_v1.4.csv`: where the machine places them.
+
+The files are in the format of JLCPCB, which makes our boards. Order the board with
+parts placed: some of them are too small to solder by hand.
 
 ## Contents
 
@@ -13,7 +24,7 @@ This directory contains the Lockbox PCB source imported from
 - `production/` - fabrication packages, BOMs, and position files for released PCB revisions.
 - `FAB_OUTPUT.md` - notes for generating JLC-style fabrication outputs from KiCad.
 
-Mechanical enclosure CAD should live under `hardware/cad/` when published.
+The housing is in [`hardware/cad/`](../cad/).
 
 ## Design Notes
 
@@ -34,4 +45,6 @@ buttons. The device has an internal battery charged through USB-C.
 ## License
 
 Hardware designs in this directory are licensed under CERN-OHL-S v2. See
-`LICENSES/CERN-OHL-S-2.0.txt` from the repository root.
+[`LICENSES/CERN-OHL-S-2.0.txt`](../../LICENSES/CERN-OHL-S-2.0.txt). The connector models in
+`3dmodels/`, the data sheets in `datasheets/` and library footprints belong to
+others; [LICENSE](../../LICENSE) lists them.
