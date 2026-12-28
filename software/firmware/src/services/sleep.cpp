@@ -7,18 +7,26 @@
 #include "display.h"
 #include "ina.h"
 #include "lastInteraction.h"
+#include "localEnds.h"
 #include "motor/Motor.h"
 #include "ownerSession.h"
 #include "utils/idleTarget.h"
 #include "utils/savedTimerSleep.h"
 #include "utils/timerSleep.h"
 
-#if LKBX_OWNER
 // The box sleeps until it has to write down the time left, and this button
 // wakes it as well. -1 when the next wake is a start like any other. Only deep
 // sleep keeps the value; every other restart sets it back.
 RTC_DATA_ATTR static int noteWakeButton = -1;
-#endif
+
+static bool keepsTime() {
+    return ownerSession::keepsTime() || localEnds::keepsTime();
+}
+
+static bool noteTime() {
+    const bool noted = ownerSession::noteTime();
+    return localEnds::noteTime() && noted;
+}
 
 // EXT0 retains the active-low button; EXT1 independently wakes on VBUS. USB
 // itself is powered off in deep sleep, so cable insertion must wake through the
@@ -65,9 +73,9 @@ void enterSleep(uint64_t wakeDelayMs,
     const int button = Pins::Buttons::buttonEnter <= 21
                            ? Pins::Buttons::buttonEnter
                            : Pins::Buttons::buttonBack;
-    const SleepLeg leg = nextSleepLeg(wakeDelayMs, ownerSession::keepsTime());
+    const SleepLeg leg = nextSleepLeg(wakeDelayMs, keepsTime());
     // A note that cannot be written is tried again the next time round.
-    if (!armWake(button, leg.wakeAfterMs) || !ownerSession::noteTime()) {
+    if (!armWake(button, leg.wakeAfterMs) || !noteTime()) {
         pseudoSleep();
         return;
     }
@@ -97,25 +105,21 @@ void enterSleep(uint64_t wakeDelayMs,
     }
     pinMode(Pins::Display::TFT_RESET, OUTPUT);
     digitalWrite(Pins::Display::TFT_RESET, LOW);
-#if LKBX_OWNER
     noteWakeButton = leg.forNote ? button : -1;
-#endif
     esp_deep_sleep_start();
 }
 
 void sleepOnAfterNote() {
-#if LKBX_OWNER
     const int button = noteWakeButton;
     noteWakeButton = -1;
     if (button < 0 || esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_TIMER)
         return;
-    if (!ownerSession::noteTime()) return;
+    if (!noteTime()) return;
     const uint64_t wakeDelayMs = savedTimerSleepDelayMs();
-    const SleepLeg leg = nextSleepLeg(wakeDelayMs, ownerSession::keepsTime());
+    const SleepLeg leg = nextSleepLeg(wakeDelayMs, keepsTime());
     if (!deepSleepAllowed(false, wakeDelayMs) ||
         !armWake(button, leg.wakeAfterMs))
         return;
     if (leg.forNote) noteWakeButton = button;
     esp_deep_sleep_start();
-#endif
 }

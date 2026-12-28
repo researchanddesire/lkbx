@@ -327,9 +327,9 @@ static auto isReadyToUnlock = []() {
     struct timeval tv{};
     lockboxGetTimeOfDay(&tv, nullptr);
     const uint64_t now = uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
-    // An owner's end that has not followed the clock yet does not count.
-    if (ownersSession && !ownerSession::sameClock(end, now)) return false;
-    return end != 0 && end <= now && state != Str::Protocol::PENDING;
+    // An end that has not followed the clock yet does not count.
+    return end != 0 && lostClock::timeIsUp(end, now) &&
+           state != Str::Protocol::PENDING;
 };
 
 // True when the box is ready to unlock and says so on its Ready to unlock
