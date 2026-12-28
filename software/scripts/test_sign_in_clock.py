@@ -80,22 +80,24 @@ struct Machine {
     void process_event(Error) { did += 'e'; }
 };
 namespace Str::Protocol { constexpr char LOCKED[] = "locked"; }
-struct Box {
-    Machine machine, *sm = &machine;
-    void sendMessage(const char *) {}
-    void sendActivityLog(const char *) {}
-};
-enum class SyncResult { NO_CHANGE };
 struct SyncOutcome {
     bool freezeChanged = false, serverMissedLock = false;
     int effect = 0;
 };
+struct Box {
+    Machine machine, *sm = &machine;
+    void sendMessage(const char *) {}
+    void sendActivityLog(const char *) {}
+    void confirmServerClear() { did += 'c'; }
+    void repeatUnheardBreak(const SyncOutcome &) {}
+};
+enum class SyncResult { NO_CHANGE, FAILED };
 SyncResult syncState(SyncOutcome *) {
     did += 'r';
     return SyncResult::NO_CHANGE;
 }
 void bumpFreezeDisplayVersion() {}
-void applyReconciledEffect(Box *, int) {}
+void applyReconciledOutcome(Box *, const SyncOutcome &) {}
 bool isLocked() { return true; }
 
 void runMqttConnection(Box *plkbx, bool returningDevice) {
