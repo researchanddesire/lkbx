@@ -19,6 +19,11 @@ general-purpose SPI):
   directly, and held between the ends of the page as the library holds it
   (dial.py); the pin interrupt never fires.
 - Backlight (`ledcWrite`): recorded, nothing else.
+- Wi-Fi setup page: no radio, so no phone can load it. `wifi_save` calls what
+  the page's save handler calls (`setupJoin::save`), and a router answers each
+  login that follows: it lets the station in or refuses the password. The
+  setup network's loop, its decisions (WifiJoin.h) and the driver's storage
+  run as on the device.
 - USB serial (`HWCDC::write`): a staging build sends every log line there once
   its rig observer has started (`radHilStart`), and QEMU has no USB serial/JTAG
   port to show them. What the firmware writes is copied to usb.jsonl, each
@@ -33,7 +38,7 @@ object per line with `k` (kind) and `t` (FreeRTOS tick, ms):
 
   p  paddle        {x: 0..1 (1 is locked), drive: -1 open, 0 off, 1 lock, ma: motor current}
   g  sensors       {tmr: [0|1]*3, hall: [0|1]*2}     1 is "magnet seen" (pin low)
-  i  input         {input: "enter"|"back"|"encoder"|"backplate"|"usb", v}
+  i  input         {input: "enter"|"back"|"encoder"|"backplate"|"usb"|"wifi_save", v}
   l  backlight     {duty: 0..255}
   f  screen        {b: base64 of a PNG, 320x240}     what the panel shows, when it changed
   r  free RAM      {free, low: internal 8-bit heaps; psram, psram_low}   4 Hz
@@ -72,6 +77,9 @@ STALL_MA = 190.0              # added while the motor pushes against a stop (the
 BUS_VOLTS = 4.95              # on USB power
 ENCODER_COUNTS_PER_DETENT = 4
 USB_WRITE_MAX = 4096          # bytes kept of one write to the USB serial port
+WL_CONNECTED = 3              # wl_status_t
+NO_HANDSHAKE = 15             # wifi_err_reason_t: how the driver reports a refused password
+LOGIN_MS = 2500               # what the router takes for its answer
 
 REPLACED = {"__digitalRead", "ledcWrite", "Adafruit_INA219::getCurrent_mA",
             "Adafruit_INA219::getBusVoltage_V", "Adafruit_INA219::getPower_mW"}
@@ -190,6 +198,12 @@ class World:
         except gdb.error as e:
             print(f"[world] no encoder counter: {e}", flush=True)
         self.rng = 12345
+        # the setup page's phone and router
+        self.save_pending = None      # the phone has pressed Save; does the router let the box in?
+        self.joins = None             # the same while the box tries that network
+        self.saved = False            # a network was saved in this run
+        self.login_at = None          # when the firmware last asked for a login
+        self.save_addr = None         # setupJoin::save, in a build that has it
         # memory
         self.heaps = []
         self.psram_heaps = []
@@ -274,6 +288,62 @@ class World:
     def set_usb(self, on):
         self.usb = 1 if on else 0
         self.emit("i", self.tick(), input="usb", v=self.usb)
+
+    def wifi_save(self, joins):
+        """A phone saves a network on the setup page. The page's task takes it in its next pass."""
+        self.save_pending = bool(joins)
+        self.emit("i", self.tick(), input="wifi_save", v=1 if joins else 0)
+
+    def on_setup_pass(self):
+        """The first instruction of setupJoin::service(), with the caller's registers still in
+        place: call setupJoin::save(name, password) instead. Its `true` returns to that caller
+        as Step::CHANGED, which is what the next pass would say."""
+        if self.save_pending is None:
+            return None
+        self.joins, self.save_pending, self.login_at = self.save_pending, None, None
+        self.saved = True
+        # Nothing but WiFiManager's own save handler uses these two Strings, and the firmware
+        # answers in its place. A short text lies in the String itself.
+        for register, field, text in (("a10", "_ssid", b"Home"),
+                                      ("a11", "_pass", b"right-password" if self.joins else b"wrong-password")):
+            address = addr_of(f"wm.{field}")
+            self.wr(address, text + b"\0")
+            gdb.execute(f"set ${register} = {address:#x}")
+        gdb.execute(f"set $pc = {self.save_addr:#x}")
+        return None
+
+    def on_wifi_connect(self):
+        if self.joins is None:
+            if self.saved:            # not the one of every start
+                self.script.milestone(self, "own wifi login")
+            return None               # the driver refuses it by itself: it was never started
+        self.login_at = self.tick()
+        return 0
+
+    def on_wifi_disconnect(self):
+        if self.joins is None:
+            return None
+        self.login_at = None
+        return 0
+
+    def router(self, now):
+        """The answer to a login on the setup page, and what the firmware makes of it."""
+        if self.login_at is not None and now - self.login_at >= LOGIN_MS:
+            self.login_at = None
+            if self.joins:
+                # WiFi.status() reads this event group, or the variable before the first event.
+                group = struct.unpack("<I", self.rd(addr_of("_sta_status_group"), 4))[0]
+                self.wr(group or addr_of("_sta_status"), struct.pack("<I", WL_CONNECTED))
+                self.joins = None
+                self.script.milestone(self, "wifi joined")
+            else:
+                self.wr(addr_of("'setupJoin::(anonymous namespace)::lostReason'"), bytes([NO_HANDSHAKE]))
+        elif self.joins is False:
+            join = "'setupJoin::(anonymous namespace)::join'"
+            step, outcome = (self.rd(addr_of(f"{join}.{field}"), 1)[0] for field in ("step_", "outcome_"))
+            if step == 0 and outcome != 0:
+                self.joins = None
+                self.script.milestone(self, "wifi refused")
 
     def menu_option(self):
         """The encoder's position, which is the selected row on a menu page."""
@@ -469,6 +539,7 @@ class World:
             fn(now)
         if self.screen is not None:
             self.screen.flush(now)
+        self.router(now)
         self.script.step(self, now)
         if self.end_tick and now >= self.end_tick:
             self.end("firmware time limit")
@@ -624,6 +695,13 @@ def install(out_dir, script, end_tick, stub_specs, wall_s=0, sink=None, options=
         returning("checkDatabaseForUpdate", W.on_update_check)
         returning("prepareSoftwareUpdate", W.on_update_begin)
         returning("updateSoftware", W.on_update_install)
+    try:
+        W.save_addr = entry_of("setupJoin::save")
+        Hook(entry_of("setupJoin::service"), W.on_setup_pass, name="setupJoin::service")
+        returning("esp_wifi_connect", W.on_wifi_connect)
+        returning("esp_wifi_disconnect", W.on_wifi_disconnect)
+    except (gdb.error, AttributeError) as e:      # a build from before setupJoin.cpp
+        print(f"[world] no phone at the setup page: {e}", flush=True)
     missing = []
     for spec, label in script.milestones:
         try:

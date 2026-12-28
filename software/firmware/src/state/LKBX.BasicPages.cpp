@@ -13,6 +13,7 @@
 #include "constants/menuPalette.h"
 #include "qrcode.h"
 #include "services/rad_ble.h"
+#include "services/setupJoin.h"
 #include "structs/Action.h"
 #include "ui/Animation.h"
 #include "ui/bigIcons.h"
@@ -22,6 +23,7 @@
 #include "ui/setupHints.h"
 #include "ui/loadingPage.h"
 #include "ui/loadingSpinner.h"
+#include "ui/wifiJoinText.h"
 #include "utils/blePairingUi.h"
 #include "utils/clearDisplay.h"
 #include "utils/updateCheck.h"
@@ -598,6 +600,16 @@ void LKBX::drawWifiSetup() {
     drawQRCode(Str::Screen::WIFI_SETUP_TITLE, Str::Screen::WIFI_SETUP_DESC,
                Str::Screen::WIFI_SETUP_QR, Str::Label::WIFI, hints.right,
                hints.left);
+}
+
+// The code stays beside the words: the setup network is still on, and a phone
+// that has left it needs the code to try again.
+void LKBX::drawWifiJoin() {
+    const setupHints::Hints hints = wifiSetupHints();
+    const wifiJoinText::Words words =
+        wifiJoinText::onTheBox(setupJoin::outcome());
+    drawQRCode(words.title, words.description, Str::Screen::WIFI_SETUP_QR,
+               Str::Label::WIFI, hints.right, hints.left);
 }
 
 // The answer to a Chaster question that did not open the box: Chaster's
