@@ -26,18 +26,24 @@ inline String emergencyStringLocked(const char *key) {
 inline EmergencySettle settleEmergencyLocked() {
     preferences.begin(Keys::base, false);
     const String ended = emergencyStringLocked(Keys::Base::emergencySession);
-    // Owed until the broker has acknowledged it. The acknowledgement is
-    // noted on the MQTT task and written here a moment later, so the note
-    // counts as well.
+    // The record says owed until the broker has acknowledged the report, and
+    // the acknowledgement is noted on the MQTT task and written here a moment
+    // later. What decides is whether the report has gone out.
+    const bool owedOnRecord =
+        preferences.getBool(Keys::Base::emergencyOwed, false);
     const bool owed =
-        preferences.getBool(Keys::Base::emergencyOwed, false) &&
-        !emergencyReport::owed.isAcknowledged();
+        owedOnRecord && !emergencyReport::owed.hasGoneOut();
     const EmergencySettle settle = settleEmergencySession(ended.c_str(), owed);
+    // Gone out, but not acknowledged: it stays owed, with its text, until it
+    // is, also across a restart.
+    const bool stillOwed = settle == EmergencySettle::KEEP_LOCKOUT &&
+                           owedOnRecord &&
+                           !emergencyReport::owed.isAcknowledged();
     if (settle != EmergencySettle::NONE) {
         preferences.putString(Keys::Base::emergencySession, "");
         // Nothing can make the report owed again once the session's name is
         // forgotten, so its text is not needed any more.
-        if (preferences.isKey(Keys::Base::emergencyReport)) {
+        if (!stillOwed && preferences.isKey(Keys::Base::emergencyReport)) {
             preferences.remove(Keys::Base::emergencyReport);
         }
     }
@@ -53,6 +59,7 @@ inline EmergencySettle settleEmergencyLocked() {
                  "The dashboard ended the session before it heard of the "
                  "emergency unlock: lockout lifted, report dropped");
     } else if (settle == EmergencySettle::KEEP_LOCKOUT) {
+        emergencyReport::owed.sessionSettled();
         ESP_LOGI(EMERGENCY_TAG,
                  "The dashboard ended the session the emergency unlock "
                  "reported; the lockout runs on");

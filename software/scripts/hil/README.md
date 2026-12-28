@@ -388,7 +388,8 @@ RS-485 bus master with serial motion (a HAT without the guard); that mode is not
 qualified. A V1 job on the 16 MB board expects boot `variant` `4mb`, as a DTT
 V1 job on its 16 MB board expects `v1`; the board's identity keeps its measured capacity.
 The flash request sends `allowLargerFlash` (and the older `allowDttV1On16Mb`)
-only for such smaller-flash lanes.
+for such smaller-flash lanes, and for both lanes of the one OSSM: a V1 job leaves
+the 4 MB partition table on it, and the next V2 job writes the 16 MB table back.
 
 Each release job keeps its redacted serial logs (the same `safe_line` filter as
 PR runs, which keeps production and `main` health records) and the OSSM's

@@ -282,6 +282,36 @@ void reorder_window_accepts_late_and_rejects_stale() {
     TEST_ASSERT_TRUE(command.empty());
 }
 
+void an_opened_command_tells_when_it_was_signed() {
+    // Two messages of the same second can arrive in the wrong order. The gate
+    // opens both; the time says which one is newer (src/utils/syncOrder.h).
+    CommandGate gate = keyedGate();
+    std::string command;
+    std::uint64_t at = 1;
+    const auto open = [&](const std::string& frame) {
+        return gate.open(MAC, EnvelopeBinding::mac, frame.data(), frame.size(), command,
+                         0, &at);
+    };
+    TEST_ASSERT_EQUAL(CommandGateResult::opened, open(signedAt(TS + 300)));
+    TEST_ASSERT_EQUAL_UINT64(TS + 300, at);
+    TEST_ASSERT_EQUAL(CommandGateResult::opened, open(signedAt(TS)));
+    TEST_ASSERT_EQUAL_UINT64(TS, at);
+    // What is not opened has no time to go by.
+    TEST_ASSERT_EQUAL(CommandGateResult::replayed, open(signedAt(TS)));
+    TEST_ASSERT_EQUAL_UINT64(0, at);
+    at = 1;
+    TEST_ASSERT_EQUAL(CommandGateResult::badSignature, open(envelope(TS + 1, IV, CT, SIG)));
+    TEST_ASSERT_EQUAL_UINT64(0, at);
+    // Neither has a plain message, which a box without a key takes.
+    at = 1;
+    const std::string plain = R"({"type":"sync"})";
+    CommandGate unenrolled;
+    TEST_ASSERT_EQUAL(CommandGateResult::plain,
+                      unenrolled.open(MAC, EnvelopeBinding::mac, plain.data(), plain.size(),
+                                      command, 0, &at));
+    TEST_ASSERT_EQUAL_UINT64(0, at);
+}
+
 void restored_timestamp_survives_a_reboot() {
     CommandGate gate = keyedGate();
     gate.restoreLastTimestamp(TS + COMMAND_REORDER_WINDOW_MS + 1);
@@ -720,6 +750,7 @@ int main() {
     RUN_TEST(malformed_envelopes_are_rejected);
     RUN_TEST(exact_replays_are_rejected_within_the_ring);
     RUN_TEST(reorder_window_accepts_late_and_rejects_stale);
+    RUN_TEST(an_opened_command_tells_when_it_was_signed);
     RUN_TEST(restored_timestamp_survives_a_reboot);
     RUN_TEST(invalid_key_text_is_refused);
     RUN_TEST(retained_commands_are_dropped_and_fragments_still_reassemble);

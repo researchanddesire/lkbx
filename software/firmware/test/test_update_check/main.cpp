@@ -22,6 +22,10 @@ struct Box {
     int upToDate = 0;     // "You're up to date!" drawn
     int checkFailed = 0;  // "Update Check Failed" drawn
     int paddleOpens = 0;
+    bool offered = true;  // the stored session is an unanswered offer
+    bool startWaits = false;  // a start waits for the update its check found
+    int resumed = 0;          // starts that went on without an install
+    int synced = 0;           // clock steps begun, the next step of a start
 };
 
 struct Fixture {
@@ -29,14 +33,27 @@ struct Fixture {
         auto isError = [](ErrorT expected) {
             return [expected](const auto& e) { return e.error == expected; };
         };
+        auto isLockOffered = [](Box& b) { return b.offered; };
         auto markBootHttpDone = [](Box&) {};
         auto drawNoUpdateQR = [](Box& b) { ++b.upToDate; };
         auto drawUpdateCheckFailed = [](Box& b) { ++b.checkFailed; };
         auto clearActiveBreak = [](Box&) {};
         auto movePaddleToUnlock = [](Box& b) { ++b.paddleOpens; };
         auto startUpdate = [](Box& b) { ++b.checks; };
+        auto holdStart = [](Box& b) { b.startWaits = true; };
+        auto startGoesOn = [](Box& b, const Error& e) {
+            return b.startWaits && updateCheck::nothingInstalled(e.error);
+        };
+        auto resumeStart = [](Box& b) {
+            b.startWaits = false;
+            ++b.resumed;
+        };
+        auto syncClockOnBoot = [](Box& b) { ++b.synced; };
         return make_transition_table(
             *"home"_s + buttonPress = "update"_s,
+            "init.preflight.updateCheck"_s + forceUpdate / holdStart = "update"_s,
+            "init.preflight.datetimeSync"_s + on_entry<_> / syncClockOnBoot,
+            "init.preflight.datetimeSync"_s + done = "home"_s,
             "update"_s + on_entry<_> / startUpdate,
 #include "../../src/state/UpdateResultTransitions.inc"
             "acceptLock"_s + done = "home"_s
@@ -215,9 +232,76 @@ void test_a_lock_offer_and_a_pushed_update_still_reach_the_page() {
     TEST_ASSERT_EQUAL_INT(2, box.checks);
 
     machine.process_event(resultOf(Outcome::NO_ANSWER));
+    // An offer that has been answered opens nothing (rad-app#3630).
+    box.offered = false;
+    machine.process_event(LockOffered{});
+    TEST_ASSERT_TRUE(machine.is("update.checkFailed"_s));
+    TEST_ASSERT_EQUAL_INT(0, box.paddleOpens);
+
+    box.offered = true;
     machine.process_event(LockOffered{});
     TEST_ASSERT_TRUE(machine.is("acceptLock"_s));
     TEST_ASSERT_EQUAL_INT(1, box.paddleOpens);
+}
+
+// --- A start that waits for its update ---------------------------------------
+
+// The start's own check found an update and nothing was installed, whatever
+// the reason: the start goes on with its next step and shows neither page.
+void test_a_start_goes_on_when_nothing_is_installed() {
+    for (Outcome outcome : {Outcome::NOT_STARTED, Outcome::NO_ANSWER,
+                            Outcome::NOT_VERIFIED, Outcome::UP_TO_DATE}) {
+        Box box;
+        Machine machine{box};
+        machine.set_current_states("init.preflight.updateCheck"_s);
+        machine.process_event(ForceUpdate{});
+        TEST_ASSERT_TRUE(machine.is("update"_s));
+
+        machine.process_event(resultOf(outcome));
+        TEST_ASSERT_TRUE(machine.is("init.preflight.datetimeSync"_s));
+        TEST_ASSERT_EQUAL_INT(1, box.resumed);
+        TEST_ASSERT_EQUAL_INT(1, box.synced);
+        TEST_ASSERT_EQUAL_INT(0, box.upToDate);
+        TEST_ASSERT_EQUAL_INT(0, box.checkFailed);
+    }
+}
+
+// An install that has begun and failed takes its own way out (a restart), and
+// so does every error that is not a result of the page.
+void test_only_a_result_without_an_install_goes_on() {
+    TEST_ASSERT_TRUE(
+        updateCheck::nothingInstalled(ErrorT::UPDATE_CHECK_FAILED));
+    TEST_ASSERT_TRUE(
+        updateCheck::nothingInstalled(ErrorT::NO_UPDATE_AVAILABLE));
+    TEST_ASSERT_FALSE(updateCheck::nothingInstalled(ErrorT::OTA_FAILED));
+    TEST_ASSERT_FALSE(updateCheck::nothingInstalled(ErrorT::WIFI_ERROR));
+
+    Box box;
+    Machine machine{box};
+    machine.set_current_states("init.preflight.updateCheck"_s);
+    machine.process_event(ForceUpdate{});
+    machine.process_event(Error{.error = ErrorT::OTA_FAILED});
+    TEST_ASSERT_TRUE(machine.is("update"_s));
+    TEST_ASSERT_EQUAL_INT(0, box.resumed);
+}
+
+// Once the start has gone on, the page ends for Settings > Update Device as
+// it always does.
+void test_after_the_start_the_page_ends_as_usual() {
+    Box box;
+    Machine machine{box};
+    machine.set_current_states("init.preflight.updateCheck"_s);
+    machine.process_event(ForceUpdate{});
+    machine.process_event(resultOf(Outcome::NOT_STARTED));
+    machine.process_event(Done{});
+    TEST_ASSERT_TRUE(machine.is("home"_s));
+
+    machine.process_event(ButtonPress{});
+    machine.process_event(resultOf(Outcome::NOT_STARTED));
+    TEST_ASSERT_TRUE(machine.is("update.checkFailed"_s));
+    TEST_ASSERT_EQUAL_INT(1, box.checkFailed);
+    TEST_ASSERT_EQUAL_INT(1, box.resumed);
+    TEST_ASSERT_EQUAL_INT(1, box.synced);
 }
 
 int main(int, char**) {
@@ -235,5 +319,8 @@ int main(int, char**) {
     RUN_TEST(test_back_returns_home);
     RUN_TEST(test_up_to_date_returns_home_on_either_button);
     RUN_TEST(test_a_lock_offer_and_a_pushed_update_still_reach_the_page);
+    RUN_TEST(test_a_start_goes_on_when_nothing_is_installed);
+    RUN_TEST(test_only_a_result_without_an_install_goes_on);
+    RUN_TEST(test_after_the_start_the_page_ends_as_usual);
     return UNITY_END();
 }

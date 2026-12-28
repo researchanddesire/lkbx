@@ -652,7 +652,8 @@ radble::Result handleCommand(JsonObjectConst request, void*) {
             if (handled && stateName() == "locked.breaking")
                 handled = lkbx->sm->process_event(ButtonPress{});
         } else if (path == "target.breakEnd") {
-            handled = lkbx->sm->process_event(Done{});
+            handled = lkbx->sm->process_event(
+                Error{.error = ErrorT::BREAK_OVER});
         } else if (path == "target.home") {
             handled = reachHome();
         } else if (path == "target.settings") {
