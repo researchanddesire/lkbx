@@ -25,7 +25,7 @@
 // opens, and then reports the break. The dashboard's message about the same
 // break arrives in that very second or two, and from then on each waited for
 // the other. The box stood open, took no press any more and was offline until
-// somebody cut its power: 9 of 136 such breaks in a month (rad-app#4124).
+// somebody cut its power (rad-app#4124).
 //
 // So whoever holds the MQTT client's lock never waits for the state machine.
 // The handler stores what a message says and puts down the step that follows
