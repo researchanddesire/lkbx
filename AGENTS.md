@@ -508,7 +508,7 @@ Keep every pin in `platformio.ini` exact: a registry version or a full commit ha
 
 ## Hardware BOMs
 
-When editing any `hardware/<product>/bom.csv`, follow the RAD BOM standard (fixed columns, closed category codes, `–` for empty cells). See `.cursor/rules/bom.mdc` for the inline contract and https://dev.researchanddesire.com/meta/bom-standard/ for the full reference. The vendored schema is `.github/workflows/scripts/bom.schema.json` (read-only); the `bom-lint` check enforces conformance.
+When editing any `hardware/<product>/bom.csv`, follow the RAD BOM standard (fixed columns, closed category codes, `–` for empty cells). See `.cursor/rules/bom.mdc` for the inline contract and https://dev.researchanddesire.com/meta/bom-standard/ for the full reference. The `bom-lint` check enforces conformance and reads the schema from `dev-docs` on every run; keep no copy here.
 
 ## Workflow
 
