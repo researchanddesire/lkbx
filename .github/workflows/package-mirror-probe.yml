@@ -1,0 +1,55 @@
+# Finds out why package installs stand still on some of GitHub's machines, and
+# tries the repair there (researchanddesire/rad-app#3750). Only for this branch.
+name: Package mirror probe
+on:
+  push:
+    branches: [AJ/lkbx-setup-network-off]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        image: [ubuntu-latest, ubuntu-24.04]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]
+    steps:
+      - name: How fast each server answers
+        id: servers
+        run: |
+          . /etc/os-release
+          cat /etc/apt/apt-mirrors.txt
+          ls /etc/apt/sources.list.d
+          slow=false
+          for url in \
+            "http://azure.archive.ubuntu.com/ubuntu/dists/$VERSION_CODENAME-updates/InRelease" \
+            "https://packages.microsoft.com/ubuntu/$VERSION_ID/prod/dists/$VERSION_CODENAME/InRelease" \
+            "https://archive.ubuntu.com/ubuntu/dists/$VERSION_CODENAME-updates/InRelease" \
+            "https://security.ubuntu.com/ubuntu/dists/$VERSION_CODENAME-security/InRelease"; do
+            line=$(curl -sL -o /dev/null --max-time 15 -w '%{http_code} from %{remote_ip}, connected after %{time_connect} s, first byte %{time_starttransfer} s, done %{time_total} s, %{size_download} bytes' "$url") || { line="$line (gave up)"; slow=true; }
+            echo "SERVER $url: $line"
+          done
+          echo "slow=$slow" >> "$GITHUB_OUTPUT"
+      - name: Which server the slow machine waits for
+        if: steps.servers.outputs.slow == 'true'
+        run: |
+          start=$SECONDS
+          sudo timeout --kill-after=10 60 apt-get update || echo "PROBE apt-get update ended after $((SECONDS - start)) s"
+      - name: The repaired install step
+        if: steps.servers.outputs.slow == 'true'
+        run: |
+          start=$SECONDS
+          fetch_ffmpeg() { sudo timeout --kill-after=10 "$1" sh -c 'apt-get update -qq && apt-get install -y -qq --download-only ffmpeg'; }
+          if ! fetch_ffmpeg 90; then
+            echo "::warning::The package mirror of this machine's region did not deliver ffmpeg within 90 seconds. Asking Ubuntu's own servers."
+            sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
+            sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+            echo "PROBE second try begins after $((SECONDS - start)) s"
+            fetch_ffmpeg 180
+          fi
+          echo "PROBE downloaded after $((SECONDS - start)) s"
+          sudo apt-get install -y -qq --no-download ffmpeg
+          echo "PROBE installed after $((SECONDS - start)) s"
+          ffmpeg -version | head -1
