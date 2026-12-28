@@ -26,8 +26,10 @@
 #include "utils/clearDisplay.h"
 #include "utils/updateCheck.h"
 #include "utils/psram.h"
+#include "utils/getEfuseMac.h"
 #include "utils/getPairingCode.h"
 #include "utils/pairingDashboard.h"
+#include "utils/supportId.h"
 
 #include <esp_heap_caps.h>
 
@@ -186,14 +188,20 @@ void LKBX::drawPairingCode(bool onboarding) {
     const String code = getPairingCode();
     if (code.isEmpty()) {
         // Clear any old QR, preserving the supported Skip/back controls.
+        const Action right = onboarding ? Action{Str::Action::SKIP} : continueAction;
+        if (pairingCodeIsPaired()) {
+            const std::string id = supportId(getMacAddresss().c_str());
+            drawNotice(Str::Screen::ALREADY_PAIRED_TITLE,
+                       String(Str::Screen::ALREADY_PAIRED_DESC_PREFIX) + id.c_str(),
+                       right, backAction);
+            return;
+        }
         const TextPage page{.header = Str::Screen::INIT_PAIRING_TITLE,
-                            .content = pairingCodeIsPaired()
-                                ? "Your lockbox is already paired. Press Back to return."
-                                : "Refreshing pairing code. Check Wi-Fi if this continues."};
+                            .content = "Refreshing pairing code. Check Wi-Fi if this continues."};
         DisplayFrame frame(frameDiag::Part::PAGE);
         if (!frame) return;
         layoutPage(display, page);
-        drawButtons(display, onboarding ? Action{Str::Action::SKIP} : continueAction, backAction);
+        drawButtons(display, right, backAction);
         return;
     }
     drawQRCode(onboarding ? String(Str::Screen::INIT_PAIRING_TITLE) : String(Str::Screen::PAIRING_PREFIX) + code,
@@ -557,22 +565,39 @@ void LKBX::drawBlePairingCode(uint32_t code, const Action& right,
     drawButtons(display, right, left);
 }
 
-// The Wi-Fi setup page without its setup network: the portal could not be
-// opened. Drawn by the activity log task over the QR code, with the buttons
-// the page had, which leave it as they did. First setup's page has no Back
-// (ui/setupHints.h, rad-app#3408).
-void LKBX::drawWifiSetupUnavailable() {
+// The buttons of the Wi-Fi setup page on the screen, for the three drawings
+// below. The activity log task draws them over the page, so it asks which
+// setup page is up: first setup's has no Back (ui/setupHints.h, rad-app#3408).
+setupHints::Hints LKBX::wifiSetupHints() {
     if (sm->is("init.preflight.wifiSetup"_s)) {
-        const setupHints::Hints hints =
-            setupHints::forPage(setupHints::Page::WIFI_SETUP);
-        drawNotice(Str::Screen::WIFI_SETUP_UNAVAILABLE_TITLE,
-                   Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, hints.right,
-                   hints.left);
-        return;
+        return setupHints::forPage(setupHints::Page::WIFI_SETUP);
     }
+    return {continueAction, backAction};
+}
+
+// The Wi-Fi setup page without its setup network: the portal could not be
+// opened. The buttons leave the page as they did.
+void LKBX::drawWifiSetupUnavailable() {
+    const setupHints::Hints hints = wifiSetupHints();
     drawNotice(Str::Screen::WIFI_SETUP_UNAVAILABLE_TITLE,
-               Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, continueAction,
-               backAction);
+               Str::Screen::WIFI_SETUP_UNAVAILABLE_DESC, hints.right,
+               hints.left);
+}
+
+// The same page after its setup network has closed by itself
+// (utils/setupNetwork.h).
+void LKBX::drawWifiSetupClosed() {
+    const setupHints::Hints hints = wifiSetupHints();
+    drawNotice(Str::Screen::WIFI_SETUP_CLOSED_TITLE,
+               Str::Screen::WIFI_SETUP_CLOSED_DESC, hints.right, hints.left);
+}
+
+// The page as its entry action draws it, when that network opens again.
+void LKBX::drawWifiSetup() {
+    const setupHints::Hints hints = wifiSetupHints();
+    drawQRCode(Str::Screen::WIFI_SETUP_TITLE, Str::Screen::WIFI_SETUP_DESC,
+               Str::Screen::WIFI_SETUP_QR, Str::Label::WIFI, hints.right,
+               hints.left);
 }
 
 // The answer to a Chaster question that did not open the box: Chaster's
