@@ -51,6 +51,9 @@ class FakeWorld:
     def set_usb(self, on):
         self.log.append((self.now, "usb", on))
 
+    def wifi_save(self, joins):
+        self.log.append((self.now, "wifi_save", joins))
+
     def menu_option(self):
         return 0
 
@@ -172,6 +175,21 @@ class BuiltInScenarios(unittest.TestCase):
         self.assertTrue(p.finished)
         self.assertEqual(w.now - 25, 9600 + 75000)
         self.assertEqual([b for _, kind, b in w.log if kind == "b"], [("enter", 1), ("enter", 0)])
+
+    def test_wifi_setup_saves_a_wrong_password_then_the_right_one(self):
+        w, p = play(load("wifi-setup"), {1000: "hello", 20000: "wifi setup", 36000: "wifi refused",
+                                         50000: "wifi joined"})
+        self.assertEqual([(t, what) for t, kind, what in w.log if kind == "wifi_save"],
+                         [(26000, False), (44000, True)])
+        self.assertTrue(p.finished)
+
+    def test_wifi_wrong_password_leaves_the_page_and_waits_for_the_boxs_own_network(self):
+        page = {1000: "hello", 20000: "menu", 24500: "menu", 28500: "wifi setup", 44000: "wifi refused"}
+        w, p = play(load("wifi-wrong-password"), {**page, 50500: "own wifi login"})
+        self.assertEqual([(t, what) for t, kind, what in w.log if kind == "wifi_save"], [(34500, False)])
+        self.assertTrue(p.finished)
+        w, p = play(load("wifi-wrong-password"), page, 90000)
+        self.assertFalse(p.finished)
 
     def test_timer_lock_turns_the_dial_and_ends_after_the_unlock(self):
         w, p = play(load("timer-lock"), {2000: "hello", 6000: "wifi setup", 9600: "menu", 13200: "timer page",

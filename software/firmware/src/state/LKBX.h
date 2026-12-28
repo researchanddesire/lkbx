@@ -373,6 +373,8 @@ class LKBX {
                 requestWifiPortal();
             };
 
+            auto drawWifiJoin = [](LKBX &o) { o.drawWifiJoin(); };
+
             auto drawWifiErrorNetworkQR = [](LKBX &o) {
                 const setupHints::Hints hints =
                     setupHints::forPage(setupHints::Page::WIFI_ERROR);
@@ -949,6 +951,9 @@ class LKBX {
                 "pairing.wifi"_s + backPress = "home.settings"_s,
                 "pairing.wifi"_s + wifiConnected = "pairing"_s,
 
+                // All six Wi-Fi setup pages say how joining goes.
+#include "WifiJoinTransitions.inc"
+
 #if LKBX_OWNER
 #include "OwnerTransitions.inc"
 #endif
@@ -1258,6 +1263,9 @@ class LKBX {
     void drawWifiSetupUnavailable();
     void drawWifiSetupClosed();
     void drawWifiSetup();
+    // The same page while the box joins the network saved on the phone, and
+    // after it could not (services/setupJoin.h).
+    void drawWifiJoin();
 
     BufferedDisplay &display;
     AiEsp32RotaryEncoder &encoder;

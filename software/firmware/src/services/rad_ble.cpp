@@ -30,6 +30,7 @@
 #include "services/ownerSession.h"
 #include "services/serverOnline.h"
 #include "services/settings.h"
+#include "services/setupJoin.h"
 #include "state/Events.h"
 #include "state/Guard.h"
 #include "state/LKBX.h"
@@ -1244,7 +1245,8 @@ radble::Result authorizeRequest(const radble::AccessRequest& request, void*) {
     bleUpdate::BoxState box;
     readStoredLock(box);
     const bleSession::Verdict verdict =
-        bleSession::wifiChangeVerdict(request.operation, box);
+        bleSession::wifiChangeVerdict(request.operation, box,
+                                      setupJoin::running());
     if (verdict == bleSession::Verdict::allowed)
         return radble::Result::success();
     ESP_LOGW(NIMBLE_TAG, "Bluetooth %s refused: %s", request.operation,
