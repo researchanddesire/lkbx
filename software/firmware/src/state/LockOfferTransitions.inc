@@ -21,7 +21,6 @@
 // this event.
 "home.idle"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "home.settings"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
-"enrolInAlpha"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "pairing"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "pairing.wifi"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 "blePairing"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,

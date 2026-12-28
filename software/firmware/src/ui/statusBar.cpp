@@ -1,7 +1,6 @@
 #include "ui/statusBar.h"
 
 #include <Arduino.h>
-#include <Fonts/FreeSans9pt7b.h>
 #include <WiFi.h>
 
 #include "constants/Colors.h"
@@ -12,7 +11,6 @@
 #include "services/display.h"
 #include "services/ina.h"
 #include "services/mqtt.h"
-#include "services/settings.h"
 #include "state/Guard.h"
 #include "ui/iconsSmall.h"
 
@@ -99,39 +97,18 @@ Icon lockIcon() {
             isBackplateClosed() ? Dot::GREEN : Dot::YELLOW_RING};
 }
 
-bool readAlpha() {
-    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE)
-        return false;
-    preferences.begin(Keys::base);
-    const bool alpha = preferences.getBool(Keys::Base::isAlpha, false);
-    preferences.end();
-    xSemaphoreGive(preferencesMutex);
-    return alpha;
-}
-
-void drawAlphaBadge() {
-    display.fillRect(Display::WIDTH / 2 - 24, 0, 48, Display::StatusbarHeight,
-                     Colors::bgGray900);
-    display.setFont(&FreeSans9pt7b);
-    display.setTextColor(Colors::white);
-    display.setCursor(Display::WIDTH / 2 - 24, 12 + Display::Padding::P1);
-    display.print(Str::Debug::ALPHA_BADGE);
-}
-
 }  // namespace
 
 namespace statusBar {
 
 void update() {
     static bool started = false;
-    static bool badgeDue = false;
     static unsigned long slowMs = 0;
     static bool blink = false;
     static Icon battery;
     static Icon shown[3];
 
     const unsigned long now = millis();
-    if (!started) badgeDue = readAlpha();
     if (!started || now - slowMs >= kSlowMs) {
         slowMs = now;
         blink = !blink;
@@ -140,14 +117,12 @@ void update() {
     started = true;
 
     const Icon icons[3] = {battery, wifiIcon(blink), lockIcon()};
-    bool changed = badgeDue;
+    bool changed = false;
     for (int i = 0; i < 3; i++) changed |= icons[i] != shown[i];
     if (!changed) return;
 
     DisplayFrame frame(frameDiag::Part::STATUS_BAR);
     if (!frame) return;
-    if (badgeDue) drawAlphaBadge();
-    badgeDue = false;
     for (int i = 0; i < 3; i++) {
         if (icons[i] != shown[i]) drawIcon(getIconX(i), icons[i]);
         shown[i] = icons[i];
