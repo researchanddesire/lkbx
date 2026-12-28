@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Validate hardware/**/bom.csv against the vendored RAD BOM schema.
+"""Validate hardware/**/bom.csv against the RAD BOM schema.
 
-Schema source of truth: researchanddesire/dev-docs schemas/bom.schema.json
-(vendored read-only to hardware/bom.schema.json). See
+The schema is read from researchanddesire/dev-docs schemas/bom.schema.json on
+every run. See
 https://dev.researchanddesire.com/meta/bom-standard/
 
 Checks (intentionally minimal — structure, not taste):
-  - exact header row (display titles, in order)
+  - exact header row (display titles, in order), the current one or the
+    earlier one with a single "Source" column
   - required fields present (not blank, not the empty marker)
   - integer / number typed fields parse
   - category is one of the closed enum
@@ -20,15 +21,37 @@ import glob
 import json
 import os
 import sys
+import time
+import urllib.request
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", ".."))
-SCHEMA_PATH = os.path.join(SCRIPT_DIR, "bom.schema.json")
+SCHEMA_URL = (
+    "https://raw.githubusercontent.com/researchanddesire/dev-docs/main/"
+    "schemas/bom.schema.json"
+)
 
 
-def load_schema(path: str) -> dict:
-    with open(path, encoding="utf-8") as fh:
-        return json.load(fh)
+def load_schema(url: str = SCHEMA_URL) -> dict:
+    """Read the published standard. A copy kept here would fall behind it."""
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=20) as response:
+                return json.load(response)
+        except OSError:
+            if attempt == 3:
+                raise
+            time.sleep(2**attempt)
+    raise AssertionError("unreachable")
+
+
+def legacy_fields(fields: list[dict]) -> list[dict]:
+    """The columns before "Source" became "Design Source" and "Purchase Source"."""
+    return [
+        {**f, "title": "Source"} if f["name"] == "design_source" else f
+        for f in fields
+        if f["name"] != "purchase_source"
+    ]
 
 
 def check_value(field: dict, raw: str, missing: list[str]) -> str | None:
@@ -63,7 +86,7 @@ def check_value(field: dict, raw: str, missing: list[str]) -> str | None:
     return None
 
 
-def lint_file(path: str, fields: list[dict], expected_header: list[str], missing: list[str]) -> list[str]:
+def lint_file(path: str, fields: list[dict], missing: list[str]) -> list[str]:
     errors: list[str] = []
     rel = os.path.relpath(path, REPO_ROOT)
     with open(path, newline="", encoding="utf-8") as fh:
@@ -73,6 +96,10 @@ def lint_file(path: str, fields: list[dict], expected_header: list[str], missing
         return [f"{rel}: file is empty (missing header row)"]
 
     header = rows[0]
+    legacy = legacy_fields(fields)
+    if header == [f["title"] for f in legacy]:
+        fields = legacy
+    expected_header = [f["title"] for f in fields]
     if header != expected_header:
         errors.append(
             f"{rel}: header mismatch\n  expected: {','.join(expected_header)}\n  found:    {','.join(header)}"
@@ -94,13 +121,12 @@ def lint_file(path: str, fields: list[dict], expected_header: list[str], missing
 
 
 def main() -> int:
-    if not os.path.exists(SCHEMA_PATH):
-        print(f"ERROR: schema not found at {SCHEMA_PATH}", file=sys.stderr)
+    try:
+        schema = load_schema()
+    except OSError as error:
+        print(f"ERROR: could not read {SCHEMA_URL}: {error}", file=sys.stderr)
         return 2
-
-    schema = load_schema(SCHEMA_PATH)
     fields = schema["fields"]
-    expected_header = [f["title"] for f in fields]
     missing = schema.get("missingValues", [""])
 
     bom_files = sorted(glob.glob(os.path.join(REPO_ROOT, "hardware", "**", "bom.csv"), recursive=True))
@@ -110,7 +136,7 @@ def main() -> int:
 
     all_errors: list[str] = []
     for path in bom_files:
-        errs = lint_file(path, fields, expected_header, missing)
+        errs = lint_file(path, fields, missing)
         rel = os.path.relpath(path, REPO_ROOT)
         if errs:
             all_errors.extend(errs)

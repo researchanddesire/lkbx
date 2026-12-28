@@ -9,7 +9,7 @@ alwaysApply: false
 When creating or editing any `hardware/<product>/bom.csv`, follow the canonical RAD BOM
 standard. Full reference: https://dev.researchanddesire.com/meta/bom-standard/
 (source: `researchanddesire/dev-docs` `docs/meta/bom-standard.md` + `schemas/bom.schema.json`).
-The vendored schema lives at `.github/workflows/scripts/bom.schema.json` — do not hand-edit it.
+`bom-lint` reads that schema from `dev-docs` on every run; there is no copy here.
 
 ## Header (exact, in this order)
 
@@ -56,4 +56,4 @@ Use only these codes. To add a category, change the canonical list in `dev-docs`
 
 ## Editing
 
-Editing `bom.csv` is open — humans and agents may change it directly and push/PR. The only gate is `bom-lint`: if it passes, the change is good. Only `.github/workflows/scripts/bom.schema.json` is locked (vendored, read-only).
+Editing `bom.csv` is open — humans and agents may change it directly and push/PR. The only gate is `bom-lint`: if it passes, the change is good.
