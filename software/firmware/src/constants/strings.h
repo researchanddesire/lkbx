@@ -317,6 +317,27 @@ namespace Str {
         constexpr char WIFI_SETUP_UNAVAILABLE_DESC[] PROGMEM =
             "Wi-Fi setup could not be opened just now. Leave this page and "
             "try again.";
+        // The same page while the box joins the network saved on the phone,
+        // and after it could not (ui/wifiJoinText.h).
+        constexpr char WIFI_JOINING_TITLE[] PROGMEM = "Connecting to Wi-Fi";
+        constexpr char WIFI_JOINING_DESC[] PROGMEM =
+            "The lockbox is joining your network. This can take half a "
+            "minute.";
+        constexpr char WIFI_WRONG_PASSWORD_TITLE[] PROGMEM =
+            "Wrong Wi-Fi Password";
+        constexpr char WIFI_WRONG_PASSWORD_DESC[] PROGMEM =
+            "Check the password on your phone and save it again. Scan the "
+            "code if your phone has left 'Lockbox Setup'.";
+        constexpr char WIFI_NOT_FOUND_TITLE[] PROGMEM =
+            "Wi-Fi Network Not Found";
+        constexpr char WIFI_NOT_FOUND_DESC[] PROGMEM =
+            "Move closer to your router, or choose another network on your "
+            "phone. The lockbox needs 2.4 GHz Wi-Fi.";
+        constexpr char WIFI_NOT_JOINED_TITLE[] PROGMEM =
+            "Could Not Join Wi-Fi";
+        constexpr char WIFI_NOT_JOINED_DESC[] PROGMEM =
+            "Check the password on your phone, or move closer to your "
+            "router. The lockbox needs WPA2 or WPA3.";
         // The same page after its setup network has closed by itself.
         constexpr char WIFI_SETUP_CLOSED_TITLE[] PROGMEM =
             "Wi-Fi Setup Closed";
@@ -640,6 +661,28 @@ namespace Str {
         constexpr char HTTPS_PREFIX[] PROGMEM = "https://";
     }  // namespace Wifi
 
+    // ── The phone's page after Save (ui/wifiJoinText.h) ────────────────────
+    namespace Portal {
+        constexpr char JOINING_TITLE[] PROGMEM = "Connecting";
+        constexpr char JOINING_NAME[] PROGMEM = "The lockbox is joining ";
+        constexpr char JOINING_DESC[] PROGMEM =
+            "This can take half a minute. Lockbox Setup closes once it is "
+            "connected.";
+        constexpr char JOINED_TITLE[] PROGMEM = "Connected";
+        constexpr char JOINED_DESC[] PROGMEM = "The lockbox is on your Wi-Fi.";
+        constexpr char WRONG_PASSWORD_DESC[] PROGMEM =
+            "Check the password and save it again.";
+        constexpr char NOT_FOUND_DESC[] PROGMEM =
+            "Move the lockbox closer to your router, or choose another "
+            "network. The lockbox needs 2.4 GHz Wi-Fi.";
+        constexpr char NOT_JOINED_DESC[] PROGMEM =
+            "Check the password, or move the lockbox closer to your router. "
+            "The lockbox needs WPA2 or WPA3.";
+        constexpr char NO_NETWORK_TITLE[] PROGMEM = "No Network";
+        constexpr char NO_NETWORK_DESC[] PROGMEM =
+            "Choose a network, or type its name.";
+    }  // namespace Portal
+
     // ── Input event labels (for setNotIdle)
     // ─────────────────────────────────────
     namespace Input {
@@ -652,6 +695,7 @@ namespace Str {
         constexpr char MQTT_DATA[] PROGMEM = "MQTT_EVENT_DATA";
         constexpr char STATE_MACHINE[] PROGMEM = "stateMachine";
         constexpr char UNLOCK_TIMER[] PROGMEM = "UnlockTimer";
+        constexpr char WIFI_JOIN[] PROGMEM = "Wi-Fi setup page";
     }  // namespace Input
 
     // ── Debug / diagnostic labels

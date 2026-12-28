@@ -1,0 +1,14 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "wifi-setup",
+  "name": "First Wi-Fi setup: a wrong password, then the right one",
+  "description": "A box without a saved network stops at the Wi-Fi setup page. A phone saves a network there with a mistyped password: the page says that the box is joining, and after two refused logins that the password was wrong. The setup network stays on. The phone saves the same network with the right password, and the box joins it, stores it and goes on. The phone and the router are played by the emulator (world.py); the setup network's loop and the Wi-Fi driver's storage are the firmware's own. The run leaves the flash of a box with a saved network.",
+  "limits": {"firmware_ms": 150000, "wall_s": 3000},
+  "milestones": [{"symbol": "LKBX::drawWifiJoin", "label": "setup page says how it goes"}],
+  "expect": {"restarts": 0, "milestones": ["hello", "wifi setup", "setup page says how it goes", "wifi refused", "wifi joined"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 6000, "wifi_save": "fails", "label": "phone: a network saved with a wrong password"}]},
+    {"after": "wifi refused", "chapter": "Wrong password", "do": [{"at": 8000, "wifi_save": "joins", "label": "phone: the network saved with the right password"}]},
+    {"after": "wifi joined", "chapter": "On the network", "do": [{"at": 6000, "end": true}]}
+  ]
+}

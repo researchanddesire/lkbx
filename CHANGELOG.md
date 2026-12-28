@@ -45,6 +45,7 @@ For help using the Lockbox, see the [user guide](https://docs.researchanddesire.
 - When Chaster ended a break that the dashboard had never heard of, the box did not ask you to come back. It now reports the break again, and you are asked.
 - Retry on the E-LOCK-1 page did nothing once the session had ended. Now it leads home, and so does the end of the session itself.
 - The Wi-Fi Setup page no longer shows the QR code of a network that has switched itself off. Touching the box keeps the network on, or brings it back.
+- When the box can't join a Wi-Fi network, it says why, on its screen and on the phone. The setup network stays on for the next try, and the box keeps the network it had until the new one works.
 - In rare cases the box could get stuck while it restarted, or stay dark after a crash until its power was cut. It now comes back by itself.
 - The box keeps the right time through every restart.
 

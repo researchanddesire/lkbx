@@ -21,8 +21,8 @@
 #include "ui/timeLine.h"
 #include "utils/calibration.h"
 #include "utils/clearDisplay.h"
-#include "utils/clockCorrection.h"
 #include "utils/communityBuild.h"
+#include "utils/clockCorrection.h"
 #include "utils/printableText.h"
 #include "utils/stringFormat.h"
 
