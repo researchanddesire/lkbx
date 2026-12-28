@@ -25,7 +25,7 @@ class SyncOrder(unittest.TestCase):
     def test_the_order_is_checked_before_a_sync_does_anything(self):
         order = self.handler.index("syncOrder::tracker.take(")
         for later in ("setNotIdle(", "savedSessionId =", "clearState()",
-                      "saveState(session", "process_event("):
+                      "saveState(session", "handOver("):
             with self.subTest(later):
                 self.assertLess(order, self.handler.index(later))
 
