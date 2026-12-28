@@ -190,6 +190,12 @@ namespace Str {
         constexpr char INIT_PAIRING_DESC_PREFIX[] PROGMEM =
             "Scan the QR code or enter code: ";
 
+        // The box belongs to an account. Its ID (utils/supportId.h) follows.
+        constexpr char ALREADY_PAIRED_TITLE[] PROGMEM = "Already Paired";
+        constexpr char ALREADY_PAIRED_DESC_PREFIX[] PROGMEM =
+            "This Lockbox is linked to an account. Not your account? Contact "
+            "support with this ID: ";
+
         constexpr char ENROL_ALPHA_TITLE[] PROGMEM = "Enrol in Alpha";
         constexpr char ENROL_ALPHA_DESC[] PROGMEM =
             "Get alpha updates before they are released to the public.";
