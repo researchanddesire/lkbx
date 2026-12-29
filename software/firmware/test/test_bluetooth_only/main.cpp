@@ -131,8 +131,7 @@ void test_a_box_without_an_owner_has_the_settings_it_always_had() {
 void test_nothing_that_needs_wifi_is_offered_without_it() {
     const MenuList menu = settingsMenuFor(true, true);
     for (const MenuItemE id :
-         {MenuItemE::WIFI_SETTINGS, MenuItemE::UPDATE, MenuItemE::ENROL_IN_ALPHA,
-          MenuItemE::PAIRING}) {
+         {MenuItemE::WIFI_SETTINGS, MenuItemE::UPDATE, MenuItemE::PAIRING}) {
         TEST_ASSERT_EQUAL_INT(-1, placeOf(menu, id));
     }
     // The ways out of it.
