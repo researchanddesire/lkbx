@@ -76,6 +76,7 @@ stored lock: such a box goes on to its lock by itself.
 | `failed-unlock-restart` | the next start of a box whose paddle stuck at the end of its timer (`failed-unlock`), with the paddle free again | the session was not finished: the box comes back locked, and opens at the end of the time that is left |
 | `next-locked-restart` | the next start of a locked box whose first setup was never ended (`next-locked-box`); nobody presses a button | the box goes past its welcome page and its Wi-Fi setup page to its locked page by itself |
 | `failed-unlock` | the shortest timer, with a paddle that sticks before the deadline; ends on the error page | the motor pushes, nothing moves, the box presses the paddle home and shows the error page; leaves that box's flash |
+| `opened-at-once` | the shortest timer; at the deadline the backplate is pulled off as soon as the paddle is open, and its magnets are at two of the paddle's sensors when the box checks the unlock | the box goes by what the paddle did during the movement: it returns to its home menu and does not press the paddle closed |
 | `update-not-begun` | the next start of a locked box (`locked-box`) that finds an update and cannot note the attempt, so nothing is installed | the install task gets its 26.5 KB stack, and the start goes on from the Updating page to the locked page with the paddle closed |
 | `update-fails-restart` | two starts of a box with an update on offer: it begins the install and the download fails (`update-fails`), then the start after that | the box stops its services for the install and restarts exactly once; at the next start it does not try the same release again by itself and goes to its home menu |
 | `locked-box` | home menu, timer page, Enter; ends eight seconds into the lock | leaves the flash of a box that holds a confirmed lock, for scenarios that start after it |
@@ -105,7 +106,8 @@ A step waits for a milestone (`after`; `nth`, `timeout_ms`), then runs its actio
 of firmware time later: `press` (held ms; `which`: `enter` or `back`; `times`, `gap_ms`;
 `retry_until` repeats a press the firmware did not take, as the first press after 30 s idle only
 wakes the screen), `encoder` (counts; unlike the real dial
-it does not light a dark screen) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`,
+it does not light a dark screen) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`
+(`true`; `false`: off; `"passing"`: off, with its magnets at the first two sensors of the paddle),
 `usb`, `paddle` (`stuck`: it stays where it is and the motor stalls; `free`), `wifi_save` (`"joins"` or
 `"fails"`: a phone saves a network on the setup page, and the router takes its password or refuses
 it), `end`. `label` puts an event into the run, `chapter` a chapter. Milestones: `hello`,

@@ -42,8 +42,8 @@ class FakeWorld:
         self.buttons[which] = level
         self.log.append((self.now, "b", (which, level)))
 
-    def set_backplate(self, on):
-        self.log.append((self.now, "backplate", on))
+    def set_backplate(self, on, passing=False):
+        self.log.append((self.now, "backplate", "passing" if passing else on))
 
     def set_stuck(self, on):
         self.log.append((self.now, "stuck", on))
@@ -177,6 +177,21 @@ class BuiltInScenarios(unittest.TestCase):
                                               20000: "locked"})
         self.assertTrue(p.finished)
         self.assertEqual({what[0] for _, kind, what in w.log if kind == "b"}, {"enter"})
+
+    def test_opened_at_once_pulls_the_backplate_off_during_the_unlock_and_ends_at_home(self):
+        w, p = play(load("opened-at-once"), {
+            2000: "hello", 5250: "wifi setup", 9000: "menu", 12500: "timer page", 18200: "locking", 18250: "motor lock",
+            20000: "locked", 50000: "motor unlock", 52500: "menu"})
+        self.assertTrue(p.finished)
+        plates = [(t, what) for t, kind, what in w.log if kind == "backplate"]
+        self.assertEqual(plates, [(50700, "passing"), (54000, False)])
+
+    def test_opened_at_once_gives_up_on_a_box_that_presses_its_paddle_closed_again(self):
+        w, p = play(load("opened-at-once"), {
+            2000: "hello", 5250: "wifi setup", 9000: "menu", 12500: "timer page", 18200: "locking", 18250: "motor lock",
+            20000: "locked", 50000: "motor unlock", 52100: "motor lock"})
+        self.assertFalse(p.finished)
+        self.assertEqual(w.outcome, "gave up")
 
     def test_first_boot_presses_enter_and_ends_at_the_restart(self):
         w, p = play(load("first-boot"), {2000: "hello", 4700: "calibration", 6500: "motor calibration",
