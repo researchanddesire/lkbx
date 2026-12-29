@@ -1,0 +1,21 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "opened-at-once",
+  "name": "The box is opened at once after its unlock",
+  "description": "The shortest local timer. At the deadline the paddle opens, and 0.7 s later the wearer pulls the backplate off: its magnets are at two of the paddle's sensors when the box checks the unlock. The box must go home as an open one, and not show that it could not unlock and press the paddle closed.",
+  "limits": {"firmware_ms": 150000, "wall_s": 2400},
+  "expect": {"restarts": 0, "milestones": ["hello", "menu", "timer page", "locking", "motor lock", "locked", "motor unlock"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "once": true, "chapter": "Home", "do": [{"at": 3000, "press": 150, "label": "enter pressed: timer page", "retry_until": "timer page"}]},
+    {"after": "timer page", "chapter": "Timer page", "do": [
+      {"at": 1500, "encoder_ramp": {"steps": 48, "each": 12, "every_ms": 50}, "label": "dial turned down to the shortest timer"},
+      {"at": 5500, "press": 150, "label": "enter pressed: lock", "retry_until": "locking"}]},
+    {"after": "locked", "chapter": "Locked"},
+    {"after": "motor unlock", "chapter": "Unlock", "timeout_ms": 12000, "do": [
+      {"at": 700, "backplate": "passing", "label": "the backplate is pulled off"}]},
+    {"after": "menu", "chapter": "Home, open", "do": [
+      {"at": 1500, "backplate": false, "label": "the backplate is away"},
+      {"at": 6000, "end": true}]}
+  ]
+}

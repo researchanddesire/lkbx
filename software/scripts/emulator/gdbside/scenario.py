@@ -113,9 +113,10 @@ def validate(sc):
                 raise ScenarioError(f"{here}: which is 'enter' or 'back'")
             if "which" in act and "press" not in act and "button" not in act:
                 raise ScenarioError(f"{here}: which goes with press or button")
-            for key in ("backplate", "usb"):
-                if key in act and not isinstance(act[key], bool):
-                    raise ScenarioError(f"{here}: {key} is true or false")
+            if "usb" in act and not isinstance(act["usb"], bool):
+                raise ScenarioError(f"{here}: usb is true or false")
+            if "backplate" in act and act["backplate"] not in (True, False, "passing"):
+                raise ScenarioError(f"{here}: backplate is true, false or 'passing'")
             if "paddle" in act and act["paddle"] not in ("stuck", "free"):
                 raise ScenarioError(f"{here}: paddle is 'stuck' or 'free'")
             if "wifi_save" in act and act["wifi_save"] not in ("joins", "fails"):
@@ -208,7 +209,8 @@ class Player:
             fn = (lambda v, b: lambda: w.set_button(v, b))(1 if act["button"] == "down" else 0,
                                                            act.get("which", "enter"))
         elif "backplate" in act:
-            fn = (lambda v: lambda: w.set_backplate(v))(act["backplate"])
+            passing = act["backplate"] == "passing"
+            fn = (lambda on, at_paddle: lambda: w.set_backplate(on, at_paddle))(act["backplate"] is True, passing)
         elif "paddle" in act:
             fn = (lambda v: lambda: w.set_stuck(v))(act["paddle"] == "stuck")
         elif "usb" in act:
