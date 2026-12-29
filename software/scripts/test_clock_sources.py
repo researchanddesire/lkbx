@@ -7,7 +7,11 @@ src/utils/trustedClock.cpp may set it: no Bluetooth write, no SNTP answer and
 no value read back from flash. This scan fails when another place in the
 firmware sets the system clock.
 """
+import contextlib
+import io
 import re
+import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -65,6 +69,61 @@ def clock_setters(sources):
 def first_call_of_setup(text):
     match = re.search(r"\bvoid\s+setup\s*\(\s*\)\s*\{\s*([^;]*);", code_only(text))
     return match and match.group(1).strip()
+
+
+class ClockMemoryTests(unittest.TestCase):
+    """clock_memory_check.py: an update must find the clock where it was."""
+
+    IN_PLACE = ("50000010 A _rtc_noinit_end\n50000000 A _rtc_noinit_start\n"
+                "         U memcpy\n50000008 b s_esp_rtc_time_us\n"
+                "50000000 b s_rtc_last_ticks\n")
+
+    def setUp(self):
+        self.actions = []
+        self.script = {
+            "Import": lambda name: None,
+            "env": types.SimpleNamespace(
+                AddPostAction=lambda target, action: self.actions.append(target)),
+        }
+        path = FIRMWARE / "clock_memory_check.py"
+        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), self.script)
+
+    def test_the_clock_in_its_place_passes(self):
+        self.assertEqual([], self.script["moved"](self.IN_PLACE))
+
+    def test_a_clock_behind_something_else_is_found(self):
+        # The image of 2.0.9: 24 bytes of its own stand in front.
+        behind = self.IN_PLACE.replace("50000008 b", "50000020 b").replace(
+            "50000000 b", "50000018 b")
+        both = ["s_rtc_last_ticks", "s_esp_rtc_time_us"]
+        self.assertEqual(both, self.script["moved"](behind))
+        self.assertEqual(both, self.script["moved"](""))
+
+    def test_a_refused_image_does_not_stay(self):
+        # The next build would take it for the image of the source put right.
+        env = type("Env", (dict,), {"subst": lambda self, text: "xtensa-gcc"})(ENV={})
+        for symbols, result in ((self.IN_PLACE, 0), ("", 1)):
+            self.script["subprocess"] = types.SimpleNamespace(
+                run=lambda *_, **__: types.SimpleNamespace(stdout=symbols))
+            with tempfile.TemporaryDirectory() as folder, \
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                image = Path(folder, "firmware.elf")
+                image.write_bytes(b"")
+                self.assertEqual(result, self.script["check"]([image], [], env))
+                self.assertEqual(result == 0, image.exists())
+
+    def test_it_looks_at_every_image(self):
+        self.assertEqual(["$BUILD_DIR/${PROGNAME}.elf"], self.actions)
+        settings = (FIRMWARE / "platformio.ini").read_text(encoding="utf-8")
+        common = re.search(r"^\[common\]\n((?:(?!\[).*\n?)*)", settings, re.M).group(1)
+        self.assertIn("post:clock_memory_check.py", common)
+
+    def test_nothing_of_ours_asks_for_room_in_front_of_the_clock(self):
+        # The linker puts what RTC_SLOW_ATTR marks behind the clock.
+        room = re.compile(r"\bRTC_(?:NOINIT|DATA|RODATA)_ATTR\b")
+        self.assertEqual([], [relative for relative, text in firmware_sources()
+                              if room.search(code_only(text))])
 
 
 class ClockSourceTests(unittest.TestCase):
