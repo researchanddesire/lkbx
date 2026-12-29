@@ -46,9 +46,10 @@ class TheDashboardsWord(unittest.TestCase):
         sync = taken_sync()
         held = sync.index("if (ownersSession)")
         self.assertIn("return;", block(sync, "if (ownersSession)"))
-        # Also a clear, and before anything is stored or moved.
+        # Also a clear, and before anything is stored or handed to the delay
+        # task, which moves the paddle (utils/syncHandover.h).
         for later in ("Str::Json::CLEAR", "clearState()", "saveState(",
-                      "process_event("):
+                      "handOver("):
             self.assertLess(held, sync.index(later), later)
 
     def test_the_state_read_is_ignored(self):
@@ -92,8 +93,8 @@ class TheDashboardsWord(unittest.TestCase):
         self.assertIn("const SyncResult cleared = clearState();", sync)
         failed = block(sync, "if (cleared == SyncResult::FAILED)")
         self.assertIn("confirmServerClear();", failed)
-        self.assertNotIn("process_event", failed)
-        self.assertIn("Unlock{}",
+        self.assertNotIn("handOver(", failed)
+        self.assertIn("handOver(SyncEffect::MOTOR_UNLOCK);",
                       block(sync, "if (cleared == SyncResult::UNLOCKED &&"))
         answer = block(read("utils/syncState.h"),
                        "static SyncResult applySessionResponse(")

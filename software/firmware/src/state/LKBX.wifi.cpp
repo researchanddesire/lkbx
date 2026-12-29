@@ -50,9 +50,9 @@ namespace {
         xSemaphoreGive(preferencesMutex);
     }
 
-    // Apply what a state pull changed. Reconciliation is idempotent: an
-    // unchanged session comes back as NONE/TIMER_META and emits nothing, so a
-    // flapping link can never replay the locking sequence.
+    // Apply what a state pull or an MQTT sync changed. Reconciliation is
+    // idempotent: an unchanged session comes back as NONE/TIMER_META and emits
+    // nothing, so a flapping link can never replay the locking sequence.
     void applyReconciledEffect(LKBX *plkbx, SyncEffect effect) {
         // The dashboard's state (services/eventLog).
         eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
@@ -80,6 +80,19 @@ namespace {
             default:
                 break;
         }
+    }
+
+    // Whether the stored session still says that the box opens for a break
+    // (breakStillStands). Settings that cannot be read say nothing against it:
+    // the message was checked when it came.
+    bool storedBreakStands() {
+        if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE)
+            return true;
+        preferences.begin(Keys::session);
+        const String state = preferences.getStoredString(Keys::Session::lockState);
+        preferences.end();
+        xSemaphoreGive(preferencesMutex);
+        return breakStillStands(state.c_str());
     }
 
     // The same for everything a state pull found, breaks included. The box can
@@ -789,6 +802,29 @@ void LKBX::startMqttConnection() {
         // with Retry.
         TaskHandles::mqttConnect = nullptr;
         sm->process_event(Error{.error = ErrorT::MQTT_TIMEOUT});
+    }
+}
+
+void LKBX::handOver(SyncEffect step) {
+    if (!syncHandover.put(step)) {
+        ESP_LOGE(MQTT_TAG,
+                 "More messages than the box can carry out; the oldest step "
+                 "is skipped");
+    }
+}
+
+// What the dashboard's MQTT messages make the box do (utils/syncHandover.h).
+// One step per pass of the delay task, in the order the messages came: a step
+// can move the paddle for two seconds, and the timed pages, the Chaster
+// question and the state read get their turn between two of them.
+void LKBX::serviceSyncHandover() {
+    const SyncEffect step = syncHandover.take();
+    if (step == SyncEffect::BREAK && !storedBreakStands()) {
+        ESP_LOGW(MQTT_TAG, "Ignoring server break -- it is over by now");
+    } else if (step != SyncEffect::NONE) {
+        applyReconciledEffect(this, step);
+    } else if (syncHandover.restartDue()) {
+        esp_restart();
     }
 }
 

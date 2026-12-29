@@ -56,6 +56,7 @@
 #include "utils/savedTimerSleep.h"
 #include "utils/stateRead.h"
 #include "utils/stringFormat.h"
+#include "utils/syncHandover.h"
 #include "utils/unsentReport.h"
 
 namespace sml = boost::sml;
@@ -126,6 +127,10 @@ class LKBX {
     // for it.
     void serviceStateRead();
     StateRead stateReadPlan;
+    // So does what a message from the dashboard makes the box do
+    // (LKBX.wifi.cpp, utils/syncHandover.h).
+    void serviceSyncHandover();
+    SyncHandover syncHandover;
     bool onLockMenuPage() const;
     // Whether the lock menu must run the countdown (utils/lockMenuCountdown.h).
     bool lockMenuNeedsCountdown() const;
@@ -1223,6 +1228,12 @@ class LKBX {
     // Has the activity log task send an activity log, as after a change of
     // page. Safe from any task.
     void reportActivitySoon() { logger.stateChangeMessagePending = true; }
+
+    // From the MQTT task, once it has stored what a message says: what the box
+    // has to do now, and the restart the dashboard asks for. Both only note
+    // it for the delay task and never wait (serviceSyncHandover).
+    void handOver(SyncEffect step);
+    void restartSoon() { syncHandover.askRestart(); }
     // The dashboard's word shows that it has not heard of the break this box
     // is on: report the break again (serverMissedBreak).
     void repeatUnheardBreak(const SyncOutcome &outcome);
