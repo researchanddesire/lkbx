@@ -1,5 +1,6 @@
 #include "trustedClock.h"
 
+#include <esp_attr.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -35,6 +36,58 @@ int setSystemMs(int64_t ms) {
     tv.tv_usec = (ms % 1000) * 1000;
     return settimeofday(&tv, nullptr);
 }
+
+// The system clock runs on through a restart and through deep sleep. What
+// ClockAuthority knows about it does not, so a time check also notes here, in
+// memory that lasts as long as the clock does, that its hint is on the system
+// clock and what the box's own clock read at that moment. Nothing initialises
+// the note: after a loss of power it holds anything, which the seal shows.
+struct ClockNote {
+    uint32_t state;
+    uint32_t seal;
+    int64_t ownMs;
+    int64_t hintMs;
+};
+RTC_NOINIT_ATTR volatile ClockNote clockNote;
+
+constexpr uint32_t kOwnClock = 0;
+constexpr uint32_t kHintOnClock = 0x48494E54;
+// The system clock is being set and may read either date.
+constexpr uint32_t kChanging = 0x4D4F5645;
+
+uint32_t sealOf(int64_t ownMs, int64_t hintMs) {
+    uint64_t mixed = uint64_t(ownMs) * 0x9E3779B97F4A7C15ULL;
+    mixed = (mixed ^ uint64_t(hintMs)) * 0xC2B2AE3D27D4EB4FULL;
+    return uint32_t(mixed >> 32);
+}
+
+bool putHintOnClock(int64_t ownMs, int64_t hint) {
+    clockNote.state = kOwnClock;
+    clockNote.ownMs = ownMs;
+    clockNote.hintMs = hint;
+    clockNote.seal = sealOf(ownMs, hint);
+    clockNote.state = kChanging;
+    const bool set = setSystemMs(hint) == 0;
+    clockNote.state = kHintOnClock;
+    return set;
+}
+}
+
+void settleClockAfterRestart() {
+    const uint32_t state = clockNote.state;
+    const int64_t ownMs = clockNote.ownMs;
+    const int64_t hint = clockNote.hintMs;
+    const bool noted = (state == kHintOnClock || state == kChanging) &&
+                       clockNote.seal == sealOf(ownMs, hint);
+    const int64_t now = systemWallMs();
+    // A clock behind the hint has lost its power since: it is unset anyway.
+    if (noted && now >= hint) {
+        clockNote.state = kChanging;
+        // Which of two dates a clock reads that was just being set cannot be
+        // told, so it counts as unset, as after a loss of power.
+        setSystemMs(state == kHintOnClock ? ownMs + (now - hint) : 0);
+    }
+    clockNote.state = kOwnClock;
 }
 
 NetworkTimeTransaction::NetworkTimeTransaction() {
@@ -109,7 +162,7 @@ bool beginTlsClockBootstrap(uint64_t hint) {
     portEXIT_CRITICAL(&clockMux);
     if (!accepted) { xSemaphoreGive(mutex); return false; }
     if (hint && (hint < 1704067200000ULL || hint > 4102444799999ULL ||
-                 setSystemMs(hint) != 0)) {
+                 !putHintOnClock(wall, hint))) {
         finishTlsClockBootstrap(0);
         return false;
     }
@@ -125,8 +178,10 @@ bool finishTlsClockBootstrap(uint64_t authenticatedTimeMs) {
                        authenticatedTimeMs <= 4102444799999ULL;
     const int64_t value = valid ? int64_t(authenticatedTimeMs)
                                : int64_t(previous.tv_sec) * 1000 + previous.tv_usec / 1000;
+    if (clockNote.state == kHintOnClock) clockNote.state = kChanging;
     const bool saved = setSystemMs(value) == 0;
     if (!saved) settimeofday(&previous, nullptr);
+    clockNote.state = kOwnClock;
     portENTER_CRITICAL(&clockMux);
     authority.finish();
     ++clockEpoch;
