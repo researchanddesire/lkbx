@@ -299,11 +299,16 @@ bool processPendingLocalTimerClockCorrections() {
         return false;
     }
 
+    // A timer of this run was made on the clock that jumped. For one from
+    // before this start, the end itself says which clock it was made on.
     int64_t totalDeltaMs = 0;
     uint8_t appliedCount = 0;
     for (uint8_t i = 0; i < pendingCount; i++) {
-        if (createdMonotonicMs == 0 ||
-            createdMonotonicMs <= pending[i].eventMonotonicMs) {
+        const bool moves =
+            createdMonotonicMs == 0
+                ? storedEndMovesWithClock(oldLockEnd)
+                : createdMonotonicMs <= pending[i].eventMonotonicMs;
+        if (moves) {
             totalDeltaMs += pending[i].jumpMs;
             appliedCount++;
         }

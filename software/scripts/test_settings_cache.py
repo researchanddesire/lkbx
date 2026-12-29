@@ -47,7 +47,7 @@ class Preferences {
   }
   size_t putBool(const char* key, bool value) { return putString(key, value ? "1" : "0"); }
   size_t putULong64(const char* key, uint64_t value) {
-    return putString(key, std::to_string(value).c_str());
+    return putString(key, std::to_string(value).c_str()) ? sizeof(value) : 0;
   }
   bool remove(const char* key) { return values.erase(name(key)); }
   bool clear() {
