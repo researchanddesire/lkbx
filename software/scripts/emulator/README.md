@@ -60,7 +60,8 @@ First setup is played, not skipped: `build` boots the blank image through calibr
 motor finds its direction, the firmware restarts), then through onboarding (Back on the welcome
 page, Enter on the Wi-Fi setup page) and keeps the flash as the primed image. Scenarios start from
 it unless they say `"boot": {"primed": false}`. A box without a saved network stops at the Wi-Fi
-setup page on every start, so every scenario presses Enter there first.
+setup page on every start, so every scenario presses Enter there first, except those that start with a
+stored lock: such a box goes on to its lock by itself.
 
 ## Scenarios
 
@@ -73,12 +74,15 @@ setup page on every start, so every scenario presses Enter there first.
 | `first-boot` | blank flash: calibration page, Enter, motor calibration | calibration is stored and the firmware restarts exactly once |
 | `held-lock-restart` | the next start of a box that lost its power while locked (`locked-box`), with both hall sensors reporting the backplate off | the check at the end of the start fails and the box still presses the paddle home, goes to its locked page and never drives the motor towards open |
 | `failed-unlock-restart` | the next start of a box whose paddle stuck at the end of its timer (`failed-unlock`), with the paddle free again | the session was not finished: the box comes back locked, and opens at the end of the time that is left |
+| `next-locked-restart` | the next start of a locked box whose first setup was never ended (`next-locked-box`); nobody presses a button | the box goes past its welcome page and its Wi-Fi setup page to its locked page by itself |
 | `failed-unlock` | the shortest timer, with a paddle that sticks before the deadline; ends on the error page | the motor pushes, nothing moves, the box presses the paddle home and shows the error page; leaves that box's flash |
+| `opened-at-once` | the shortest timer; at the deadline the backplate is pulled off as soon as the paddle is open, and its magnets are at two of the paddle's sensors when the box checks the unlock | the box goes by what the paddle did during the movement: it returns to its home menu and does not press the paddle closed |
 | `update-not-begun` | the next start of a locked box (`locked-box`) that finds an update and cannot note the attempt, so nothing is installed | the install task gets its 26.5 KB stack, and the start goes on from the Updating page to the locked page with the paddle closed |
 | `update-fails-restart` | two starts of a box with an update on offer: it begins the install and the download fails (`update-fails`), then the start after that | the box stops its services for the install and restarts exactly once; at the next start it does not try the same release again by itself and goes to its home menu |
 | `locked-box` | home menu, timer page, Enter; ends eight seconds into the lock | leaves the flash of a box that holds a confirmed lock, for scenarios that start after it |
+| `next-locked-box` | the start after `first-boot`: Next (Enter) on the welcome page, Enter on the Wi-Fi setup page, a timer lock | leaves the flash of a locked box that was set up with Next |
 | `turned-motor-lock` | three starts of a box whose motor turns the other way round: first boot (`turned-motor-first-boot`), a timer without the backplate and Calibrate on its error page (`turned-motor-calibrate`), the start after that | calibrating a box again keeps what it knows about its motor: the box locks for the timer it has stored and opens at its end. A box that lost it drives the paddle open at "lock" and shows that it could not lock |
-| `old-board-lock` | the same three starts (`old-board-first-boot`, `old-board-calibrate`) on board v1.0, whose right button and first motor pin have changed places | calibrating a box again keeps the place of its button: Enter works, the box locks and opens. A box that lost it stays on the Wi-Fi setup page |
+| `old-board-lock` | the same three starts (`old-board-first-boot`, `old-board-calibrate`) on board v1.0, whose right button and first motor pin have changed places | calibrating a box again keeps the place of its button: the box locks and opens, and Enter works on its home menu. A box that lost it stays there |
 | `onboarding` | second start of a calibrated box to the home menu | used for priming; it needs the flash `first-boot` leaves |
 | `setup-network` | the Wi-Fi setup page of a first start, left alone until its network has closed; then Enter twice, the first time on the dark screen | the page says that its network is off instead of keeping the QR code, and a touch opens the network again. It takes seven and a half minutes of firmware time, so pull requests don't play it: start the workflow by hand with `scenarios: setup-network` |
 | `wifi-setup` | the Wi-Fi setup page of a first start; a phone saves a network with a wrong password, then with the right one | the page says that the box is joining and that the password was wrong, the setup network stays on, and the second try leads on |
@@ -102,7 +106,8 @@ A step waits for a milestone (`after`; `nth`, `timeout_ms`), then runs its actio
 of firmware time later: `press` (held ms; `which`: `enter` or `back`; `times`, `gap_ms`;
 `retry_until` repeats a press the firmware did not take, as the first press after 30 s idle only
 wakes the screen), `encoder` (counts; unlike the real dial
-it does not light a dark screen) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`,
+it does not light a dark screen) or `encoder_ramp` (`steps`, `each`, `every_ms`), `backplate`
+(`true`; `false`: off; `"passing"`: off, with its magnets at the first two sensors of the paddle),
 `usb`, `paddle` (`stuck`: it stays where it is and the motor stalls; `free`), `wifi_save` (`"joins"` or
 `"fails"`: a phone saves a network on the setup page, and the router takes its password or refuses
 it), `end`. `label` puts an event into the run, `chapter` a chapter. Milestones: `hello`,

@@ -2,16 +2,16 @@
   "schema": "rad-scenario/1",
   "id": "old-board-lock",
   "name": "A box with board v1.0 locks and opens after it was calibrated again",
-  "description": "The next start of that box (old-board-calibrate): Enter carries on from the Wi-Fi setup page, the box locks for the timer it has stored and opens at its end. A box that lost the place of its button never leaves the Wi-Fi setup page.",
+  "description": "The next start of that box (old-board-calibrate): the box locks for the timer it has stored and opens at its end, and Enter opens the timer page from the home menu. A box that lost the place of its button never leaves the home menu.",
   "milestones": [{"symbol": "LKBX::drawQRCode", "label": "message page"}],
   "boot": {"after": "old-board-calibrate"},
   "world": {"board": "v1.0", "paddle": "as left"},
   "limits": {"firmware_ms": 120000, "wall_s": 2400},
-  "expect": {"restarts": 0, "never": ["calibration"], "milestones": ["hello", "wifi setup", "locking", "motor lock", "locked", "motor unlock", "menu"]},
+  "expect": {"restarts": 0, "never": ["calibration", "wifi setup"], "milestones": ["hello", "locking", "motor lock", "locked", "motor unlock", "menu", "timer page"]},
   "steps": [
-    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "locking"}]},
     {"after": "locked", "chapter": "Locked"},
     {"after": "motor unlock", "chapter": "Unlock at the end of the timer"},
-    {"after": "menu", "chapter": "Home", "do": [{"at": 5000, "end": true}]}
+    {"after": "menu", "chapter": "Home", "do": [{"at": 3000, "press": 150, "label": "enter pressed: timer page", "retry_until": "timer page"}]},
+    {"after": "timer page", "chapter": "Timer page", "do": [{"at": 2000, "end": true}]}
   ]
 }

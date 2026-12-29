@@ -187,6 +187,7 @@ class World:
         self.button = 0               # Enter
         self.back = 0
         self.backplate = 1 if options.get("backplate", True) else 0
+        self.passing = False          # the backplate is off, and its magnets are at the paddle's sensors
         self.usb = 1 if options.get("usb", True) else 0
         self.enc_total = 0
         self.enc_addr = None
@@ -277,8 +278,9 @@ class World:
         """Kept for the scenario engine: the GPIO hook is always armed here,
         because the firmware reads its sensors through it all the time."""
 
-    def set_backplate(self, on):
+    def set_backplate(self, on, passing=False):
         self.backplate = 1 if on else 0
+        self.passing = bool(passing)
         self.emit("i", self.tick(), input="backplate", v=self.backplate)
 
     def set_stuck(self, on):
@@ -368,7 +370,10 @@ class World:
         self.stalled = at_stop or self.stuck
 
     def tmr(self):
-        return [1 if self.paddle >= th else 0 for th in TMR_THRESHOLDS]
+        """What the three sensors at the paddle see: the paddle, or the
+        magnets of a backplate that is being pulled off past the first two."""
+        return [1 if self.paddle >= th or (self.passing and i < 2) else 0
+                for i, th in enumerate(TMR_THRESHOLDS)]
 
     def current_ma(self, now):
         self.advance_paddle(now)
@@ -513,7 +518,7 @@ class World:
             return 0 if self.back else 1
         if pin in PIN_TMR:
             self.advance_paddle(now)
-            return 0 if self.paddle >= TMR_THRESHOLDS[PIN_TMR.index(pin)] else 1
+            return 0 if self.tmr()[PIN_TMR.index(pin)] else 1
         if pin in PIN_HALL:
             return 0 if self.backplate else 1
         if pin == PIN_USB:

@@ -42,8 +42,8 @@ class FakeWorld:
         self.buttons[which] = level
         self.log.append((self.now, "b", (which, level)))
 
-    def set_backplate(self, on):
-        self.log.append((self.now, "backplate", on))
+    def set_backplate(self, on, passing=False):
+        self.log.append((self.now, "backplate", "passing" if passing else on))
 
     def set_stuck(self, on):
         self.log.append((self.now, "stuck", on))
@@ -121,23 +121,24 @@ class BuiltInScenarios(unittest.TestCase):
 
             lock = load(f"{box}-lock")
             self.assertEqual(lock["world"], dict(world, paddle="as left"))
-            w, p = play(lock, {2000: "hello", 5250: "wifi setup", 9000: "motor lock", 9300: "locking", 11500: "locked",
-                               49000: "motor unlock", 51000: "menu"})
+            w, p = play(lock, {2000: "hello", 9000: "motor lock", 9300: "locking", 11500: "locked",
+                               49000: "motor unlock", 51000: "menu", 54200: "timer page"})
             self.assertTrue(p.finished, box)
 
         # The two boxes that lost their settings: one drives its paddle open at "lock" and shows its
         # error page, the other does not see its right button. Neither run comes to its end.
-        _, p = play(load("turned-motor-lock"), {2000: "hello", 5250: "wifi setup", 9000: "motor lock", 9300: "locking",
+        _, p = play(load("turned-motor-lock"), {2000: "hello", 9000: "motor lock", 9300: "locking",
                                                 11400: "motor unlock", 11500: "message page"})
         self.assertFalse(p.finished)
-        _, p = play(load("old-board-lock"), {2000: "hello", 5250: "wifi setup"})
+        _, p = play(load("old-board-lock"), {2000: "hello", 9000: "motor lock", 9300: "locking", 11500: "locked",
+                                             49000: "motor unlock", 51000: "menu"})
         self.assertFalse(p.finished)
 
     def test_held_lock_restart_ends_locked_and_never_asks_for_an_open_paddle(self):
         sc = load("held-lock-restart")
         self.assertEqual(sc["world"], {"paddle": "locked", "backplate": False})
         self.assertIn("motor unlock", sc["expect"]["never"])
-        w, p = play(sc, {2000: "hello", 6000: "wifi setup", 14000: "locking", 14100: "motor lock", 18000: "locked"})
+        w, p = play(sc, {2000: "hello", 14000: "locking", 14100: "motor lock", 18000: "locked"})
         self.assertTrue(p.finished)
         self.assertEqual(w.now - 25, 18000 + 20000)
         self.assertIn((23000, "backplate", True), w.log)
@@ -152,14 +153,45 @@ class BuiltInScenarios(unittest.TestCase):
         self.assertEqual(w.now - 25, 52150 + 5000)
 
     def test_a_box_that_goes_home_after_a_failed_unlock_never_finishes_the_restart_scenario(self):
-        _, p = play(load("failed-unlock-restart"), {2000: "hello", 5250: "wifi setup", 9000: "menu"}, until=60000)
+        _, p = play(load("failed-unlock-restart"), {2000: "hello", 9000: "menu"}, until=60000)
         self.assertFalse(p.finished)
-        # What such a box does with the repeated Enter: it opens the timer page and could lock anew.
-        self.assertIn("timer page", load("failed-unlock-restart")["expect"]["never"])
-        _, p = play(load("failed-unlock-restart"), {2000: "hello", 5250: "wifi setup", 9000: "motor lock",
+        _, p = play(load("failed-unlock-restart"), {2000: "hello", 9000: "motor lock",
                                                     9050: "locking", 11000: "locked", 48000: "motor unlock",
                                                     50500: "menu"})
         self.assertTrue(p.finished)
+
+    def test_a_locked_box_gets_back_to_its_lock_without_a_press(self):
+        locked = {2000: "hello", 9000: "locking", 9100: "motor lock", 11000: "locked", 48000: "motor unlock",
+                  50500: "menu", 53700: "timer page"}
+        for name in ("held-lock-restart", "failed-unlock-restart", "next-locked-restart", "turned-motor-lock",
+                     "old-board-lock"):
+            sc = load(name)
+            self.assertIn("wifi setup", sc["expect"]["never"], name)
+            w, p = play(sc, locked)
+            self.assertTrue(p.finished, name)
+            self.assertEqual([t for t, kind, _ in w.log if kind == "b" and t < 48000], [], name)
+        self.assertIn("welcome", load("next-locked-restart")["expect"]["never"])
+        # The box before it was set up with the right button, which leaves its first setup open.
+        w, p = play(load("next-locked-box"), {2000: "hello", 5000: "welcome", 7900: "wifi setup", 11700: "menu",
+                                              15000: "timer page", 18300: "locking", 18400: "motor lock",
+                                              20000: "locked"})
+        self.assertTrue(p.finished)
+        self.assertEqual({what[0] for _, kind, what in w.log if kind == "b"}, {"enter"})
+
+    def test_opened_at_once_pulls_the_backplate_off_during_the_unlock_and_ends_at_home(self):
+        w, p = play(load("opened-at-once"), {
+            2000: "hello", 5250: "wifi setup", 9000: "menu", 12500: "timer page", 18200: "locking", 18250: "motor lock",
+            20000: "locked", 50000: "motor unlock", 52500: "menu"})
+        self.assertTrue(p.finished)
+        plates = [(t, what) for t, kind, what in w.log if kind == "backplate"]
+        self.assertEqual(plates, [(50700, "passing"), (54000, False)])
+
+    def test_opened_at_once_gives_up_on_a_box_that_presses_its_paddle_closed_again(self):
+        w, p = play(load("opened-at-once"), {
+            2000: "hello", 5250: "wifi setup", 9000: "menu", 12500: "timer page", 18200: "locking", 18250: "motor lock",
+            20000: "locked", 50000: "motor unlock", 52100: "motor lock"})
+        self.assertFalse(p.finished)
+        self.assertEqual(w.outcome, "gave up")
 
     def test_first_boot_presses_enter_and_ends_at_the_restart(self):
         w, p = play(load("first-boot"), {2000: "hello", 4700: "calibration", 6500: "motor calibration",
