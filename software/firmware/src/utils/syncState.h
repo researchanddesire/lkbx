@@ -231,6 +231,15 @@ struct SyncOutcome {
     SyncEffect effect = SyncEffect::NONE;
 };
 
+// When the break the dashboard reports for the held session began, in ms; 0
+// when it reports no break, or one without a date. saveState notes it with
+// every session it stores, and a break that opens the box counts from it
+// (breakOpenedAt in utils/breakTiming.h). Guarded by preferencesMutex.
+inline uint64_t& reportedBreakStart() {
+    static uint64_t start = 0;
+    return start;
+}
+
 inline FreezeSync freezeSyncFrom(const SyncMessage& message) {
     FreezeSync sync{};
     sync.hasIsFrozen = message.hasIsFrozen;
@@ -325,6 +334,7 @@ static SyncResult clearState() {
         preferences.begin(Keys::session, false);
         preferences.clear();
         preferences.end();
+        reportedBreakStart() = 0;
 
         preferences.begin(Keys::base, false);
         preferences.putBool(Keys::Base::isLocked, false);
@@ -534,7 +544,12 @@ static SyncResult saveState(SyncMessage lockSession,
     // isBreak means "breaks are enabled", not "a break is active".
     // Active break state is managed locally by the device — do not touch
     // isActiveBreak or breakStart here. They are owned by startBreakTimer
-    // (entry) and clearActiveBreak (exit).
+    // (entry) and clearActiveBreak (exit). When the reported break began is
+    // only noted, for a break that opens the box from here on.
+    const bool reportsBreak =
+        lockSession.lockState == Str::Protocol::BREAK ||
+        lockSession.lockState == Str::Protocol::BREAK_ENDING;
+    reportedBreakStart() = reportsBreak ? lockSession.breakStart : 0;
     preferences.putULong64(Keys::Session::lockEnd, lockSession.lockEnd);
     preferences.putULong64(Keys::Session::lockStart, lockSession.lockStart);
     preferences.putULong64(Keys::Session::duration, lockSession.duration);
