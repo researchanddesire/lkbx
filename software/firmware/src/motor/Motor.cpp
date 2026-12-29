@@ -6,48 +6,24 @@
 #include "constants/PerferenceKeys.h"
 #include "constants/strings.h"
 #include "tasks/TaskParams.h"
+#include "utils/motorWatch.h"
+#include "utils/openedPaddle.h"
 
-// The end of a movement: the motor stays powered for up to a second more, so
-// the paddle is pressed home against its stop, and is switched off at the
-// current limit or when the second is over. A newer movement (lockId) takes
-// the motor over.
+// The end of a movement; see utils/motorWatch.h. Every movement counts lockId
+// up, which is how the watch learns that a newer one has the motor.
 void Motor::runCurrentWatch() {
-    const int watchedLockId = lockId;
-
-    current[0] = 0;
-    current[1] = 0;
-    current[2] = 0;
-
-    int timeElapsed = 0;
-    bool hasHitCurrentLimit = false;
-    float avgCurrent = 0;
-    while (timeElapsed < 1000 && watchedLockId == lockId) {
-        vTaskDelay(50 / portTICK_PERIOD_MS);
-        timeElapsed += 50;
-
-        if (hasHitCurrentLimit) {
-            continue;
-        }
-
-        float measured = ina->getCurrent_mA();
-        current[0] = current[1];
-        current[1] = current[2];
-        current[2] = measured;
-
-        avgCurrent = (current[0] + current[1] + current[2]) / 3;
-
-        ESP_LOGD("Motor", "Current: %f", avgCurrent);
-
-        if (avgCurrent > 50) {
-            hasHitCurrentLimit = true;
-            Motor::clear();
-            continue;
-        }
-    }
-
-    if (!hasHitCurrentLimit && watchedLockId == lockId) {
-        Motor::clear();
-    }
+    motorWatch::run(
+        [this]() { return lockId; },
+        [this]() {
+            vTaskDelay(motorWatch::kStepMs / portTICK_PERIOD_MS);
+            openedPaddle::watch.look(lockId, isMagnetAtPaddle());
+        },
+        [this]() {
+            const float measured = ina->getCurrent_mA();
+            ESP_LOGD("Motor", "Current: %f", measured);
+            return measured;
+        },
+        []() { Motor::clear(); });
 }
 
 void Motor::watchCurrent() {
@@ -113,6 +89,7 @@ void Motor::waitForUnlock() {
     while (timeElapsed < 2000) {
         vTaskDelay(50 / portTICK_PERIOD_MS);
         timeElapsed += 50;
+        openedPaddle::watch.look(lockId, isMagnetAtPaddle());
         if (isPaddleUnlocked()) {
             break;
         }
@@ -155,6 +132,7 @@ void Motor::lock(bool saveState) {
 void Motor::unlock(bool saveState) {
     lockId++;
     unlockCount++;
+    openedPaddle::watch.begin(lockId);
 
     if (isInverted) {
         digitalWrite(Pins::MOTOR::A, LOW);
@@ -217,6 +195,11 @@ bool Motor::isPaddleLocked() {
 bool Motor::isPaddleUnlocked() {
     // is the paddle in the correct position to unlock the box?
     return !isPaddleLocked();
+}
+bool Motor::isMagnetAtPaddle() {
+    return digitalRead(Pins::Magnetics::tmr1) == LOW ||
+           digitalRead(Pins::Magnetics::tmr2) == LOW ||
+           digitalRead(Pins::Magnetics::tmr3) == LOW;
 }
 void Motor::syncToState() {
     // Sync the motor to the current state of the box.

@@ -10,8 +10,6 @@
 class Motor {
     // A motor must have a ina219 sensor to measure the current
 
-    // float array of 3 current measurements
-    float current[3] = {0, 0, 0};
     bool isInverted = false;
 
   private:
@@ -43,6 +41,9 @@ class Motor {
     static bool isStateLocked();
     static bool isPaddleLocked();
     static bool isPaddleUnlocked();
+    // Whether any of the three paddle sensors sees a magnet. None does when
+    // the paddle is all the way open (utils/openedPaddle.h).
+    static bool isMagnetAtPaddle();
     bool isCalibrated = false;
 };
 
