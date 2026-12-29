@@ -1,0 +1,17 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "next-locked-box",
+  "name": "A box set up with Next, then locked",
+  "description": "The second start of a new box (first-boot): Enter on the welcome page is Next, which does not end the first setup, and Enter carries on from the Wi-Fi setup page. The box is locked for the time the timer page offers, and the run ends eight seconds into the lock, as if the power went. Leaves the flash of a locked box whose setup nobody has ended (next-locked-restart).",
+  "boot": {"after": "first-boot"},
+  "limits": {"firmware_ms": 120000, "wall_s": 2400},
+  "expect": {"restarts": 0, "never": ["motor unlock"], "milestones": ["hello", "welcome", "wifi setup", "menu", "timer page", "locking", "motor lock", "locked"]},
+  "steps": [
+    {"after": "welcome", "chapter": "Welcome", "do": [{"at": 2000, "press": 150, "label": "enter pressed: Next", "retry_until": "wifi setup"}]},
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "once": true, "chapter": "Home", "do": [{"at": 3000, "press": 150, "label": "enter pressed: timer page", "retry_until": "timer page"}]},
+    {"after": "timer page", "chapter": "Timer page", "do": [{"at": 3000, "press": 150, "label": "enter pressed: lock", "retry_until": "locking"}]},
+    {"after": "locking", "chapter": "Locking"},
+    {"after": "locked", "once": true, "chapter": "Locked", "do": [{"at": 8000, "end": true}]}
+  ]
+}

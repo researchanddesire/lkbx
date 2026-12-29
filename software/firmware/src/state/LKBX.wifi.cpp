@@ -34,6 +34,8 @@ namespace {
         preferences.putInt(Keys::Base::hueShift, response.hueShift);
         if (response.pairingStatusKnown && response.isPaired) {
             preferences.putBool(Keys::Base::isPaired, true);
+            // A paired box has been set up (utils/firstSetup.h).
+            preferences.putBool(Keys::Base::hasBeenOnboarded, true);
         } else if (response.pairingStatusKnown) {
             const bool wasConsideredPaired =
                 preferences.getBool(Keys::Base::isPaired, false);
@@ -543,7 +545,7 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
     constexpr uint32_t MQTT_START_RETRY_MS = 2000;
 
     bool bootPending = true;
-    const bool returningDevice = hasFinishedOnboarding();
+    bool returningDevice = hasFinishedOnboarding();
 
     // Pre-auth: a chip without its v2 key asks for one and burns it. Any
     // failure leaves the device signing in with v1. Only first setup shows
@@ -630,6 +632,9 @@ void LKBX::runMqttConnection(LKBX *plkbx) {
     vTaskDelay(1);
 
     persistLockboxAuthToNvs(response);
+    // A sign-in that says the box is paired ends its first setup. The page
+    // that waits for this task asks again too, so both go by the same answer.
+    returningDevice = hasFinishedOnboarding();
     plkbx->initNeedsPairing = !response.isPaired;
     plkbx->initPairingStatusKnown = response.pairingStatusKnown;
 

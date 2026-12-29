@@ -51,6 +51,22 @@ class SessionState(unittest.TestCase):
         self.assertRegex(read, r"if \(!pullSessionAtBoot\([^{]*\{"
                                r"[^}]*confirmServerClear\(\);[^}]*return;")
 
+    def test_a_paired_sign_in_ends_the_first_setup(self):
+        # utils/firstSetup.h; the rows are played in test/test_first_setup.
+        stores = body("LKBX.wifi.cpp", "void persistLockboxAuthToNvs(")
+        self.assertRegex(stores, r"putBool\(Keys::Base::isPaired, true\);\s*"
+                                 r"preferences\.putBool\(Keys::Base::hasBeenOnboarded, true\);")
+        # The sign-in task and the page that waits for it go by one answer.
+        signs_in = body("LKBX.wifi.cpp", "void LKBX::runMqttConnection(")
+        self.assertRegex(signs_in, r"persistLockboxAuthToNvs\(response\);\s*"
+                                   r"returningDevice = hasFinishedOnboarding\(\);")
+        # A read that failed counts as a finished setup (Stored::read).
+        guard = body("Guard.h", "static auto hasFinishedOnboarding = ")
+        for key in ("hasBeenOnboarded", "isPaired", "isLocked"):
+            self.assertIn(f"getBool(Keys::Base::{key}, false)", guard)
+        self.assertLess(guard.index("xSemaphoreTake("), guard.index("stored.read = true;"))
+        self.assertIn("firstSetup::isOver(stored)", guard)
+
     def test_only_a_dashboard_session_goes_on_record(self):
         unlock = body("LKBX.h", "auto emergencyUnlockAction = ")
         self.assertIn("recordEndedSessionLocked(endedSession);", unlock)

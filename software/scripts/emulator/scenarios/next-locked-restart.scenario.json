@@ -1,0 +1,14 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "next-locked-restart",
+  "name": "Restart of a locked box that was set up with Next",
+  "description": "The next start of a locked box whose first setup nobody has ended (next-locked-box), and nobody presses a button. The box must go back to its lock by itself: on the welcome page or the Wi-Fi setup page it would wait for a press, with its timer and the dashboard waiting behind it.",
+  "boot": {"after": "next-locked-box"},
+  "world": {"paddle": "locked"},
+  "limits": {"firmware_ms": 60000, "wall_s": 1500},
+  "expect": {"restarts": 0, "never": ["welcome", "wifi setup", "motor unlock", "menu"], "milestones": ["hello", "locking", "motor lock", "locked"]},
+  "steps": [
+    {"after": "locking", "chapter": "Locking again"},
+    {"after": "locked", "once": true, "chapter": "Locked", "do": [{"at": 10000, "end": true}]}
+  ]
+}
