@@ -1,11 +1,11 @@
 #include "trustedClock.h"
 
-#include <esp_attr.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <esp_sntp.h>
+#include <soc/soc.h>
 #include "ClockAuthority.h"
 
 namespace {
@@ -48,7 +48,14 @@ struct ClockNote {
     int64_t ownMs;
     int64_t hintMs;
 };
-RTC_NOINIT_ATTR volatile ClockNote clockNote;
+
+// The note stands at the very end of the RTC memory. ESP-IDF keeps the running
+// clock at the start of it, wherever the linker leaves room, and the first
+// start after an update looks for the clock where the new version keeps it. A
+// variable of ours in front of it (RTC_NOINIT_ATTR, RTC_DATA_ATTR) would move
+// it, and that start would run on a random date (../../clock_memory_check.py).
+volatile ClockNote& clockNote = *reinterpret_cast<volatile ClockNote*>(
+    SOC_RTC_DATA_HIGH - sizeof(ClockNote));
 
 constexpr uint32_t kOwnClock = 0;
 constexpr uint32_t kHintOnClock = 0x48494E54;
@@ -86,6 +93,10 @@ void settleClockAfterRestart() {
         // Which of two dates a clock reads that was just being set cannot be
         // told, so it counts as unset, as after a loss of power.
         setSystemMs(state == kHintOnClock ? ownMs + (now - hint) : 0);
+    } else if (now < 0) {
+        // No date of this box, so it counts as unset too. Compared with the
+        // end of a lock it would read as a date after it.
+        setSystemMs(0);
     }
     clockNote.state = kOwnClock;
 }

@@ -229,6 +229,23 @@ void a_clock_that_was_just_being_set_counts_as_unset() {
     TEST_ASSERT_LESS_THAN_INT64(1704067200000, applicationMs());
 }
 
+// The clock of a start that found it in the wrong place, for example.
+void a_clock_before_1970_counts_as_unset() {
+    for (const int64_t wrong : {int64_t(-1), int64_t(-2147483648000)}) {
+        mockSystemMs = wrong;
+        settleClockAfterRestart();
+        TEST_ASSERT_EQUAL_INT64(0, applicationMs());
+    }
+    mockSystemMs = 0;
+    settleClockAfterRestart();
+    TEST_ASSERT_EQUAL_INT64(0, applicationMs());
+}
+
+// Away from the start of the memory, where ESP-IDF keeps the clock itself.
+void the_note_stands_at_the_end_of_the_memory() {
+    TEST_ASSERT_EQUAL_PTR(rtcMemory + sizeof(rtcMemory), &clockNote + 1);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(unauthenticated_sntp_does_not_change_clock);
@@ -244,5 +261,7 @@ int main() {
     RUN_TEST(a_loss_of_power_leaves_the_clock_unset);
     RUN_TEST(what_the_memory_holds_after_a_loss_of_power_is_no_note);
     RUN_TEST(a_clock_that_was_just_being_set_counts_as_unset);
+    RUN_TEST(a_clock_before_1970_counts_as_unset);
+    RUN_TEST(the_note_stands_at_the_end_of_the_memory);
     return UNITY_END();
 }
