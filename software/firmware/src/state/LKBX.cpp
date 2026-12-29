@@ -20,6 +20,7 @@
 #include "ui/timeLine.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
+#include "utils/openedPaddle.h"
 #include "utils/printableText.h"
 #include "utils/stringFormat.h"
 
@@ -372,6 +373,20 @@ void LKBX::startPreflight() const {
     // movement since that unlock, whatever asked for it, has replaced it.
     const naturalUnlock::Opening opening =
         naturalUnlock::tracker.take(motor.lockId);
+
+    // After an unlock, a backplate that is pulled off at once passes the
+    // paddle's sensors. What the paddle did during the movement counts then
+    // (utils/openedPaddle.h). The check of a lock goes by the sensors alone.
+    if ((opening.underWay || !locked) &&
+        openedPaddle::isBackplatePassing(
+            paddleLocked, backplateClosed,
+            openedPaddle::watch.sawOpen(motor.lockId))) {
+        ESP_LOGI(PREFLIGHT_TAG,
+                 "The paddle opened and the backplate is off already: the "
+                 "magnets at the paddle's sensors are the backplate's");
+        paddleLocked = false;
+    }
+
     switch (naturalUnlock::checkPaddle(opening.underWay, locked,
                                        paddleLocked)) {
         case naturalUnlock::Check::OPENED:
