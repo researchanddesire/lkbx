@@ -114,6 +114,13 @@ inline bool isServerBreakEcho(uint64_t breakLast, uint64_t now) {
     return isWithinBreakCooldown(breakLast, kServerBreakCooldownFloorMs, now);
 }
 
+// How much of that floor is left, in ms; 0 when it is over.
+inline uint64_t serverBreakEchoLeft(uint64_t breakLast, uint64_t now) {
+    return isServerBreakEcho(breakLast, now)
+               ? breakLast + kServerBreakCooldownFloorMs - now
+               : 0;
+}
+
 // The dashboard dates the break it reports: `breakStart` is when that break
 // began (the box's own start once the box has reported it, Chaster's opening
 // time for a break Chaster started) and 0 for a break no box has opened for
@@ -136,6 +143,20 @@ inline bool isStaleServerBreak(uint64_t serverBreakStart, uint64_t breakLast,
                                uint64_t now) {
     return isServerBreakEcho(breakLast, now) ||
            isServerBreakAlreadyTaken(serverBreakStart, breakLast);
+}
+
+// Chaster dates its openings on its own clock, a second or two away from the
+// box's, and can write down a break taken on the box a moment after the box
+// has closed again. The openings by somebody else that came within a minute of
+// a break came six seconds after it or later (90 days of production).
+constexpr uint64_t kBreakDateMarginMs = 3000;
+
+// Whether a break the box lets go by inside the echo floor may be a new one,
+// so that it is worth a second look once the floor is over
+// (utils/secondLook.h). One without a date may be.
+inline bool mayBeANewBreak(uint64_t serverBreakStart, uint64_t breakLast) {
+    return serverBreakStart == 0 ||
+           serverBreakStart > breakLast + kBreakDateMarginMs;
 }
 
 // Outcome of the wearer pressing the break button.

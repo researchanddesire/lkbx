@@ -895,6 +895,13 @@ void LKBX::serviceStateRead() {
     }
 
     const uint32_t now = millis();
+    // A break that came within a minute of the box's last one was let go by.
+    // The minute is over: if it still stands, the box opens for it now.
+    if (breakSecondLook.wanted() &&
+        breakSecondLook.due(now, lockedReport::tracker.isPending())) {
+        ESP_LOGI(MQTT_TAG, "Looking again at the break that came too early");
+        stateReadPlan.want();
+    }
     if (!stateReadPlan.due(now)) return;
     stateReadPlan.begin(now);
 
