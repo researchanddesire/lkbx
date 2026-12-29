@@ -1,0 +1,23 @@
+# development-r8-bluetooth-only: what light sleep between Bluetooth calls needs
+# (src/services/doze.h). Compiled in, but a box uses it only while it is
+# switched to Bluetooth only: services/doze.cpp turns power management on then,
+# and the Bluetooth controller's own sleep off otherwise.
+
+# The CPU and the crystal rest whenever no task has anything to do for 3 ms.
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3
+
+# The Bluetooth controller sleeps between two advertisements or two connection
+# events. The Lockbox has no 32 kHz crystal, and the chip's own slow oscillator
+# is too inexact for a connection, so the main crystal keeps the time.
+CONFIG_BT_CTRL_MODEM_SLEEP=y
+CONFIG_BT_CTRL_MODEM_SLEEP_MODE_1=y
+CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL=y
+CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
+CONFIG_ESP_PHY_MAC_BB_PD=y
+
+# The slow clock wakes the chip for the controller, which allows for its error.
+# That is 7 % of every sleep with the default oscillator, about 70 ms a second
+# awake for nothing, and next to nothing with the 8 MHz one divided by 256.
+CONFIG_ESP32S3_RTC_CLK_SRC_INT_8MD256=y

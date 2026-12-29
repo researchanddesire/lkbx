@@ -7,6 +7,8 @@
 #include <atomic>
 #include <cstdint>
 
+#include "BleControlPolicy.h"
+
 // The display every page draws on. A page still clears its area and draws
 // itself again from the top, but between open() and send() it does so in a
 // picture in PSRAM (lib/FrameBuffer), and send() gives the panel only the
@@ -41,6 +43,13 @@ class BufferedDisplay : public Adafruit_ST7789 {
     // whether anything reached the panel.
     void open();
     bool send();
+
+#if LKBX_BLUETOOTH_ONLY
+    // A panel that sleeps is sent nothing: what a frame changes waits in the
+    // picture. The caller holds displayMutex, and leaves the panel alone for
+    // 5 ms afterwards.
+    void setPanelAsleep(bool asleep);
+#endif
 
     // A whole RGB565 picture: one transfer when it goes to the panel.
     void blit(int x, int y, const uint16_t *pixels, int width, int height);
@@ -78,6 +87,9 @@ class BufferedDisplay : public Adafruit_ST7789 {
     FrameBuffer frame_;
     bool open_ = false;
     bool sentDirectly_ = false;
+#if LKBX_BLUETOOTH_ONLY
+    bool panelAsleep_ = false;
+#endif
     std::atomic<bool> whole_{false};
 };
 

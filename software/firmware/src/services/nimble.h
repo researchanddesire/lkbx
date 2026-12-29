@@ -9,6 +9,7 @@
 #include "constants/LogTags.h"
 #include "constants/Pins.h"
 #include "constants/strings.h"
+#include "services/doze.h"
 #include "services/machine.h"
 #include "services/owner.h"
 #include "services/rad_ble.h"
@@ -99,6 +100,7 @@ class MyServerCallbacks : public NimBLEServerCallbacks {
 
     void onAuthenticationComplete(NimBLEConnInfo& connInfo) override {
         radBleServer.onAuthenticationComplete(connInfo);
+        if (connInfo.isEncrypted()) doze::showForAWhile();
     }
 
  private:

@@ -1,5 +1,7 @@
 #include "lastInteraction.h"
 
+#include "doze.h"
+
 unsigned long sleepDuration = 0;
 volatile unsigned long lastInteraction = 0;
 volatile unsigned long lastTouch = 0;
@@ -13,6 +15,7 @@ void IRAM_ATTR setNotIdleISR() {
 }
 
 void setNotIdle(const char* src) {
+    doze::wake();
     lastInteraction = millis();
 
     if (idleState == IdleState::NOT_IDLE) {

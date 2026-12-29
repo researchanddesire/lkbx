@@ -5,6 +5,7 @@
 
 #include "constants/Pins.h"
 #include "display.h"
+#include "doze.h"
 #include "ina.h"
 #include "lastInteraction.h"
 #include "localEnds.h"
@@ -58,6 +59,11 @@ void initSerialWake() {
 
 void enterSleep(uint64_t wakeDelayMs,
                 const std::function<void()>& beforeDeepSleep) {
+    if (doze::replacesDeepSleep()) {
+        // Only Sleep in the menu gets here.
+        doze::askForDark();
+        return;
+    }
     const auto interaction = lastInteraction;
     auto pseudoSleep = []() {
         // Keep the idle task at pseudo sleep until the next real interaction.
@@ -70,6 +76,7 @@ void enterSleep(uint64_t wakeDelayMs,
         return;
     }
 
+    doze::prepareDeepSleep();
     const int button = Pins::Buttons::buttonEnter <= 21
                            ? Pins::Buttons::buttonEnter
                            : Pins::Buttons::buttonBack;

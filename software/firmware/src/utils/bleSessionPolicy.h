@@ -25,7 +25,10 @@
 //    rad-ble asks `authorizeRequest` (services/rad_ble.cpp) before running
 //    them. First setup and an open box with no session are unchanged, and
 //    `wifi.scan` and `wifi.status` stay available.
-// 3. Nor while the box joins the network saved on its setup page
+// 3. A box that is switched to Bluetooth only (services/bluetoothOnly.h) has
+//    its Wi-Fi off, and no Bluetooth client turns it on: a scan would, and so
+//    would a network. `wifi.status` stays available.
+// 4. Nor while the box joins the network saved on its setup page
 //    (services/setupJoin.h): until that has ended the driver keeps what it is
 //    given in RAM only, and puts the box's own network back over it.
 //
@@ -53,10 +56,17 @@ inline bool changesWifiNetwork(const char* operation) {
             strcmp(operation, "wifi.forget") == 0);
 }
 
+// rad-ble operations that turn Wi-Fi on.
+inline bool needsWifi(const char* operation) {
+    return changesWifiNetwork(operation) ||
+           (operation != nullptr && strcmp(operation, "wifi.scan") == 0);
+}
+
 enum class Verdict {
     allowed,
     sessionHeld,  // the box is locked or holds a locked or break session
     storageBusy,  // the stored lock state could not be read
+    wifiOff,      // the box is switched to Bluetooth only
     joining,      // the box is joining the network saved on its setup page
 };
 
@@ -79,6 +89,7 @@ inline const char* code(Verdict verdict) {
         case Verdict::sessionHeld: return "invalid_state";
         case Verdict::storageBusy:
         case Verdict::joining: return "busy";
+        case Verdict::wifiOff: return "invalid_state";
     }
     return "invalid_state";
 }
@@ -91,6 +102,8 @@ inline const char* message(Verdict verdict) {
                    "unlocked with no session";
         case Verdict::storageBusy:
             return "Could not read the lock state; try again";
+        case Verdict::wifiOff:
+            return "Wi-Fi is off: this box is switched to Bluetooth only";
         case Verdict::joining:
             return "The box is joining the network saved on its setup page; "
                    "try again in a minute";

@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "../constants/Pins.h"
+#include "doze.h"
 #include "lastInteraction.h"
 #include "machine.h"
 
@@ -114,7 +115,9 @@ void updateStablePaddleState() {
         return;
     }
 
-    // A different reading: count how long it holds before committing it.
+    // A different reading: count how long it holds before committing it. The
+    // count is in passes, which a box that dozes makes once a second.
+    doze::wake();
     if (raw == candidatePaddleLocked) {
         paddleStableCount++;
     } else {

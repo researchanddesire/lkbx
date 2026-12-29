@@ -28,6 +28,8 @@ namespace Keys {
         // The dashboard's session that had ended when the owner's offer took
         // its place, until that one is over (utils/ownerSession.h, Aside).
         constexpr char aside[] = "aside";
+        // Settings > Bluetooth Only (services/bluetoothOnly.h).
+        constexpr char bluetoothOnly[] = "btOnly";
     }
 
     namespace Identity {

@@ -3,6 +3,7 @@
 #include "LockboxDuration.h"
 
 #include "Fonts/FreeSans9pt7b.h"
+#include "services/doze.h"
 #include "utils/timerDial.h"
 #include "utils/timerDialLabel.h"
 
@@ -74,7 +75,7 @@ static void runTimerConfig(LKBX *lkbx) {
         // If we're sleeping, don't draw anything. The idle task watches the
         // dial then, and turns the screen on again.
         if (idleState != IdleState::NOT_IDLE) {
-            vTaskDelay(pdMS_TO_TICKS(kDialPollMs));
+            doze::pause(kDialPollMs);
             continue;
         }
 

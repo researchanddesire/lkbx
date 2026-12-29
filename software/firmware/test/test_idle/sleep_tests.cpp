@@ -63,6 +63,27 @@ void test_power_arriving_during_preparation_cancels_sleep() {
     TEST_ASSERT_TRUE(sleepFake.panelCommands.empty());
 }
 
+// Sleep in the menu of a box that is switched to Bluetooth only. The page
+// after the menu lights the screen, so the dark is only asked for here.
+void test_a_box_that_stays_within_reach_only_goes_dark() {
+    sleepFake.staysWithinReach = true;
+    idleState = IdleState::NOT_IDLE;
+    bool disconnected = false;
+    enterSleep(0, [&]() { disconnected = true; });
+    TEST_ASSERT_EQUAL(1, sleepFake.darkAskedFor);
+    TEST_ASSERT_FALSE(disconnected);
+    TEST_ASSERT_EQUAL(0, sleepFake.deepSleeps);
+    TEST_ASSERT_EQUAL(-1, sleepFake.button);
+    TEST_ASSERT_TRUE(sleepFake.panelCommands.empty());
+    TEST_ASSERT_EQUAL(IdleState::NOT_IDLE, idleState);
+}
+
+void test_whatever_lights_the_screen_ends_a_doze() {
+    idleState = IdleState::PSEUDO_SLEEP;
+    setNotIdle("test");
+    TEST_ASSERT_EQUAL(1, sleepFake.wakes);
+}
+
 void test_serial_rx_wakes_every_software_sleep_state() {
     initSerialWake();
     for (const auto state : {IdleState::IDLE, IdleState::PSEUDO_SLEEP, IdleState::SLEEP}) {
@@ -262,6 +283,8 @@ void runSleepTests() {
     RUN_TEST(test_inverted_buttons_keep_back_button_wake);
     RUN_TEST(test_near_expiry_and_failed_wake_configuration_stay_awake);
     RUN_TEST(test_power_arriving_during_preparation_cancels_sleep);
+    RUN_TEST(test_a_box_that_stays_within_reach_only_goes_dark);
+    RUN_TEST(test_whatever_lights_the_screen_ends_a_doze);
     RUN_TEST(test_serial_rx_wakes_every_software_sleep_state);
     RUN_TEST(test_serial_reset_wakes_but_log_transmission_does_not);
     RUN_TEST(test_late_serial_wake_restores_panel_and_peripherals);

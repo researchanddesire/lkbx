@@ -61,6 +61,14 @@ class DisplayFrame {
 
 void initDisplay();
 
+#if LKBX_BLUETOOTH_ONLY
+// For a box that dozes (services/doze.h). A panel that sleeps shows nothing
+// and takes far less current. False when another task draws. Once it is woken
+// up, it needs 120 ms before it can be lit.
+bool sleepPanel();
+void wakePanel();
+#endif
+
 #ifdef VERSIONDEV
 void startScreenCaptureConsole();
 #endif

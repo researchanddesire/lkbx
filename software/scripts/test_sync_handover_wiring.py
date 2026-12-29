@@ -97,8 +97,9 @@ class SyncHandoverWiring(unittest.TestCase):
         # The look at the paddle comes two seconds after the paddle has moved.
         # Counted from before the movement, it came as the motor stopped.
         self.assertRegex(self.delay,
-                         r"waitingSince = millis\(\);\s*vTaskDelay\(100 ")
-        self.assertEqual(self.delay.count("vTaskDelay"), 1)
+                         r"waitingSince = millis\(\);\s*doze::pause\(100\)")
+        self.assertEqual(self.delay.count("doze::pause"), 1)
+        self.assertNotIn("vTaskDelay", self.delay)
         self.assertIn("elapsed = millis() - waitingSince;", self.delay)
 
 

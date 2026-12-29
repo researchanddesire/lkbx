@@ -15,6 +15,9 @@ struct SleepFake {
     int buttonLevel = -1;
     uint64_t powerMask = 0;
     uint64_t timerUs = 0;
+    bool staysWithinReach = false;
+    int darkAskedFor = 0;
+    int wakes = 0;
     std::vector<int> panelCommands;
     std::function<void()> duringPanelSleep;
     // What woke the box, and what its settings say then.
@@ -78,3 +81,13 @@ inline bool noteTime() {
 }
 }  // namespace localEnds
 inline uint64_t savedTimerSleepDelayMs() { return sleepFake.savedDelayMs; }
+
+// services/doze.h: a box that is switched to Bluetooth only never sleeps
+// deeply while its battery is good.
+#define LOCKBOX_DOZE_H
+namespace doze {
+inline bool replacesDeepSleep() { return sleepFake.staysWithinReach; }
+inline void prepareDeepSleep() {}
+inline void askForDark() { ++sleepFake.darkAskedFor; }
+inline void wake() { ++sleepFake.wakes; }
+}  // namespace doze

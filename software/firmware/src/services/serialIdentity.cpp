@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <atomic>
 #include "constants/Version.h"
+#include "doze.h"
 #include "factoryId.h"
 #include "serialIdentityProtocol.h"
 #include <serialIdentityBuild.h>
@@ -67,7 +68,7 @@ void console(void*) {
 #ifdef VERSIONDEV
         if (const auto poll = developmentPoll.load()) poll();
 #endif
-        vTaskDelay(pdMS_TO_TICKS(20));
+        doze::pause(20);
     }
 }
 }

@@ -7,6 +7,7 @@
 #include "services/radHil.h"
 #include "services/buttons.h"
 #include "services/display.h"
+#include "services/doze.h"
 #include "services/encoder.h"
 #include "services/idle.h"
 #include "services/ina.h"
@@ -73,6 +74,7 @@ __attribute__((weak)) void setup() {
     lkbx->initDelayTask();
 
     initButtons();
+    doze::begin();
     initIdleTask();
     initActivityLogTask();
 

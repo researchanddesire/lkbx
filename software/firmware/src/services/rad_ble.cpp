@@ -13,12 +13,15 @@
 #include "utils/bleUpdatePolicy.h"
 #include "utils/breakTiming.h"
 #include "utils/clockCorrection.h"
+#include "utils/dozePolicy.h"
 #include "utils/freezeState.h"
 #include "utils/ownerSessionRequest.h"
 
 #include "constants/PerferenceKeys.h"
 #include "constants/Pins.h"
+#include "services/bluetoothOnly.h"
 #include "services/buttons.h"
+#include "services/doze.h"
 #include "services/encoder.h"
 #include "services/eventLog.h"
 #include "services/ina.h"
@@ -1240,13 +1243,15 @@ radble::Result prepareOta(bool starting, const char* component, void*) {
 // sees them. The Lockbox's own operations are refused by handleCommand on
 // staging and production (BleControlPolicy.h), restart and OTA by prepareOta.
 radble::Result authorizeRequest(const radble::AccessRequest& request, void*) {
-    if (!bleSession::changesWifiNetwork(request.operation))
-        return radble::Result::success();
-    bleUpdate::BoxState box;
-    readStoredLock(box);
-    const bleSession::Verdict verdict =
-        bleSession::wifiChangeVerdict(request.operation, box,
-                                      setupJoin::running());
+    bleSession::Verdict verdict = bleSession::Verdict::allowed;
+    if (bluetoothOnly::on() && bleSession::needsWifi(request.operation)) {
+        verdict = bleSession::Verdict::wifiOff;
+    } else if (bleSession::changesWifiNetwork(request.operation)) {
+        bleUpdate::BoxState box;
+        readStoredLock(box);
+        verdict = bleSession::wifiChangeVerdict(request.operation, box,
+                                                setupJoin::running());
+    }
     if (verdict == bleSession::Verdict::allowed)
         return radble::Result::success();
     ESP_LOGW(NIMBLE_TAG, "Bluetooth %s refused: %s", request.operation,
@@ -1409,6 +1414,21 @@ bool startBle() {
 
 bool isBlePaused() { return blePaused; }
 
+#if LKBX_BLUETOOTH_ONLY
+// Every advertisement wakes the chip, so a box that dozes sends one a second.
+// Awake it keeps NimBLE's own pace, about twenty a second. Returns whether the
+// pace has changed: it counts from the next start.
+static bool changeAdvertisingPace(NimBLEAdvertising* advertising) {
+    static bool slow = false;
+    if (doze::dozing() == slow) return false;
+    slow = !slow;
+    const uint16_t units = slow ? dozePolicy::kAdvertisingUnits : 0;
+    advertising->setMinInterval(units);
+    advertising->setMaxInterval(units);
+    return true;
+}
+#endif
+
 void serviceBleAdvertising() {
     static AdvertisingKeeper keeper;
 
@@ -1417,6 +1437,12 @@ void serviceBleAdvertising() {
     if (server == nullptr || advertising == nullptr) return;
 
     const bool wanted = !blePaused && server->getConnectedCount() == 0;
+#if LKBX_BLUETOOTH_ONLY
+    if (changeAdvertisingPace(advertising) && wanted) {
+        advertising->stop();
+        advertising->start();
+    }
+#endif
     if (!keeper.due(wanted, advertising->isAdvertising(), millis())) return;
 
     const bool started = advertising->start();
