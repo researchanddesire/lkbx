@@ -39,6 +39,22 @@ static void stampBreakEnd() {
     xSemaphoreGive(preferencesMutex);
 }
 
+// When the break that opens the box now began (utils/breakTiming.h). The
+// caller holds the preferences with the session namespace open.
+static uint64_t newBreakStartLocked(uint64_t now) {
+    const uint64_t start = breakOpenedAt(
+        reportedBreakStart(),
+        preferences.getULong64(Keys::Session::breakLast, 0),
+        preferences.getULong64(Keys::Session::breakMax, 0), now);
+    if (start != now) {
+        ESP_LOGI(BREAK_TIMER_TAG,
+                 "This break began %llu s before the box opened; counting "
+                 "from there",
+                 (now - start) / 1000);
+    }
+    return start;
+}
+
 // The break page's work. Its strings are freed when it returns; declared in
 // the task function they never would be, because vTaskDelete does not return
 // (see LKBX::runUnlockTimer).
@@ -92,7 +108,7 @@ static void runBreakTimer(LKBX *plkbx) {
             ESP_LOGD(BREAK_TIMER_TAG, "Resuming break from %llu", breakStart);
         } else if (onBreakPage) {
             // Start new break - persist the start time and set active flag
-            breakStart = currentDatetimeMs;
+            breakStart = newBreakStartLocked(currentDatetimeMs);
             preferences.putULong64(Keys::Session::breakStart, breakStart);
             preferences.putBool(Keys::Session::isActiveBreak, true);
             ESP_LOGD(BREAK_TIMER_TAG, "Starting new break at %llu", breakStart);
@@ -312,7 +328,8 @@ void LKBX::startBreakTimer() {
             lockboxGetTimeOfDay(&tv, nullptr);
             now = ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
 
-            preferences.putULong64(Keys::Session::breakStart, now);
+            preferences.putULong64(Keys::Session::breakStart,
+                                   newBreakStartLocked(now));
             preferences.putBool(Keys::Session::isActiveBreak, true);
             ESP_LOGD(TASKDEBUG_TAG, "Break flag set synchronously at %llu",
                      now);
