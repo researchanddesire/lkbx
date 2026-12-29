@@ -12,6 +12,7 @@
 #include "services/ina.h"
 #include "services/machine.h"
 #include "services/mqtt.h"
+#include "services/newVersion.h"
 #include "services/sleep.h"
 #include "state/LKBX.h"
 #include "utils/memory.h"
@@ -59,6 +60,8 @@ static void print_wakeup_reason() {
 __attribute__((weak)) void setup() {
     // Before anything that reads the clock.
     settleClockAfterRestart();
+    // Before anything that can crash.
+    newVersion::begin();
     sleepOnAfterNote();
     initBoard();
     radHilStart();

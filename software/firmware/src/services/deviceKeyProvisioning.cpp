@@ -16,6 +16,7 @@
 #include "services/deviceIdentity.h"
 #include "services/http_worker.h"
 #include "services/ina.h"
+#include "services/newVersion.h"
 #include "services/serverOnline.h"
 #include "services/settings.h"
 #include "utils/getEfuseMac.h"
@@ -110,8 +111,11 @@ DeviceKeyOutcome prepareDeviceKey() {
         return DeviceKeyOutcome::unavailable;
     }
     // Every check that could refuse the burn runs before the request, so a
-    // key is only ever requested when it can be stored at once.
-    if (!runningImageConfirmed() || !deviceKeySlotAvailable() || !powerSafeForBurn()) {
+    // key is only ever requested when it can be stored at once. A box that may
+    // still go back to the version before waits too: with the key burned, one
+    // that does not know it could not sign in any more.
+    if (!runningImageConfirmed() || newVersion::onTrial() ||
+        !deviceKeySlotAvailable() || !powerSafeForBurn()) {
         ESP_LOGI(IDENTITY_TAG, "Device key request deferred to a later boot");
         return DeviceKeyOutcome::unavailable;
     }

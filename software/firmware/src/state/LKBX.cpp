@@ -12,6 +12,7 @@
 #include "services/board.h"
 #include "services/display.h"
 #include "services/hardwareHealth.h"
+#include "services/newVersion.h"
 #include "services/ntp.h"
 #include "services/rad_ble.h"
 #include "structs/Version.h"
@@ -324,6 +325,7 @@ void LKBX::initDelayTask() {
     // would stop on its first page. This runs in setup(), before TLS and the
     // page tasks take memory, so starting again is the way out.
     ESP_LOGE(TASKDEBUG_TAG, "Could not start the delay task; restarting");
+    newVersion::startFailed();
     delay(1000);
     esp_restart();
 }

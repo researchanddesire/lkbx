@@ -15,6 +15,13 @@ namespace Keys {
     constexpr char events[] = "events";
     // The app that owns the box (services/owner).
     constexpr char owner[] = "owner";
+    // Whether a version that is new on the box stays (services/newVersion).
+    constexpr char trial[] = "trial";
+
+    namespace Trial {
+        // VersionTrial::Note, 32 bytes (utils/versionTrial.h).
+        constexpr char note[] = "note";
+    }
 
     namespace Owner {
         // The owner key, 32 bytes. There is an owner while it is stored.
