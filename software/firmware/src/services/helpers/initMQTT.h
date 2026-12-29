@@ -48,11 +48,14 @@ static CommandFrame* commandFrame() {
     return frame;
 }
 
+// Runs on the MQTT task, which holds the client's own lock meanwhile. So
+// nothing in here may wait for the state machine: a step of it that sends a
+// report waits for that lock in turn, and neither wait ends (rad-app#4124).
+// What a message makes the box do is handed to the delay task
+// (utils/syncHandover.h).
 void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                         int32_t event_id, void* event_data) {
     esp_mqtt_event_handle_t event = (esp_mqtt_event_handle_t)event_data;
-    // What a message makes the box do is the dashboard's (services/eventLog).
-    eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
 
     String mqtt_data_string;
     JsonDocument doc;
@@ -215,7 +218,7 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                             }
                             clearState();
                             if (!lockoutStays) {
-                                lkbx->sm->process_event(Unlock{});
+                                lkbx->handOver(SyncEffect::MOTOR_UNLOCK);
                             }
                             break;
                         }
@@ -285,33 +288,17 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
 
                 // Metadata changes reconcile the main display only. Identical
                 // syncs emit no event and no acknowledgement echo.
-                if (outcome.effect == SyncEffect::TIMER_META) {
-                    lkbx->sm->process_event(FreezeChange{});
-                } else if (outcome.effect == SyncEffect::OFFER) {
-                    lkbx->sm->process_event(LockOffered{});
-                } else if (outcome.effect == SyncEffect::BREAK) {
+                if (outcome.effect == SyncEffect::BREAK &&
+                    serverBreakIsStale(outcome)) {
                     // Ignore a server-pushed break that lands right after the
                     // device ended one (the stale-"break" echo), and one the
                     // device has already taken and closed.
-                    if (serverBreakIsStale(outcome)) {
-                        ESP_LOGW(MQTT_TAG,
-                                 "Ignoring server break -- %s",
-                                 outcome.breakAlreadyTaken
-                                     ? "the box has already taken it"
-                                     : "within post-break cooldown");
-                    } else {
-                        lkbx->sm->process_event(Break{});
-                    }
-                } else if (outcome.effect == SyncEffect::MOTOR_UNLOCK) {
-                    lkbx->sm->process_event(Unlock{});
-                } else if (outcome.effect == SyncEffect::MOTOR_LOCK) {
-                    // A timed lock routes through the countdown, a permanent
-                    // lock through the locked page; both re-run preflight.
-                    if (session.lockEnd != 0) {
-                        lkbx->sm->process_event(LockTimer{});
-                    } else {
-                        lkbx->sm->process_event(Lock{});
-                    }
+                    ESP_LOGW(MQTT_TAG, "Ignoring server break -- %s",
+                             outcome.breakAlreadyTaken
+                                 ? "the box has already taken it"
+                                 : "within post-break cooldown");
+                } else {
+                    lkbx->handOver(outcome.effect);
                 }
 
                 return;
@@ -327,7 +314,8 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                     preferences.end();
                     xSemaphoreGive(preferencesMutex);
                 }
-                esp_restart();
+                // Once the messages before this one are carried out.
+                lkbx->restartSoon();
                 break;
             }
 

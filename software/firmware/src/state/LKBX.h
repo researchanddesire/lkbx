@@ -53,6 +53,7 @@
 #include "utils/savedTimerSleep.h"
 #include "utils/stateRead.h"
 #include "utils/stringFormat.h"
+#include "utils/syncHandover.h"
 #include "utils/unsentReport.h"
 
 namespace sml = boost::sml;
@@ -122,6 +123,10 @@ class LKBX {
     // for it.
     void serviceStateRead();
     StateRead stateReadPlan;
+    // So does what a message from the dashboard makes the box do
+    // (LKBX.wifi.cpp, utils/syncHandover.h).
+    void serviceSyncHandover();
+    SyncHandover syncHandover;
     bool onLockMenuPage() const;
     // Whether the lock menu must run the countdown (utils/lockMenuCountdown.h).
     bool lockMenuNeedsCountdown() const;
@@ -1259,6 +1264,11 @@ class LKBX {
     // task: it only notes that the read is wanted. The delay task runs it and
     // tries until one read has completed (serviceStateRead).
     void confirmServerClear() { stateReadPlan.want(); }
+    // From the MQTT task, once it has stored what a message says: what the box
+    // has to do now, and the restart the dashboard asks for. Both only note
+    // it for the delay task and never wait (serviceSyncHandover).
+    void handOver(SyncEffect step);
+    void restartSoon() { syncHandover.askRestart(); }
     // Shown over the Wi-Fi setup page when its portal could not be opened,
     // or has closed by itself, so the page does not offer a network that is
     // not there. drawWifiSetup brings the QR code back.

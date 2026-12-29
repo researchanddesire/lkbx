@@ -276,12 +276,10 @@ void LKBX::startBootStep(bootStep::Step step) {
 
 void LKBX::delayTask(void *pvParameters) {
     LKBX *plkbx = (LKBX *)pvParameters;
-    long lastLoopTime = millis();
+    long waitingSince = millis();
     while (true) {
-        long now = millis();
+        long elapsed = millis() - waitingSince;
         hardwareHealthHeartbeat(plkbx->sm->is("home.idle"_s));
-        long elapsed = now - lastLoopTime;
-        lastLoopTime = now;
 
         if (delayTimeout > 0) {
             delayTimeout -= elapsed;
@@ -294,6 +292,8 @@ void LKBX::delayTask(void *pvParameters) {
         // The task of the boot step a page asked for.
         plkbx->serviceBootSteps();
 
+        // What a message from the dashboard makes the box do.
+        plkbx->serviceSyncHandover();
         // A Chaster session's question runs here, one step per pass, so
         // asking never depends on memory for a task of its own. So does the
         // state read from the dashboard.
@@ -307,6 +307,10 @@ void LKBX::delayTask(void *pvParameters) {
         // The Wi-Fi network a phone sent during first setup.
         serviceLegacyBle();
 
+        // Only this wait counts for a timed step. The work above can have
+        // moved the paddle for two seconds, and the step that follows it (the
+        // look at the paddle, two seconds later) would be due at once.
+        waitingSince = millis();
         vTaskDelay(100 / portTICK_PERIOD_MS);
     }
 }
