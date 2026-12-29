@@ -177,6 +177,21 @@ void test_a_break_the_box_closed_is_not_opened_again_after_a_restart(void) {
     TEST_ASSERT_TRUE(isStaleServerBreak(kBreakBegan, kBoxClosed, restartAt));
 }
 
+void test_a_break_that_ran_out_while_the_box_slept_is_not_opened_again(void) {
+    // Fifteen minutes, and the box fell asleep on battery with five of them
+    // left. It starts ninety seconds after the end, closes, and reads its
+    // state while the dashboard still shows the break. Its last stamp is from
+    // before the sleep, long past the echo floor, and still later than the
+    // break's own start.
+    const uint64_t kMinute = 60ULL * 1000;
+    const uint64_t end = kBreakBegan + 15 * kMinute;
+    const uint64_t lastStamp = end - 5 * kMinute;
+    const uint64_t readAt = end + 100 * 1000;
+    TEST_ASSERT_TRUE(breakTimeRemaining(kBreakBegan, 15 * kMinute, readAt) < 0);
+    TEST_ASSERT_FALSE(isServerBreakEcho(lastStamp, readAt));
+    TEST_ASSERT_TRUE(isStaleServerBreak(kBreakBegan, lastStamp, readAt));
+}
+
 void test_a_break_dated_by_the_box_itself_is_already_taken(void) {
     // The box reports its own start, and stamps breakLast from then on, so
     // even a break ended at once has start <= breakLast.
@@ -278,6 +293,7 @@ int runUnityTests(void) {
     RUN_TEST(test_keyholder_break_inside_wearer_interval_is_real);
     RUN_TEST(test_server_break_never_echo_without_previous_break);
     RUN_TEST(test_a_break_the_box_closed_is_not_opened_again_after_a_restart);
+    RUN_TEST(test_a_break_that_ran_out_while_the_box_slept_is_not_opened_again);
     RUN_TEST(test_a_break_dated_by_the_box_itself_is_already_taken);
     RUN_TEST(test_a_break_that_began_after_the_box_last_closed_is_new);
     RUN_TEST(test_a_break_without_a_start_is_left_to_the_echo_floor);
