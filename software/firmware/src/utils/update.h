@@ -44,7 +44,8 @@ firmware::DeviceReport currentFirmwareReport();
 bool checkDatabaseForUpdate();
 
 // The boot check: an update is due and this release has not already failed
-// to install by itself.
+// to install by itself. Always false on a community build, which stays until
+// its owner asks for the official release (utils/communityBuild.h).
 bool shouldForceUpdate();
 
 // A check has staged a verified release that is due, so nothing is left to
@@ -60,5 +61,9 @@ bool updateSoftware();
 
 bool confirmRunningFirmwareIfPending();
 void finalizeHealthyFirmwareBoot();
+
+// On a community build, at start: forgets which signed release this box ran
+// before. On any other build it does nothing.
+void forgetReplacedRelease();
 
 #endif  // SOFTWARE_UPDATE_H

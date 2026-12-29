@@ -24,6 +24,7 @@
 #include "structs/Version.h"
 #include "ui/statusBar.h"
 #include "utils/psram.h"
+#include "utils/update.h"
 #include "wm.h"
 
 void initPinConfig() {
@@ -103,6 +104,7 @@ void initBoard() {
     initLockboxPsram();
 
     initVersionString();
+    forgetReplacedRelease();
     initPinConfig();
     initDisplay();
     initMotorGPIO();

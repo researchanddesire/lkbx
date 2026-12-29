@@ -1,3 +1,1835 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:bfa865f7d35e9c0aad8e80e7f86b4f2af010468f5048ca17ec17733ea9e8f2ec
-size 30515
+(kicad_sch
+	(version 20231120)
+	(generator "eeschema")
+	(generator_version "8.0")
+	(uuid "1f3dedcb-d777-4c5b-b631-83498d03231d")
+	(paper "A4")
+	(title_block
+		(title "LockBox")
+		(date "2024-12-31")
+		(rev "V1.4")
+		(company "Research & Desire")
+	)
+	(lib_symbols
+		(symbol "Mechanical:MountingHole"
+			(pin_names
+				(offset 1.016)
+			)
+			(exclude_from_sim yes)
+			(in_bom no)
+			(on_board yes)
+			(property "Reference" "H"
+				(at 0 5.08 0)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "MountingHole"
+				(at 0 3.175 0)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(hide yes)
+				)
+			)
+			(property "Datasheet" "~"
+				(at 0 0 0)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(hide yes)
+				)
+			)
+			(property "Description" "Mounting Hole without connection"
+				(at 0 0 0)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(hide yes)
+				)
+			)
+			(property "ki_keywords" "mounting hole"
+				(at 0 0 0)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(hide yes)
+				)
+			)
+			(property "ki_fp_filters" "MountingHole*"
+				(at 0 0 0)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+					(hide yes)
+				)
+			)
+			(symbol "MountingHole_0_1"
+				(circle
+					(center 0 0)
+					(radius 1.27)
+					(stroke
+						(width 1.27)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 177.8 100.33) (xy 162.56 100.33)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "026e500f-3755-44e2-8cb4-0e763f3fd467")
+	)
+	(wire
+		(pts
+			(xy 240.03 125.73) (xy 255.27 125.73)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "02aa9123-f15f-4c0e-b09e-049022cfefe7")
+	)
+	(wire
+		(pts
+			(xy 177.8 106.68) (xy 162.56 106.68)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "036d9e79-4035-4678-a573-243e49dc7953")
+	)
+	(wire
+		(pts
+			(xy 130.81 97.79) (xy 116.84 97.79)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "03eeb8df-427c-4ab8-8c22-254fb391b19c")
+	)
+	(wire
+		(pts
+			(xy 53.34 93.98) (xy 67.31 93.98)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "17504e26-5d56-4393-b85a-316ab039cd0c")
+	)
+	(wire
+		(pts
+			(xy 234.95 30.48) (xy 247.65 30.48)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "178839a7-f273-47ff-b754-161e5dae3b6e")
+	)
+	(wire
+		(pts
+			(xy 53.34 106.68) (xy 67.31 106.68)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "1b3eb8d1-a822-40d3-8f48-9e15ab71e892")
+	)
+	(wire
+		(pts
+			(xy 175.26 63.5) (xy 162.56 63.5)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "1e725ae1-4cd8-4f2b-b1c7-51ace0f8140e")
+	)
+	(wire
+		(pts
+			(xy 240.03 130.81) (xy 255.27 130.81)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "22759462-c66b-4ae6-95a9-f29edd4a2041")
+	)
+	(wire
+		(pts
+			(xy 33.02 44.45) (xy 43.18 44.45)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "2813f07e-244a-4305-9fc1-9c1e0ef2ba16")
+	)
+	(wire
+		(pts
+			(xy 177.8 102.87) (xy 162.56 102.87)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "2fc92af2-fd1e-4203-b642-eec300b29f1a")
+	)
+	(wire
+		(pts
+			(xy 177.8 95.25) (xy 162.56 95.25)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "3d73bdfc-365c-445d-a651-e9bef5ab49dd")
+	)
+	(wire
+		(pts
+			(xy 175.26 66.04) (xy 162.56 66.04)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "4309545f-fc87-473c-b4dc-89652f2f4a95")
+	)
+	(wire
+		(pts
+			(xy 175.26 76.2) (xy 162.56 76.2)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "44878bc2-9686-4579-9f68-0aa947750725")
+	)
+	(wire
+		(pts
+			(xy 240.03 115.57) (xy 255.27 115.57)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "46ae655f-eba3-4707-bfb3-788b93dba765")
+	)
+	(wire
+		(pts
+			(xy 53.34 109.22) (xy 67.31 109.22)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "4ece4751-d8ad-493a-8eb0-2134c798910c")
+	)
+	(wire
+		(pts
+			(xy 240.03 120.65) (xy 255.27 120.65)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "5c4034ba-477a-493d-bbdb-2ecab1bfc4f6")
+	)
+	(wire
+		(pts
+			(xy 53.34 91.44) (xy 67.31 91.44)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "5d14ad25-5737-43bd-8c9f-72c156d0b064")
+	)
+	(wire
+		(pts
+			(xy 234.95 27.94) (xy 247.65 27.94)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "7acf907b-34d4-475c-96f3-dcae7cd68f58")
+	)
+	(wire
+		(pts
+			(xy 234.95 44.45) (xy 247.65 44.45)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "7e180078-f3c8-45a3-a35d-e9aac8e5d6ca")
+	)
+	(wire
+		(pts
+			(xy 240.03 118.11) (xy 255.27 118.11)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "94a408c0-8363-4a79-855a-f98fbd239c75")
+	)
+	(wire
+		(pts
+			(xy 175.26 78.74) (xy 162.56 78.74)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "a911af7b-9df1-4ee7-ad77-ba3f22349199")
+	)
+	(wire
+		(pts
+			(xy 53.34 104.14) (xy 67.31 104.14)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "a9d4ce0a-b234-40e1-97f4-4af67b1544a7")
+	)
+	(wire
+		(pts
+			(xy 177.8 92.71) (xy 162.56 92.71)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "af092ab5-753f-47c9-8abb-92ed20bf9911")
+	)
+	(wire
+		(pts
+			(xy 33.02 49.53) (xy 43.18 49.53)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b0d62958-d20e-4f53-a68f-502ec9f9c67d")
+	)
+	(wire
+		(pts
+			(xy 130.81 110.49) (xy 116.84 110.49)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b1188e4b-9d99-49ae-a158-037ef79da716")
+	)
+	(wire
+		(pts
+			(xy 162.56 119.38) (xy 177.8 119.38)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "bf7d71c2-8ac7-43b6-8729-458695173480")
+	)
+	(wire
+		(pts
+			(xy 130.81 100.33) (xy 116.84 100.33)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "c50ff8b1-f39d-47bb-9285-c8dbd6912152")
+	)
+	(wire
+		(pts
+			(xy 234.95 41.91) (xy 247.65 41.91)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "c83a7a36-3471-4a49-a744-193826f76fa6")
+	)
+	(wire
+		(pts
+			(xy 130.81 113.03) (xy 116.84 113.03)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "ca64e059-a943-42ff-878e-b3a4461245a1")
+	)
+	(wire
+		(pts
+			(xy 175.26 72.39) (xy 162.56 72.39)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "cdd36461-f978-46b2-9dca-5886c8a742b6")
+	)
+	(wire
+		(pts
+			(xy 177.8 97.79) (xy 162.56 97.79)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "cf1fdcf6-a173-4805-a4fe-a9f7dad5536a")
+	)
+	(wire
+		(pts
+			(xy 162.56 116.84) (xy 177.8 116.84)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "dc350843-64a3-4083-87e1-fcd243cd2e45")
+	)
+	(wire
+		(pts
+			(xy 240.03 123.19) (xy 255.27 123.19)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "e088a405-5d40-4f72-9a86-47649cdb9fdf")
+	)
+	(wire
+		(pts
+			(xy 130.81 115.57) (xy 116.84 115.57)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "e69132b0-869f-4dae-bcc2-06162c92d0cc")
+	)
+	(wire
+		(pts
+			(xy 66.04 46.99) (xy 78.74 46.99)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "e7ff0e91-f42a-4853-90c3-90fcf590d913")
+	)
+	(wire
+		(pts
+			(xy 234.95 35.56) (xy 247.65 35.56)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "f241df7d-3655-4c46-82df-c697215bad78")
+	)
+	(wire
+		(pts
+			(xy 130.81 68.58) (xy 118.11 68.58)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "f3d0cd4e-bcfa-46d8-81d0-59cdd7ff74b8")
+	)
+	(label "SDA"
+		(at 175.26 63.5 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "070ba7ff-084f-436f-9008-7e86eb6fd51f")
+	)
+	(label "LCD_SCK"
+		(at 240.03 123.19 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "0f183f6e-5a61-46d5-9fa2-67534f1c416c")
+	)
+	(label "5V_DETECT"
+		(at 78.74 46.99 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "19b7976a-8c3e-4be2-b3bc-330c794b5186")
+	)
+	(label "BL_PWM"
+		(at 177.8 106.68 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "205cae77-497e-4fa8-9e51-7685997fa15a")
+	)
+	(label "MTR2"
+		(at 234.95 30.48 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "24970ee2-1197-4e04-8361-7d54140922f6")
+	)
+	(label "MTR1"
+		(at 175.26 76.2 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "2c941054-80e3-4336-a511-1e017e700495")
+	)
+	(label "BL_PWM"
+		(at 240.03 130.81 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "315b13df-7750-4ef9-a4bf-f691c5d53d38")
+	)
+	(label "ACCY_EN"
+		(at 33.02 49.53 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "43386748-5ed3-428a-b038-cbf0c04762ec")
+	)
+	(label "PWR_EN"
+		(at 33.02 44.45 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "4c268b89-6015-4eb6-9234-750dd6584fd8")
+	)
+	(label "TMR_OUT_2"
+		(at 116.84 113.03 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "4dcca664-6d3a-44fc-86ab-a65052aa5caa")
+	)
+	(label "TMR_OUT_3"
+		(at 116.84 115.57 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "5346c21a-6eb2-4bec-9388-be8b65ea6e1d")
+	)
+	(label "HALL_OUT_2"
+		(at 116.84 100.33 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "6546c346-c90b-4a0b-b62e-6bd7fc28562d")
+	)
+	(label "TMR_OUT_1"
+		(at 116.84 110.49 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "6595aed7-0583-4b01-a94e-a9880a1b5faa")
+	)
+	(label "SDA"
+		(at 234.95 44.45 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "65d23bfd-4ed1-4d79-b76a-934874ad63b5")
+	)
+	(label "MODE"
+		(at 234.95 35.56 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "6a21268d-ee2c-43f3-bf3a-3e9c3c65c9f5")
+	)
+	(label "LCD_SDA"
+		(at 177.8 97.79 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "6d5a5636-5e47-4883-87c3-361a0012bc0a")
+	)
+	(label "~{LCD_CS}"
+		(at 177.8 92.71 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "7167d68b-2130-4815-b41a-6f8755e4b71f")
+	)
+	(label "HALL_OUT_1"
+		(at 67.31 91.44 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "78f0f553-5ba8-4af0-b306-84fbac27adb6")
+	)
+	(label "~{LCD_CS}"
+		(at 240.03 115.57 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "82c7d8bd-1974-4308-a83a-8d838357e392")
+	)
+	(label "TMR_OUT_2"
+		(at 67.31 106.68 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "94edec40-31dd-4a35-b93e-e2a1d42224ab")
+	)
+	(label "MODE"
+		(at 175.26 72.39 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "9531f3fb-e1ef-48d4-a5c0-8fa38d2fbcb3")
+	)
+	(label "LCD_SCK"
+		(at 177.8 100.33 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "994a84c7-9884-43db-8044-1901ffc2ec05")
+	)
+	(label "5V_DETECT"
+		(at 118.11 68.58 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "9c018c78-1142-4f20-8834-1d6ffd9fa829")
+	)
+	(label "SCL"
+		(at 175.26 66.04 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "a11c8ae7-e4c8-4229-9f11-7a8155151713")
+	)
+	(label "PWR_EN"
+		(at 177.8 116.84 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "a3d43c27-28aa-4e6c-a573-91fe6c785c5b")
+	)
+	(label "MTR2"
+		(at 175.26 78.74 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "a8910855-34ff-422a-a1a1-cc644911c750")
+	)
+	(label "TMR_OUT_1"
+		(at 67.31 104.14 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "b962e20c-fcc3-437b-a4a8-c124b145f641")
+	)
+	(label "LCD_SDA"
+		(at 240.03 120.65 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "befbc1b7-8a58-4500-950d-0b87876ca5a0")
+	)
+	(label "~{LCD_RES}"
+		(at 240.03 118.11 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "c8b843df-66ad-4e55-975a-2460f9556e39")
+	)
+	(label "HALL_OUT_2"
+		(at 67.31 93.98 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "ca294cf9-ffc8-42c7-8673-8fac9423fe54")
+	)
+	(label "SCL"
+		(at 234.95 41.91 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "d2054467-1426-4d48-b988-e21fc0ad648d")
+	)
+	(label "ACCY_EN"
+		(at 177.8 119.38 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "d49915ec-5534-44f5-813e-47aa9280d4b3")
+	)
+	(label "LCD_A0"
+		(at 240.03 125.73 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "e0fe0a3a-95e0-47b7-9701-b512c6e60361")
+	)
+	(label "MTR1"
+		(at 234.95 27.94 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "e276303d-26c3-44b9-b4e6-1d0b59594d84")
+	)
+	(label "~{LCD_RES}"
+		(at 177.8 95.25 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "ef3959d4-7567-406b-82b3-964f9cba8d47")
+	)
+	(label "TMR_OUT_3"
+		(at 67.31 109.22 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "efd18735-a32b-4657-be96-b9f0e5d65018")
+	)
+	(label "LCD_A0"
+		(at 177.8 102.87 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "fbb1d7be-098d-47e5-953d-61ed6dd2627b")
+	)
+	(label "HALL_OUT_1"
+		(at 116.84 97.79 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "fcf75013-e493-4802-af25-a108a6baeee7")
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 247.65 86.36 0)
+		(unit 1)
+		(exclude_from_sim yes)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(fields_autoplaced yes)
+		(uuid "68727683-e2dc-4463-9ebc-916d4fd8dd6c")
+		(property "Reference" "H4"
+			(at 250.19 85.0899 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "MountingHole"
+			(at 250.19 87.6299 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 247.65 86.36 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 247.65 86.36 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 247.65 86.36 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "-"
+			(at 247.65 86.36 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(reference "H4")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 247.65 67.31 0)
+		(unit 1)
+		(exclude_from_sim yes)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(fields_autoplaced yes)
+		(uuid "78cf1664-cafe-4564-8ce5-abad44d47e2d")
+		(property "Reference" "H1"
+			(at 250.19 66.0399 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "MountingHole"
+			(at 250.19 68.5799 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 247.65 67.31 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 247.65 67.31 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 247.65 67.31 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "-"
+			(at 247.65 67.31 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(reference "H1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 247.65 92.71 0)
+		(unit 1)
+		(exclude_from_sim yes)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(fields_autoplaced yes)
+		(uuid "cabc96ca-95dc-4c91-9a6f-22342aa81b8d")
+		(property "Reference" "H5"
+			(at 250.19 91.4399 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "MountingHole"
+			(at 250.19 93.9799 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 247.65 92.71 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 247.65 92.71 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 247.65 92.71 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "-"
+			(at 247.65 92.71 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(reference "H5")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 247.65 73.66 0)
+		(unit 1)
+		(exclude_from_sim yes)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(fields_autoplaced yes)
+		(uuid "e543b691-2a6e-42b7-a3b2-1be2e714404f")
+		(property "Reference" "H2"
+			(at 250.19 72.3899 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "MountingHole"
+			(at 250.19 74.9299 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 247.65 73.66 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 247.65 73.66 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 247.65 73.66 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "-"
+			(at 247.65 73.66 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(reference "H2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 247.65 80.01 0)
+		(unit 1)
+		(exclude_from_sim yes)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(fields_autoplaced yes)
+		(uuid "fdce52eb-9362-4e17-aca1-b62f017525be")
+		(property "Reference" "H3"
+			(at 250.19 78.7399 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "MountingHole"
+			(at 250.19 81.2799 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 247.65 80.01 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 247.65 80.01 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 247.65 80.01 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "MPN" "-"
+			(at 247.65 80.01 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(reference "H3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(sheet
+		(at 43.18 36.83)
+		(size 22.86 15.24)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 255 255 194 1.0000)
+		)
+		(uuid "4cfab97b-bbbc-4543-8ca4-620683419d1b")
+		(property "Sheetname" "Battery and Power"
+			(at 43.18 36.1184 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "battery_and_power.kicad_sch"
+			(at 43.18 52.6546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "5V_DETECT" output
+			(at 66.04 46.99 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "2d300ddf-f762-4b92-92a7-471772c8b330")
+		)
+		(pin "ACCY_EN" input
+			(at 43.18 49.53 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "a4d5fc76-8bd4-4a2e-aa0c-9bed3a047060")
+		)
+		(pin "PWR_EN" input
+			(at 43.18 44.45 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "7bc6b44e-788a-4ff4-937d-ecc0d1af59ca")
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(page "3")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 130.81 58.42)
+		(size 31.75 68.58)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 255 255 194 1.0000)
+		)
+		(uuid "8624d676-b14d-4afc-a1e4-80ab2312ed2d")
+		(property "Sheetname" "MCU_and_UI"
+			(at 130.81 57.7084 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "mcu_and_ui.kicad_sch"
+			(at 130.81 127.5846 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "SDA" bidirectional
+			(at 162.56 63.5 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "e7690ca7-0f1a-44c8-a311-85eb8067805c")
+		)
+		(pin "SCL" bidirectional
+			(at 162.56 66.04 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "2b73b83b-47d3-4850-9910-062bd5909cab")
+		)
+		(pin "MTR1" output
+			(at 162.56 76.2 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "c6cc4e41-b7d8-4c57-bff1-a98e500b9b24")
+		)
+		(pin "MTR2" output
+			(at 162.56 78.74 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "441d4907-af42-4f20-8885-054f493cca11")
+		)
+		(pin "LCD_A0" output
+			(at 162.56 102.87 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "3c147ca2-e021-4aa6-86e9-3ddb77d8fe55")
+		)
+		(pin "LCD_SCK" output
+			(at 162.56 100.33 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "d2ed58fb-258a-45f1-978f-7bafb8360fcf")
+		)
+		(pin "LCD_SDA" output
+			(at 162.56 97.79 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "9deee57e-0411-4fbc-bbaa-92d999fac70e")
+		)
+		(pin "BL_PWM" output
+			(at 162.56 106.68 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "2dbcfdb1-b0f0-40e7-bc7e-2a3b2d86a881")
+		)
+		(pin "~{LCD_CS}" output
+			(at 162.56 92.71 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "a07d3469-78a2-4226-a356-dcc38620d49d")
+		)
+		(pin "~{LCD_RES}" output
+			(at 162.56 95.25 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "b2d3ed4c-881c-4475-a1bc-c7f5796f13d5")
+		)
+		(pin "MODE" output
+			(at 162.56 72.39 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "55161e26-67e0-4808-8910-8513f5703d6d")
+		)
+		(pin "TIM_OUT_1" input
+			(at 130.81 110.49 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "8b1adc0f-c1ba-4338-b7bf-0eaf8e9986a0")
+		)
+		(pin "TIM_OUT_2" input
+			(at 130.81 113.03 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "c8f58e62-f26f-4257-b334-e8a4f1254b52")
+		)
+		(pin "TIM_OUT_3" input
+			(at 130.81 115.57 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "802573f4-5fdd-43c8-a115-116190fe06df")
+		)
+		(pin "5V_DETECT" input
+			(at 130.81 68.58 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "aa15c838-19e0-495c-8850-1fc2d0dd8ae4")
+		)
+		(pin "HALL_OUT_1" input
+			(at 130.81 97.79 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "ba56e33f-4682-45d7-a676-6a7e54226bea")
+		)
+		(pin "HALL_OUT_2" input
+			(at 130.81 100.33 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "5771249f-1c98-41c9-aff6-fac1f72bc13e")
+		)
+		(pin "ACCY_EN" output
+			(at 162.56 119.38 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "54f91dae-2838-434a-80c1-5bcc74193caa")
+		)
+		(pin "PWR_EN" output
+			(at 162.56 116.84 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "e0b8eea9-8404-4651-b8cd-251966030765")
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(page "5")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 25.4 87.63)
+		(size 27.94 26.67)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 255 255 194 1.0000)
+		)
+		(uuid "bbd19798-9dc1-4df2-84e3-609c16b700f5")
+		(property "Sheetname" "Mag_Sensors"
+			(at 25.4 86.9184 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "mag_sensors.kicad_sch"
+			(at 25.4 114.8846 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "HALL_OUT_2" output
+			(at 53.34 93.98 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "14e8ec68-b1df-4bda-97eb-8436039da9df")
+		)
+		(pin "HALL_OUT_1" output
+			(at 53.34 91.44 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "863eb798-a248-4b6f-b27c-ffc337bd02b3")
+		)
+		(pin "TMR_OUT_1" output
+			(at 53.34 104.14 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "8c10af94-8b0c-415b-8bee-9fc5069e7af3")
+		)
+		(pin "TMR_OUT_2" output
+			(at 53.34 106.68 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "d794d7b2-3753-4d55-9553-32bb657f18ed")
+		)
+		(pin "TMR_OUT_3" output
+			(at 53.34 109.22 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+			(uuid "e040d4dd-e344-4bf3-9610-e91738bc7ce3")
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(page "6")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 247.65 24.13)
+		(size 22.86 24.13)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 255 255 194 1.0000)
+		)
+		(uuid "d70b3617-58fb-426f-aead-61eb95cfa494")
+		(property "Sheetname" "Motor"
+			(at 247.65 23.4184 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "motor.kicad_sch"
+			(at 247.65 48.8446 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "In1" input
+			(at 247.65 27.94 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "53ba3faa-1b5c-473d-a8f9-0cfa52b5dd82")
+		)
+		(pin "In2" input
+			(at 247.65 30.48 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "120b3f3b-bcc9-4ad0-93b0-236e6f1bd3d4")
+		)
+		(pin "MODE" input
+			(at 247.65 35.56 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "f04f904a-4d4d-494e-a746-8ebd2b5fdc62")
+		)
+		(pin "SCL" bidirectional
+			(at 247.65 41.91 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "746b4b63-2a7f-4977-8337-e80516b96a48")
+		)
+		(pin "SDA" bidirectional
+			(at 247.65 44.45 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "02bf9bb4-c29c-4fb3-a4cb-70d518eeebb5")
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(page "2")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 255.27 113.03)
+		(size 22.86 20.32)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 255 255 194 1.0000)
+		)
+		(uuid "f1d95f22-2fb3-401f-b9ab-2d5ab2124a8b")
+		(property "Sheetname" "Screen"
+			(at 255.27 112.3184 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "screen.kicad_sch"
+			(at 255.27 133.9346 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "~{CS}" input
+			(at 255.27 115.57 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "b9ca0916-93fa-4267-b1d5-2d6dc3305a7c")
+		)
+		(pin "~{RES}" input
+			(at 255.27 118.11 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "e77d6fa1-e086-4595-a26d-24c4af581c23")
+		)
+		(pin "SDA" bidirectional
+			(at 255.27 120.65 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "f950bd72-9753-4f27-bfd5-2705a8b0fa60")
+		)
+		(pin "SCK" input
+			(at 255.27 123.19 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "8da0a01d-8a84-4f2c-9faa-7c3df054a784")
+		)
+		(pin "A0" input
+			(at 255.27 125.73 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "e1a0aaee-c5dc-431d-902d-ab5f3b3a2924")
+		)
+		(pin "BL_PWM" input
+			(at 255.27 130.81 180)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+			(uuid "0097aa81-a767-4304-864b-152067891187")
+		)
+		(instances
+			(project "LockBox"
+				(path "/1f3dedcb-d777-4c5b-b631-83498d03231d"
+					(page "4")
+				)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+)

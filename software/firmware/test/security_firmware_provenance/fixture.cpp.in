@@ -240,7 +240,10 @@ int main() {
     arbitrary.token = std::string("a\0\xff\n\"", 5) + std::string(200, '\x80');
     arbitrary.provenanceId = tokenId(arbitrary.token);
     assert(readProof(arbitrary) == arbitrary.token);
-    fixturePreferences.clear();
+    // Firmware that replaced a signed release over USB forgets that origin.
+    fixturePreferences["pending"] = signedToken;
+    forget();
+    assert(fixturePreferences.empty());
     auto community = snapshot(report);
     assert(community.origin == "community"); readProof(community);
 

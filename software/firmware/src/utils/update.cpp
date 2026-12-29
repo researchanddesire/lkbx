@@ -1,6 +1,7 @@
 #include "utils/update.h"
 
 #include "services/tlsTurn.h"
+#include "utils/communityBuild.h"
 
 namespace {
 
@@ -210,8 +211,9 @@ firmware::DeviceReport currentFirmwareReport() {
     report.deviceId = getMacAddresss().c_str();
     report.reportedTrack = FIRMWARE_TRACK;
     report.currentVersion = VERSION;
-    report.currentBuild = FIRMWARE_BUILD_SHA;
     report.firmwareHash = runningFirmwareHash();
+    report.currentBuild =
+        communityBuild::reportedBuild(FIRMWARE_BUILD_SHA, report.firmwareHash);
     report.chip = ESP.getChipModel();
     report.chipRevision = ESP.getChipRevision();
     report.chipCores = ESP.getChipCores();
@@ -301,6 +303,7 @@ bool shouldForceUpdate() {
 #ifdef NO_UPDATE
     return false;
 #else
+    if (!communityBuild::updatesAtStart()) return false;
     return checkDatabaseForUpdate() && !automaticUpdateIsSuppressed();
 #endif
 }
@@ -371,6 +374,10 @@ bool confirmRunningFirmwareIfPending() {
     }
     ESP_LOGI(OTA_TAG, "Confirmed running OTA image after server health check");
     return true;
+}
+
+void forgetReplacedRelease() {
+    if (communityBuild::kBuilt) firmware::provenance::forget();
 }
 
 void finalizeHealthyFirmwareBoot() {

@@ -21,6 +21,7 @@
 #include "ui/timeLine.h"
 #include "utils/calibration.h"
 #include "utils/clearDisplay.h"
+#include "utils/communityBuild.h"
 #include "utils/clockCorrection.h"
 #include "utils/openedPaddle.h"
 #include "utils/printableText.h"
@@ -87,7 +88,9 @@ void LKBX::runHello(LKBX *plkbx) {
     constexpr int textPadding = 16;
 
     // Build version string
-    String versionText = Str::Screen::HELLO_VERSION_PREFIX;
+    String versionText = communityBuild::kBuilt
+                             ? Str::Screen::HELLO_COMMUNITY_VERSION_PREFIX
+                             : Str::Screen::HELLO_VERSION_PREFIX;
     versionText += currentVersionString;
 
     DisplayFrame frame(frameDiag::Part::PAGE);

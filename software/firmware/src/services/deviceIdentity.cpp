@@ -51,8 +51,11 @@ bool validSecretText(const String& text) {
 
 // Staging and production burn real eFuses. A development build burns only
 // virtual ones unless it opts in, so bench work cannot use up a chip's blocks.
-#if defined(VERSIONDEV) && !defined(CONFIG_EFUSE_VIRTUAL) && \
-    !defined(LKBX_ALLOW_REAL_EFUSE_BURN)
+// A community build never burns any; it does not even ask for a key
+// (utils/communityBuild.h, prepareDeviceKey).
+#if defined(LKBX_COMMUNITY_BUILD) ||                             \
+    (defined(VERSIONDEV) && !defined(CONFIG_EFUSE_VIRTUAL) &&    \
+     !defined(LKBX_ALLOW_REAL_EFUSE_BURN))
 constexpr bool EFUSE_BURN_ALLOWED = false;
 #else
 constexpr bool EFUSE_BURN_ALLOWED = true;

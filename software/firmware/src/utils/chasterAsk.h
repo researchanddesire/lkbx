@@ -325,7 +325,7 @@ inline const char* heldReasonLine(const char* reason) {
 // lock menu whenever they like, the box asks the dashboard (and the dashboard
 // Chaster), and the box opens once the answer allows it and its own deadline
 // has passed, exactly as from Ready to unlock. Before, the Ready to unlock
-// page told the wearer the time was up (Gorgias ticket 289779418).
+// page told the wearer the time was up.
 //
 // A visible timer shows Ready to unlock at its deadline, and a timer the
 // wearer started on the box releases itself there, as before.

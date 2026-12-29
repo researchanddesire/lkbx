@@ -2,16 +2,33 @@
 
 Lockbox firmware and hardware designs are (c) Research and Desire.
 
+Source location: https://github.com/researchanddesire/lkbx
+
 This notice must be included in any distributions of this project or derivative works.
 
 Because this project consists of many types of source, individual parts are made available under different licenses.
 
-1. Hardware designs at `./hardware/cad` and `./hardware/pcb` are available under **CERN-OHL-S v2**. Full text: [`LICENSES/CERN-OHL-S-2.0.txt`](LICENSES/CERN-OHL-S-2.0.txt).
+1. Hardware designs at `./hardware` and the assembly guide at `./assembly-docs` are available under **CERN-OHL-S v2**. Full text: [`LICENSES/CERN-OHL-S-2.0.txt`](LICENSES/CERN-OHL-S-2.0.txt).
 
-2. Firmware and software at `./software/firmware/src`, `./software/firmware/test`, `./software/firmware/include`, `./software/scripts`, `./software/dev`, `./developer-docs`, and the build configs in `./software/firmware` are available under **Mozilla Public License 2.0**. Full text: [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt).
+2. Firmware and software at `./software`, and the documentation at `./developer-docs` and `./docs`, are available under **Mozilla Public License 2.0**. Full text: [`LICENSES/MPL-2.0.txt`](LICENSES/MPL-2.0.txt).
 
-3. CI workflows at `./.github/workflows` are available under **Mozilla Public License 2.0**.
+3. CI workflows and scripts at `./.github` are available under **Mozilla Public License 2.0**.
 
 4. Research and Desire / Lockbox / Chastity Lockbox branding and media are Copyright (c) Research and Desire. All rights reserved. Derivative works should remove RAD product branding unless separately licensed.
 
 5. The names **Research and Desire**, **Lockbox**, and **Chastity Lockbox** are trademarks of Research and Desire. Derivative works should not imply endorsement.
+
+## Third-party material
+
+These files come from others and keep their own license:
+
+| File | Origin | License |
+| ---- | ------ | ------- |
+| `software/firmware/include/boost/sml.hpp` | [Boost.SML](https://github.com/boost-ext/sml), (c) 2016-2024 Kris Jusiak | [Boost Software License 1.0](LICENSES/BSL-1.0.txt) |
+| `software/firmware/src/constants/fonts/Workbench_20pt7b.h` | [Workbench](https://github.com/jenskutilek/homecomputer-fonts), (c) 2021 The Workbench Project Authors | [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt) |
+| `software/firmware/src/ui/iconsSmall.h` | [Lucide](https://lucide.dev) icons, (c) 2026 Lucide Icons and Contributors, drawn as 24 x 24 pixel bitmaps. Some come from [Feather](https://feathericons.com), (c) 2013-present Cole Bemis | [ISC License and MIT License](LICENSES/Lucide.txt) |
+| Symbols and footprints from the [KiCad libraries](https://www.kicad.org/libraries/license/) in `hardware/pcb` | KiCad Libraries contributors | CC BY-SA 4.0 with the KiCad exception for design files |
+| `hardware/pcb/3dmodels` | Models of bought connectors | Not ours to license; they belong to their makers |
+| `hardware/pcb/datasheets` | Data sheets of the display and its controller | Not ours to license; they belong to their makers |
+
+PlatformIO downloads the other libraries when it builds the firmware. They are listed in `software/firmware/platformio.ini` and keep their own licenses.

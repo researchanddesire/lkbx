@@ -2,19 +2,17 @@ Import("env")
 
 import os
 
-env.Append(
-    CPPDEFINES=[
-        (
-            "FIRMWARE_BUILD_SHA",
-            env.StringifyMacro(
-                os.getenv("RELEASE_BUILD_SHA", os.getenv("GITHUB_SHA", "unknown"))
-            ),
-        )
-    ]
-)
+profile = env.subst("$PIOENV")
+
+# A community build says so wherever it names its build, also when it was made
+# from a released commit or by the checks here (src/utils/communityBuild.h).
+if profile.startswith("community"):
+    build = "community"
+else:
+    build = os.getenv("RELEASE_BUILD_SHA", os.getenv("GITHUB_SHA", "unknown"))
+env.Append(CPPDEFINES=[("FIRMWARE_BUILD_SHA", env.StringifyMacro(build))])
 
 # Staging hardware observation uses the ordinary application and normal updates.
-profile = env.subst("$PIOENV")
 if profile == "staging" or profile.startswith("staging-"):
     env.Append(LINKFLAGS=["-Wl,--wrap=log_printf"])
     variant = profile.split("-", 1)[1] if "-" in profile else "r8"
