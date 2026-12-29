@@ -18,8 +18,9 @@ NOT_THE_DASHBOARDS = {
     "LKBX::answerChasterAsk": "the answer to the box's own question",
     "handleCommand": "Bluetooth, development builds only",
 }
-ASKS_FIRST = {"mqtt_event_handler", "LKBX::syncLockStateOnBootTask"}
-# Applies what a read found; applyReconciledOutcome asks for it.
+ASKS_FIRST = {"LKBX::syncLockStateOnBootTask"}
+# Applies what a read or a message found: applyReconciledOutcome asks for the
+# read, and the message handler before it hands the step over.
 THROUGH_THE_OUTCOME = "applyReconciledEffect"
 
 FUNCTION = re.compile(
@@ -57,16 +58,27 @@ class DashboardBreaks(unittest.TestCase):
                 self.assertIn("serverBreakIsStale(outcome)", before, name)
 
     def test_what_a_read_found_goes_through_the_check(self):
-        applied = calls(r"(?<!void )applyReconciledEffect\(")
-        self.assertEqual([name for name, _ in applied],
-                         ["applyReconciledOutcome"])
+        applied = dict(calls(r"(?<!void )applyReconciledEffect\("))
+        self.assertEqual(set(applied), {"applyReconciledOutcome",
+                                        "LKBX::serviceSyncHandover"})
         self.assertRegex(
-            applied[0][1],
+            applied["applyReconciledOutcome"],
             r"if \(outcome\.effect != SyncEffect::BREAK \|\|\s*"
             r"!serverBreakIsStale\(outcome\)\) \{\s*$")
         self.assertEqual(
             {name for name, _ in calls(r"(?<!void )applyReconciledOutcome\(")},
             {"LKBX::runMqttConnection", "LKBX::serviceStateRead"})
+
+    def test_a_message_is_checked_before_its_step_is_handed_over(self):
+        handed = calls(r"(?<!void LKBX::)(?<!void )handOver\((?!SyncEffect::)")
+        self.assertEqual([name for name, _ in handed], ["mqtt_event_handler"])
+        self.assertRegex(
+            handed[0][1],
+            r"if \(outcome\.effect == SyncEffect::BREAK &&\s*"
+            r"serverBreakIsStale\(outcome\)\) \{[^{}]*\} else \{\s*lkbx->$")
+        # A step that is named there and then is never a break.
+        named = calls(r"handOver\(SyncEffect::BREAK")
+        self.assertEqual(named, [])
 
 
 if __name__ == "__main__":
