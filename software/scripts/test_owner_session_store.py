@@ -22,6 +22,7 @@ STORE_TEST = r'''
 #include "services/ownerSession.h"
 #include "services/settings.h"
 #include "utils/clockCorrection.h"
+#include "utils/localLock.h"
 #include "utils/trustedClock.h"
 
 using namespace ownerSession;
@@ -438,6 +439,8 @@ void anOfferMeetsTheWearersOwnLock() {
   assert(accept());
   assert(!flag(Keys::base, Keys::Base::isLocalPlay));
   assert(holds() && left() == 3 * kHour);
+  // With the rules it was offered with. The wearer's lock took none of them.
+  assert(!read().timeDisplay);
 
   for (const bool declined : {true, false}) {
     newBox(kNow);
@@ -460,6 +463,11 @@ void anOfferMeetsTheWearersOwnLock() {
   start(0);
   assert(stateOf(read(), wallMs) == State::OFFERED);
   assert(read().lockEnd == end && !read().clockLost);
+  // The start finds a lock of the wearer's (syncLockStateOnBootTask).
+  preferences.begin(Keys::session);
+  dropSessionRules(preferences);
+  preferences.end();
+  assert(!read().timeDisplay);
 
   // A lock the wearer starts later takes nothing over from a session that
   // has ended.

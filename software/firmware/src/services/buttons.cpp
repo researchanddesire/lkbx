@@ -36,7 +36,7 @@ void initButtons() {
         // press back for 400 ms.
         if (!enterPair.counts(millis())) return;
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
-        setNotIdle(Str::Input::ENTER_CLICK);
+        setTouched(Str::Input::ENTER_CLICK);
         if (wasAsleep) {
             return;
         }
@@ -45,7 +45,7 @@ void initButtons() {
     });
     buttonEnter->attachLongPressStart([]() {
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
-        setNotIdle(Str::Input::ENTER_LONG);
+        setTouched(Str::Input::ENTER_LONG);
         if (wasAsleep) {
             return;
         }
@@ -59,7 +59,7 @@ void initButtons() {
         // press back for 400 ms.
         if (!backPair.counts(millis())) return;
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
-        setNotIdle(Str::Input::BACK_CLICK);
+        setTouched(Str::Input::BACK_CLICK);
         if (wasAsleep) {
             return;
         }
@@ -67,7 +67,7 @@ void initButtons() {
     });
     buttonBack->attachLongPressStart([]() {
         const bool wasAsleep = (idleState != IdleState::NOT_IDLE);
-        setNotIdle(Str::Input::BACK_LONG);
+        setTouched(Str::Input::BACK_LONG);
         if (wasAsleep) {
             return;
         }

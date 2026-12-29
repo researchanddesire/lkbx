@@ -28,35 +28,7 @@
 #include "utils/lastWill.h"
 #include "utils/lockedReport.h"
 #include "utils/serverClear.h"
-
-// TLS CA certificates for MQTT broker verification
-#ifdef VERSIONDEV
-const char* root_ca = LKBX_DEV_CA_PEM;
-#else
-const char* root_ca =
-    "-----BEGIN CERTIFICATE-----\n"
-    "MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBh\n"
-    "MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3\n"
-    "d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBH\n"
-    "MjAeFw0xMzA4MDExMjAwMDBaFw0zODAxMTUxMjAwMDBaMGExCzAJBgNVBAYTAlVT\n"
-    "MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j\n"
-    "b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IEcyMIIBIjANBgkqhkiG\n"
-    "9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuzfNNNx7a8myaJCtSnX/RrohCgiN9RlUyfuI\n"
-    "2/Ou8jqJkTx65qsGGmvPrC3oXgkkRLpimn7Wo6h+4FR1IAWsULecYxpsMNzaHxmx\n"
-    "1x7e/dfgy5SDN67sH0NO3Xss0r0upS/kqbitOtSZpLYl6ZtrAGCSYP9PIUkY92eQ\n"
-    "q2EGnI/yuum06ZIya7XzV+hdG82MHauVBJVJ8zUtluNJbd134/tJS7SsVQepj5Wz\n"
-    "tCO7TG1F8PapspUwtP1MVYwnSlcUfIKdzXOS0xZKBgyMUNGPHgm+F6HmIcr9g+UQ\n"
-    "vIOlCsRnKPZzFBQ9RnbDhxSJITRNrw9FDKZJobq7nMWxM4MphQIDAQABo0IwQDAP\n"
-    "BgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUTiJUIBiV\n"
-    "5uNu5g/6+rkS7QYXjzkwDQYJKoZIhvcNAQELBQADggEBAGBnKJRvDkhj6zHd6mcY\n"
-    "1Yl9PMWLSn/pvtsrF9+wX3N3KjITOYFnQoQj8kVnNeyIv/iPsGEMNKSuIEyExtv4\n"
-    "NeF22d+mQrvHRAiGfzZ0JFrabA0UWTW98kndth/Jsw1HKj2ZL7tcu7XUIOGZX1NG\n"
-    "Fdtom/DzMNU+MeKNhJ7jitralj41E6Vf8PlwUHBHQRFXGU7Aj64GxJUTFy8bJZ91\n"
-    "8rGOmaFvE7FBcf6IKshPECBV1/MUReXgRPTqh5Uykw7+U0b6LJ3/iyK5S9kJRaTe\n"
-    "pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTfl\n"
-    "MrY=\n"
-    "-----END CERTIFICATE-----";
-#endif
+#include "utils/syncOrder.h"
 
 // "AA:BB:CC:DD:EE:FF" after a v1 sign-in, "v2/<32 hex device id>" after v2.
 static char mqttTopic[40] = "";
@@ -77,17 +49,22 @@ static CommandFrame* commandFrame() {
     return frame;
 }
 
+// Runs on the MQTT task, which holds the client's own lock meanwhile. So
+// nothing in here may wait for the state machine: a step of it that sends a
+// report waits for that lock in turn, and neither wait ends (rad-app#4124).
+// What a message makes the box do is handed to the delay task
+// (utils/syncHandover.h).
 void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                         int32_t event_id, void* event_data) {
     esp_mqtt_event_handle_t event = (esp_mqtt_event_handle_t)event_data;
-    // What a message makes the box do is the dashboard's (services/eventLog).
-    eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
 
     String mqtt_data_string;
     JsonDocument doc;
     ParsedMessage message;
     // Whether the held session shows its timer (MQTT_EVENT_DATA only).
     bool timerDisplayed = true;
+    // When the dashboard signed the message, 0 when it is not known.
+    uint64_t signedAtMs = 0;
 
     switch (event->event_id) {
         case MQTT_EVENT_BEFORE_CONNECT:
@@ -175,7 +152,8 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                                        event->retain) !=
                 lockbox::security::FrameResult::complete) break;
             if (!openCloudCommand(mqttTopic, commandFrame()->data(),
-                                  commandFrame()->size(), mqtt_data_string)) {
+                                  commandFrame()->size(), mqtt_data_string,
+                                  signedAtMs)) {
                 commandFrame()->reset();
                 break;
             }
@@ -185,6 +163,25 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
             if (!message.valid) {
                 ESP_LOGE(MQTT_TAG, "Invalid JSON message");
                 break;
+            }
+
+            // A sync the dashboard made before one the box has already taken
+            // changes nothing, and lights no screen (utils/syncOrder.h).
+            if (message.type == MessageType::SYNC) {
+                const syncOrder::Verdict order = syncOrder::tracker.take(
+                    signedAtMs, doc[Str::Json::SESSION_ID] | "");
+                if (order == syncOrder::Verdict::IGNORE) {
+                    ESP_LOGW(MQTT_TAG,
+                             "Ignoring a sync that a newer one has overtaken");
+                    break;
+                }
+                if (order == syncOrder::Verdict::CONFIRM) {
+                    ESP_LOGW(MQTT_TAG,
+                             "A newer sync for another session came first "
+                             "-- asking the dashboard");
+                    lkbx->confirmServerClear();
+                    break;
+                }
             }
 
             // A message lights the screen, except a sync while the session
@@ -259,7 +256,7 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                                 lkbx->confirmServerClear();
                             } else if (cleared == SyncResult::UNLOCKED &&
                                        !lockoutStays) {
-                                lkbx->sm->process_event(Unlock{});
+                                lkbx->handOver(SyncEffect::MOTOR_UNLOCK);
                             }
                             break;
                         }
@@ -329,34 +326,19 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
 
                 // Metadata changes reconcile the main display only. Identical
                 // syncs emit no event and no acknowledgement echo.
-                if (outcome.effect == SyncEffect::TIMER_META) {
-                    lkbx->sm->process_event(FreezeChange{});
-                } else if (outcome.effect == SyncEffect::OFFER) {
-                    lkbx->sm->process_event(LockOffered{});
-                } else if (outcome.effect == SyncEffect::BREAK) {
+                if (outcome.effect == SyncEffect::BREAK &&
+                    serverBreakIsStale(outcome)) {
                     // Ignore a server-pushed break that lands right after the
                     // device ended one (the stale-"break" echo), and one the
                     // device has already taken and closed.
-                    if (serverBreakIsStale(outcome)) {
-                        ESP_LOGW(MQTT_TAG,
-                                 "Ignoring server break -- %s",
-                                 outcome.breakAlreadyTaken
-                                     ? "the box has already taken it"
-                                     : "within post-break cooldown");
-                    } else {
-                        lkbx->sm->process_event(Break{});
-                    }
-                } else if (outcome.effect == SyncEffect::MOTOR_UNLOCK) {
-                    lkbx->sm->process_event(Unlock{});
-                } else if (outcome.effect == SyncEffect::MOTOR_LOCK) {
-                    // A timed lock routes through the countdown, a permanent
-                    // lock through the locked page; both re-run preflight.
-                    if (session.lockEnd != 0) {
-                        lkbx->sm->process_event(LockTimer{});
-                    } else {
-                        lkbx->sm->process_event(Lock{});
-                    }
+                    ESP_LOGW(MQTT_TAG, "Ignoring server break -- %s",
+                             outcome.breakAlreadyTaken
+                                 ? "the box has already taken it"
+                                 : "within post-break cooldown");
+                } else {
+                    lkbx->handOver(outcome.effect);
                 }
+                lkbx->repeatUnheardBreak(outcome);
 
                 return;
             }
@@ -371,7 +353,8 @@ void mqtt_event_handler(void* handler_args, esp_event_base_t base,
                     preferences.end();
                     xSemaphoreGive(preferencesMutex);
                 }
-                esp_restart();
+                // Once the messages before this one are carried out.
+                lkbx->restartSoon();
                 break;
             }
 

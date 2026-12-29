@@ -24,8 +24,10 @@ DEFAULT_MILESTONES = [
     ("Motor::lock", "motor lock"),
     ("Motor::unlock", "motor unlock"),
 ]
-# Reported by the world itself, not by a function of the firmware.
-WORLD_MILESTONES = ("restart",)
+# Reported by the world itself, not by a function of the firmware. After a restart there is no
+# firmware left: the world has written that event already, and what is due has to run at once.
+RESTART = "restart"
+WORLD_MILESTONES = (RESTART, "wifi joined", "wifi refused", "own wifi login")
 
 SCHEMA = "rad-scenario/1"
 RETRY_MS = 2500
@@ -34,10 +36,19 @@ RETRY_HELD_MS = 150
 RETRY_LABEL = "button pressed again: the click before was not registered"
 PRESS_GAP_MS = 150        # between the presses of a double press
 ACTION_KEYS = {"at", "label", "chapter", "encoder", "encoder_ramp", "press", "times", "gap_ms", "button",
-               "which", "backplate", "paddle", "usb", "end", "retry_until", "retry_ms", "retries"}
+               "which", "backplate", "paddle", "usb", "wifi_save", "end", "retry_until", "retry_ms", "retries"}
 BUTTONS = ("enter", "back")
 STEP_KEYS = {"after", "nth", "once", "label", "chapter", "timeout_ms", "do"}
 BOOT_KEYS = {"primed", "after"}
+WORLD = {                 # what "world" may say, and the values each takes (world.py, wiring.py, offer.py)
+    "paddle": ("open", "locked", "as left"),
+    "backplate": (True, False),
+    "usb": (True, False),
+    "board": ("v1.1", "v1.0"),
+    "motor": ("usual", "turned"),
+    "update": ("none", "not begun", "fails"),
+    "expect_restart": (True, False),
+}
 
 
 class ScenarioError(ValueError):
@@ -68,6 +79,14 @@ def validate(sc):
             raise ScenarioError("boot.after names another scenario")
         if not boot.get("primed", True):
             raise ScenarioError("boot.after starts from the flash another scenario left, not from an unprimed image")
+    world = sc.get("world", {})
+    if not isinstance(world, dict) or set(world) - set(WORLD):
+        raise ScenarioError(f"'world' may hold {sorted(WORLD)} only")
+    for key, value in world.items():
+        if value not in WORLD[key]:
+            raise ScenarioError(f"world.{key} is one of {WORLD[key]}")
+    if world.get("paddle") == "as left" and "after" not in boot:
+        raise ScenarioError("world.paddle 'as left' goes with boot.after")
     never = sc.get("expect", {}).get("never", [])
     if not isinstance(never, list) or not set(never) <= labels:
         raise ScenarioError(f"expect.never lists milestones: {sorted(labels)}")
@@ -94,11 +113,14 @@ def validate(sc):
                 raise ScenarioError(f"{here}: which is 'enter' or 'back'")
             if "which" in act and "press" not in act and "button" not in act:
                 raise ScenarioError(f"{here}: which goes with press or button")
-            for key in ("backplate", "usb"):
-                if key in act and not isinstance(act[key], bool):
-                    raise ScenarioError(f"{here}: {key} is true or false")
+            if "usb" in act and not isinstance(act["usb"], bool):
+                raise ScenarioError(f"{here}: usb is true or false")
+            if "backplate" in act and act["backplate"] not in (True, False, "passing"):
+                raise ScenarioError(f"{here}: backplate is true, false or 'passing'")
             if "paddle" in act and act["paddle"] not in ("stuck", "free"):
                 raise ScenarioError(f"{here}: paddle is 'stuck' or 'free'")
+            if "wifi_save" in act and act["wifi_save"] not in ("joins", "fails"):
+                raise ScenarioError(f"{here}: wifi_save is 'joins' or 'fails'")
             if "button" in act and act["button"] not in ("down", "up"):
                 raise ScenarioError(f"{here}: button is 'down' or 'up'")
             if "retry_until" in act and ("press" not in act or act["retry_until"] not in labels):
@@ -187,11 +209,14 @@ class Player:
             fn = (lambda v, b: lambda: w.set_button(v, b))(1 if act["button"] == "down" else 0,
                                                            act.get("which", "enter"))
         elif "backplate" in act:
-            fn = (lambda v: lambda: w.set_backplate(v))(act["backplate"])
+            passing = act["backplate"] == "passing"
+            fn = (lambda on, at_paddle: lambda: w.set_backplate(on, at_paddle))(act["backplate"] is True, passing)
         elif "paddle" in act:
             fn = (lambda v: lambda: w.set_stuck(v))(act["paddle"] == "stuck")
         elif "usb" in act:
             fn = (lambda v: lambda: w.set_usb(v))(act["usb"])
+        elif "wifi_save" in act:
+            fn = (lambda v: lambda: w.wifi_save(v))(act["wifi_save"] == "joins")
         elif act.get("end"):
             fn = lambda: self._finish(w)
         else:
@@ -222,7 +247,7 @@ class Player:
     # -- called by the world ---------------------------------------------------
     def milestone(self, w, label):
         now = w.tick()
-        if label not in WORLD_MILESTONES:
+        if label != RESTART:
             w.event(label)
         if self.retry and label == self.retry["until"]:
             self.retry = None
@@ -230,8 +255,8 @@ class Player:
             self.seen += 1
             if self.seen >= self.steps[self.cursor].get("nth", 1):
                 self._fire(w, now, self.steps[self.cursor])
-                if label in WORLD_MILESTONES:
-                    self.step(w, now)         # the firmware is gone: what is due now is all that can run
+                if label == RESTART:
+                    self.step(w, now)         # what is due now is all that can run
 
     def step(self, w, now):
         if self.live is not None:

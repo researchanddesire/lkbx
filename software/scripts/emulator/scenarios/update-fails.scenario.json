@@ -1,0 +1,18 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "update-fails",
+  "name": "An update at the start fails",
+  "description": "A box that has been set up finds an update at its start and begins it: it notes the attempt, stops its network services, Bluetooth and the idle task, and the download fails. The box says so and restarts once. Leaves the flash of a box that has tried this release, for the start after it (update-fails-restart).",
+  "world": {"update": "fails", "expect_restart": true},
+  "milestones": [
+    {"symbol": "LKBX::startUpdate", "label": "updating"},
+    {"symbol": "LKBX::startUpdateInstall", "label": "install task"}
+  ],
+  "limits": {"firmware_ms": 60000, "wall_s": 1500},
+  "expect": {"restarts": 1, "never": ["menu"], "milestones": ["hello", "wifi setup", "updating", "install task"]},
+  "steps": [
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "updating"}]},
+    {"after": "updating", "chapter": "Updating"},
+    {"after": "restart", "chapter": "Restart", "do": [{"at": 0, "end": true}]}
+  ]
+}

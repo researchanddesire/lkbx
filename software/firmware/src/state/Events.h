@@ -38,6 +38,10 @@ enum class ErrorT : uint8_t {
     // dashboard's answer that no update is due. Added last so the numbers
     // above (a development build's Bluetooth `event.emit` takes them) stay.
     UPDATE_CHECK_FAILED,
+    // The break's own time is up: the break task ends the break. A name of its
+    // own, because a Done does not say which page it is about
+    // (BreakEndTransitions.inc).
+    BREAK_OVER,
 };
 
 /**
@@ -58,6 +62,10 @@ struct ButtonPress {};
 struct LongPress {};
 struct DoublePress {};
 struct WifiConnected {};
+// The box began to join the network saved on the phone's setup page, or could
+// not join it. The setup network's task sends it (services/wm.cpp) and the
+// Wi-Fi setup page on screen draws itself again (WifiJoinTransitions.inc).
+struct WifiJoinChanged {};
 struct Done {};
 // Only physical pin detection can advance calibration to motor movement.
 struct ButtonCalibrated {};

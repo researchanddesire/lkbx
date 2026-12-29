@@ -240,30 +240,59 @@ def prime(path, log=print, scenarios=None):
     return info["flash_primed"]
 
 
-def flash_after(info, scenario, text, log=print):
-    """The flash `scenario` leaves behind, played from the primed image: its end is a power cut, and a
-    run from this image is the next start of the same box. Kept in the build folder under the
-    scenario's own digest, so an edited scenario is played again."""
+def start_of(info, scenario, load, log=print, above=()):
+    """What a run of `scenario` starts from, (flash image, world): the image as it was flashed
+    (boot.primed false), the image of a box that has been set up, or the flash that the scenario
+    named by boot.after leaves, which can itself start after another one.
+
+    `load` returns a scenario and its text by id. The world is the scenario's own; "paddle":
+    "as left" becomes the place where the run before left the paddle.
+    """
+    boot = scenario.get("boot", {})
+    world = dict(scenario.get("world") or {})
+    left = {}
+    if "after" in boot:
+        above = above + (scenario["id"],)
+        if boot["after"] in above:
+            raise BuildError(f"boot.after goes round in a circle: {' after '.join(above + (boot['after'],))}")
+        flash, left = flash_after(info, *load(boot["after"]), load, log, above)
+    else:
+        flash = prime(info["dir"], log) if boot.get("primed", True) else info["flash"]
+    if world.get("paddle") == "as left":
+        world["paddle"] = left.get("paddle", "open")
+    return flash, world
+
+
+def flash_after(info, scenario, text, load, log=print, above=()):
+    """The flash `scenario` leaves behind, and how it left the box: its end is a power cut, and a run
+    from this image is the next start of the same box. Both are kept in the build folder under a
+    digest of the scenario and of the image it started from, so an edited scenario is played again,
+    and so is everything that starts after it."""
     path = info["dir"]
-    primed = prime(path, log)
-    dest = os.path.join(path, f"flash-after-{scenario['id']}-{hashlib.sha256(text.encode()).hexdigest()[:12]}.bin")
-    if os.path.exists(dest):
-        return dest
+    start, world = start_of(info, scenario, load, log, above)
+    digest = hashlib.sha256(f"{os.path.basename(start)}\n{text}".encode()).hexdigest()[:12]
+    dest = os.path.join(path, f"flash-after-{scenario['id']}-{digest}")
+    if os.path.exists(dest + ".bin") and os.path.exists(dest + ".json"):
+        with open(dest + ".json") as f:
+            return dest + ".bin", json.load(f)
     log(f"playing {scenario['id']} first, for the flash it leaves")
     raw = os.path.join(path, f"after-{scenario['id']}")
     kept = dest + ".tmp"
-    session = emulator.Session(emulator.find_tools(), primed, info["elf"], raw, scenario=scenario,
+    session = emulator.Session(emulator.find_tools(), start, info["elf"], raw, scenario=scenario,
                                end_tick=int(scenario.get("limits", {}).get("firmware_ms", 0)),
                                wall_s=scenario.get("limits", {}).get("wall_s", 1800), keep_flash=kept,
-                               variant=emulator.variant_of(info.get("env")), world=scenario.get("world"))
+                               variant=emulator.variant_of(info.get("env")), world=world)
     result = session.start().wait()
     if not result.get("finished"):
         if os.path.exists(kept):
             os.remove(kept)
         raise BuildError(f"{scenario['id']} ended early ({result.get('outcome')}, {result.get('phase')}); "
                          f"see {raw}/gdb.log")
-    os.replace(kept, dest)
-    return dest
+    left = {"paddle": result.get("paddle", 0.0)}
+    with open(dest + ".json", "w") as f:
+        json.dump(left, f)
+    os.replace(kept, dest + ".bin")
+    return dest + ".bin", left
 
 
 def _load_prime_scenarios():

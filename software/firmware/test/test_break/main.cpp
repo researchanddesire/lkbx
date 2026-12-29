@@ -109,6 +109,94 @@ void test_remaining_negative_when_late(void) {
                             breakTimeRemaining(1000, 900000, 902000));
 }
 
+// --- breakOpenedAt ----------------------------------------------------------
+// Chaster counts a hygiene opening from the moment it opened there. A box that
+// opens later counts from there too, or its page promises time that Chaster
+// does not give.
+
+namespace {
+const uint64_t kMinute = 60ULL * 1000;
+const uint64_t kChasterOpened = 1796000000000ULL;
+const uint64_t kFifteenMinutes = 15 * kMinute;
+}  // namespace
+
+void test_a_box_that_opens_late_counts_from_chasters_opening(void) {
+    // 5.5 minutes late on a 15-minute opening: 9.5 minutes are left, not 15.
+    const uint64_t opensAt = kChasterOpened + 330000;
+    const uint64_t start =
+        breakOpenedAt(kChasterOpened, 0, kFifteenMinutes, opensAt);
+    TEST_ASSERT_EQUAL_UINT64(kChasterOpened, start);
+    TEST_ASSERT_EQUAL_INT64(
+        570000, breakTimeRemaining(start, kFifteenMinutes, opensAt));
+}
+
+void test_a_break_without_a_date_counts_from_the_boxs_opening(void) {
+    TEST_ASSERT_EQUAL_UINT64(
+        kChasterOpened, breakOpenedAt(0, 0, kFifteenMinutes, kChasterOpened));
+}
+
+void test_a_date_ahead_of_the_boxs_clock_is_not_used(void) {
+    TEST_ASSERT_EQUAL_UINT64(
+        kChasterOpened, breakOpenedAt(kChasterOpened + 1, 0, kFifteenMinutes,
+                                      kChasterOpened));
+    // A clock that was never set stands at 1970.
+    TEST_ASSERT_EQUAL_UINT64(
+        5000, breakOpenedAt(kChasterOpened, 0, kFifteenMinutes, 5000));
+}
+
+void test_the_date_of_an_earlier_break_is_not_used(void) {
+    // The wearer ended the last break 3 minutes after it began, and starts
+    // the next one on the box 2 minutes later: the noted start is the last
+    // break's.
+    const uint64_t lastEnded = kChasterOpened + 3 * kMinute;
+    const uint64_t opensAt = lastEnded + 2 * kMinute;
+    TEST_ASSERT_EQUAL_UINT64(
+        opensAt,
+        breakOpenedAt(kChasterOpened, lastEnded, kFifteenMinutes, opensAt));
+    TEST_ASSERT_EQUAL_UINT64(
+        opensAt, breakOpenedAt(kChasterOpened, kChasterOpened, kFifteenMinutes,
+                               opensAt));
+}
+
+void test_an_opening_that_is_over_gets_a_break_of_its_own(void) {
+    // A box that woke hours later: the return is late on Chaster whatever the
+    // wearer does. The box opens for a whole break instead of closing at once.
+    const uint64_t opensAt = kChasterOpened + 8 * 60 * kMinute;
+    TEST_ASSERT_EQUAL_UINT64(
+        opensAt, breakOpenedAt(kChasterOpened, 0, kFifteenMinutes, opensAt));
+}
+
+void test_an_opening_in_its_last_minute_counts_as_over(void) {
+    // The paddle never closes within a minute of having opened.
+    const uint64_t lastUsable =
+        kChasterOpened + kFifteenMinutes - kShortestBreakLeftMs;
+    TEST_ASSERT_EQUAL_UINT64(
+        kChasterOpened,
+        breakOpenedAt(kChasterOpened, 0, kFifteenMinutes, lastUsable));
+    TEST_ASSERT_EQUAL_UINT64(
+        lastUsable + 1,
+        breakOpenedAt(kChasterOpened, 0, kFifteenMinutes, lastUsable + 1));
+}
+
+void test_a_break_without_a_length_counts_from_the_boxs_opening(void) {
+    const uint64_t opensAt = kChasterOpened + 1000;
+    TEST_ASSERT_EQUAL_UINT64(opensAt,
+                             breakOpenedAt(kChasterOpened, 0, 0, opensAt));
+    // Shorter than the least a counted break has left.
+    TEST_ASSERT_EQUAL_UINT64(
+        opensAt, breakOpenedAt(kChasterOpened, 0, 30000, opensAt));
+}
+
+// The box reports the start it counts from. Once it has closed, the dashboard's
+// echo of that break is one it has already taken.
+void test_a_break_counted_from_chasters_opening_is_known_as_taken(void) {
+    const uint64_t opensAt = kChasterOpened + 330000;
+    const uint64_t start =
+        breakOpenedAt(kChasterOpened, 0, kFifteenMinutes, opensAt);
+    const uint64_t closedAt = opensAt + 2 * kMinute;
+    TEST_ASSERT_TRUE(isServerBreakAlreadyTaken(start, closedAt));
+}
+
 // --- isLockWindowOver -------------------------------------------------------
 
 void test_lock_window_over_when_now_past_end(void) {
@@ -200,6 +288,21 @@ void test_a_break_the_box_closed_is_not_opened_again_after_a_restart(void) {
     TEST_ASSERT_TRUE(isStaleServerBreak(kBreakBegan, kBoxClosed, restartAt));
 }
 
+void test_a_break_that_ran_out_while_the_box_slept_is_not_opened_again(void) {
+    // Fifteen minutes, and the box fell asleep on battery with five of them
+    // left. It starts ninety seconds after the end, closes, and reads its
+    // state while the dashboard still shows the break. Its last stamp is from
+    // before the sleep, long past the echo floor, and still later than the
+    // break's own start.
+    const uint64_t kMinute = 60ULL * 1000;
+    const uint64_t end = kBreakBegan + 15 * kMinute;
+    const uint64_t lastStamp = end - 5 * kMinute;
+    const uint64_t readAt = end + 100 * 1000;
+    TEST_ASSERT_TRUE(breakTimeRemaining(kBreakBegan, 15 * kMinute, readAt) < 0);
+    TEST_ASSERT_FALSE(isServerBreakEcho(lastStamp, readAt));
+    TEST_ASSERT_TRUE(isStaleServerBreak(kBreakBegan, lastStamp, readAt));
+}
+
 void test_a_break_dated_by_the_box_itself_is_already_taken(void) {
     // The box reports its own start, and stamps breakLast from then on, so
     // even a break ended at once has start <= breakLast.
@@ -289,6 +392,14 @@ int runUnityTests(void) {
     RUN_TEST(test_remaining_full_at_start);
     RUN_TEST(test_remaining_partway);
     RUN_TEST(test_remaining_negative_when_late);
+    RUN_TEST(test_a_box_that_opens_late_counts_from_chasters_opening);
+    RUN_TEST(test_a_break_without_a_date_counts_from_the_boxs_opening);
+    RUN_TEST(test_a_date_ahead_of_the_boxs_clock_is_not_used);
+    RUN_TEST(test_the_date_of_an_earlier_break_is_not_used);
+    RUN_TEST(test_an_opening_that_is_over_gets_a_break_of_its_own);
+    RUN_TEST(test_an_opening_in_its_last_minute_counts_as_over);
+    RUN_TEST(test_a_break_without_a_length_counts_from_the_boxs_opening);
+    RUN_TEST(test_a_break_counted_from_chasters_opening_is_known_as_taken);
     RUN_TEST(test_lock_window_over_when_now_past_end);
     RUN_TEST(test_lock_window_not_over_when_now_before_end);
     RUN_TEST(test_lock_window_not_over_at_exact_end);
@@ -302,6 +413,7 @@ int runUnityTests(void) {
     RUN_TEST(test_keyholder_break_inside_wearer_interval_is_real);
     RUN_TEST(test_server_break_never_echo_without_previous_break);
     RUN_TEST(test_a_break_the_box_closed_is_not_opened_again_after_a_restart);
+    RUN_TEST(test_a_break_that_ran_out_while_the_box_slept_is_not_opened_again);
     RUN_TEST(test_a_break_dated_by_the_box_itself_is_already_taken);
     RUN_TEST(test_a_break_that_began_after_the_box_last_closed_is_new);
     RUN_TEST(test_a_break_without_a_start_is_left_to_the_echo_floor);

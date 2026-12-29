@@ -51,6 +51,7 @@ namespace emergencyReport {
                 stored_ = report;
                 msgId_ = -1;
                 sentOnce_ = false;
+                onItsWay_ = false;
             }
             owed_ = true;
             forSession_ = forSession;
@@ -60,6 +61,15 @@ namespace emergencyReport {
             attempts_ = 0;
         }
 
+        // The dashboard has ended the session the report is about, and its
+        // name is forgotten: no state can name it any more, so a report that
+        // is still owed no longer waits for one.
+        void sessionSettled() {
+            std::lock_guard<std::mutex> lock(m);
+            forSession_ = false;
+            if (owed_) mayBeSent_ = true;
+        }
+
         // A report that was owed when the box last stopped. One for a
         // dashboard session waits until the dashboard's state has been read.
         void restore(const std::string &report, bool forSession) {
@@ -67,6 +77,7 @@ namespace emergencyReport {
             stored_ = report;
             msgId_ = -1;
             sentOnce_ = false;
+            onItsWay_ = false;
             owed_ = true;
             forSession_ = forSession;
             mayBeSent_ = !forSession;
@@ -103,6 +114,7 @@ namespace emergencyReport {
             lastAttemptMs_ = nowMs;
             if (id < 0) return;
             msgId_ = id;
+            onItsWay_ = true;
             if (attempts_ < UINT8_MAX) ++attempts_;
         }
 
@@ -114,6 +126,7 @@ namespace emergencyReport {
             std::lock_guard<std::mutex> lock(m);
             if (!owed_) return;
             attempts_ = 0;
+            onItsWay_ = false;
             if (forSession_) mayBeSent_ = false;
         }
 
@@ -125,6 +138,7 @@ namespace emergencyReport {
             std::lock_guard<std::mutex> lock(m);
             if (!owed_ || id < 0 || id != msgId_) return;
             owed_ = false;
+            onItsWay_ = false;
             acknowledged_ = true;
             toRecord_ = true;
             msgId_ = -1;
@@ -145,6 +159,7 @@ namespace emergencyReport {
             std::lock_guard<std::mutex> lock(m);
             owed_ = false;
             mayBeSent_ = false;
+            onItsWay_ = false;
             acknowledged_ = false;
             toRecord_ = false;
             msgId_ = -1;
@@ -166,6 +181,14 @@ namespace emergencyReport {
             std::lock_guard<std::mutex> lock(m);
             return acknowledged_;
         }
+        // The dashboard may have heard of the emergency unlock: the broker
+        // has acknowledged the report, or a copy has gone out on this
+        // connection. The dashboard's answer to that copy can be here before
+        // the broker's acknowledgement.
+        bool hasGoneOut() const {
+            std::lock_guard<std::mutex> lock(m);
+            return acknowledged_ || onItsWay_;
+        }
         uint8_t attemptCount() const {
             std::lock_guard<std::mutex> lock(m);
             return attempts_;
@@ -183,6 +206,9 @@ namespace emergencyReport {
         bool toRecord_ = false;
         // An attempt has been made for this report since it became owed.
         bool sentOnce_ = false;
+        // A copy has gone out on this connection and has not been
+        // acknowledged yet.
+        bool onItsWay_ = false;
         int msgId_ = -1;
         uint32_t lastAttemptMs_ = 0;
         uint8_t attempts_ = 0;

@@ -14,6 +14,7 @@
 #include "services/localEnds.h"
 #include "services/ownerSession.h"
 #include "services/settings.h"
+#include "utils/localLock.h"
 
 namespace {
 
@@ -220,6 +221,9 @@ bool saveLocalLockTimerDuration(uint64_t durationMs) {
         localEnds::storeTimerLocked(lockEndDatetime, durationMs);
 
     if (stored) {
+        preferences.begin(Keys::session, false);
+        dropSessionRules(preferences);
+        preferences.end();
         preferences.begin(Keys::base, false);
         preferences.putBool(Keys::Base::isLocalPlay, true);
         preferences.putBool(Keys::Base::isLockTimer, true);

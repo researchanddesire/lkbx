@@ -18,6 +18,8 @@ struct Context {
     bool expired = false;
     bool emergency = false;
     bool backOption = true;
+    // The stored session is an offer that waits for the wearer's answer.
+    bool offered = true;
     // A hidden timer the dashboard decides: Ready to unlock is never shown.
     bool endKept = false;
     int reports = 0;
@@ -36,6 +38,7 @@ struct Fixture {
                    !c.emergency && !c.endKept;
         };
         auto isEmergencyBlocked = [](Context& c) { return c.emergency; };
+        auto isLockOffered = [](Context& c) { return c.offered; };
         auto sendMessage = [](const char*) {
             return [](Context& c) { ++c.reports; };
         };
@@ -245,6 +248,12 @@ void test_explicit_unlock_break_and_new_offer_keep_their_routes() {
     machine.process_event(Break{});
     TEST_ASSERT_TRUE(machine.is("locked.break"_s));
     machine.set_current_states("locked.frozen"_s);
+    // An offer that has been answered opens nothing (rad-app#3630).
+    c.offered = false;
+    machine.process_event(LockOffered{});
+    TEST_ASSERT_TRUE(machine.is("locked.frozen"_s));
+    TEST_ASSERT_EQUAL_INT(0, c.motors);
+    c.offered = true;
     machine.process_event(LockOffered{});
     TEST_ASSERT_TRUE(machine.is("acceptLock"_s));
     TEST_ASSERT_EQUAL_INT(1, c.motors);

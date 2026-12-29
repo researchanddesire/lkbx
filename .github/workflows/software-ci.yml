@@ -156,7 +156,7 @@ jobs:
           "$HOME/.platformio/packages/toolchain-xtensa-esp32s3/bin/xtensa-esp32s3-elf-nm" \
             -S -C ".pio/build/$PROFILE/firmware.elf" > "$RUNNER_TEMP/symbols.txt"
           python ../scripts/memdiag/memdiag.py statics "$RUNNER_TEMP/symbols.txt" --fail-repeated 4096
-      - name: Verify pinned SDK DHCP backport
+      - name: Verify pinned SDK backports
         run: python software/scripts/test_sdk_security.py --regression
       # Development binaries contain per-run fixture credentials. Build outputs
       # stay on this disposable runner. Private release tooling builds exact,

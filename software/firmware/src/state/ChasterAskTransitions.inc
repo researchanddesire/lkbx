@@ -37,7 +37,7 @@
 "locked.asking"_s + unlock / (clearLocalPlay, unlockAction) = "locking"_s,
 "locked.asking"_s + error[isError(ErrorT::ASK_RETURN)] = "locked.return"_s,
 "locked.asking"_s + error[isError(ErrorT::ASK_ANSWERED)] / drawAskAnswer = "locked.askAnswer"_s,
-"locked.asking"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+"locked.asking"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 
 // Refused, or no answer: the box stays locked. Either button opens the lock
 // menu, where Go Back returns to the page the wearer asked from.
@@ -45,7 +45,7 @@
 "locked.askAnswer"_s + backPress = "lockMenu"_s,
 "locked.askAnswer"_s + breakE = "locked.break"_s,
 "locked.askAnswer"_s + unlock / (clearLocalPlay, unlockAction) = "locking"_s,
-"locked.askAnswer"_s + lockOffered / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
+"locked.askAnswer"_s + lockOffered[isLockOffered] / (clearActiveBreak, movePaddleToUnlock) = "acceptLock"_s,
 
 // A break the dashboard (or Chaster through it) starts opens the box from the
 // locked pages BreakEntryTransitions.inc left out.

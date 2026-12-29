@@ -33,8 +33,9 @@ enum class Step : uint8_t {
     PAIRING_CHECK,
     SESSION_SYNC,
     // Not a step of a start, but the same handover: the install task of the
-    // Updating page, asked for by the page's own check task as it ends
-    // (LKBX::runUpdateCheck). Its 26.5 KB stack is the largest the firmware
+    // Updating page, asked for once a check has staged a verified release:
+    // the start's check, or the page's own as it ends (LKBX::startUpdate,
+    // LKBX::runUpdateCheck). Its 26.5 KB stack is the largest the firmware
     // creates, so it is taken once the check's stack has come back.
     UPDATE_INSTALL,
 };

@@ -1,0 +1,27 @@
+{
+  "schema": "rad-scenario/1",
+  "id": "old-board-calibrate",
+  "name": "A box with board v1.0 is calibrated again",
+  "description": "The next start of that box (old-board-first-boot): setup, a timer without the backplate, and Calibrate on the error page, as in turned-motor-calibrate.",
+  "milestones": [{"symbol": "LKBX::drawQRCode", "label": "message page"}],
+  "boot": {"after": "old-board-first-boot"},
+  "world": {"board": "v1.0", "paddle": "as left", "expect_restart": true},
+  "limits": {"firmware_ms": 90000, "wall_s": 1800},
+  "expect": {"restarts": 1, "milestones": ["hello", "welcome", "wifi setup", "menu", "timer page", "motor lock", "message page", "calibration", "motor calibration"]},
+  "steps": [
+    {"after": "welcome", "chapter": "Welcome", "do": [{"at": 2000, "press": 150, "which": "back", "label": "back pressed", "retry_until": "wifi setup"}]},
+    {"after": "wifi setup", "chapter": "Wi-Fi setup", "do": [{"at": 3000, "press": 150, "label": "enter pressed", "retry_until": "menu"}]},
+    {"after": "menu", "once": true, "chapter": "Home", "do": [
+      {"at": 1000, "backplate": false, "label": "the backplate is off"},
+      {"at": 3000, "press": 150, "label": "enter pressed: timer page", "retry_until": "timer page"}]},
+    {"after": "timer page", "chapter": "Timer page", "do": [
+      {"at": 1500, "encoder_ramp": {"steps": 48, "each": 12, "every_ms": 50}, "label": "dial turned down to the shortest timer"},
+      {"at": 5500, "press": 150, "label": "enter pressed: lock", "retry_until": "locking"}]},
+    {"after": "message page", "chapter": "Error page", "do": [
+      {"at": 3000, "backplate": true, "label": "the backplate is on again"},
+      {"at": 5000, "press": 150, "which": "back", "label": "back pressed: Calibrate", "retry_until": "calibration"}]},
+    {"after": "calibration", "chapter": "Calibration", "do": [{"at": 1500, "press": 700, "label": "enter pressed"}]},
+    {"after": "motor calibration", "chapter": "Motor"},
+    {"after": "restart", "chapter": "Restart", "do": [{"at": 0, "end": true}]}
+  ]
+}

@@ -20,7 +20,6 @@ namespace Str {
         constexpr char UNLOCK[] PROGMEM = "Unlock";
         constexpr char CALIBRATE[] PROGMEM = "Calibrate";
         constexpr char RESTART[] PROGMEM = "Restart";
-        constexpr char ENROL[] PROGMEM = "Enrol";
         constexpr char END_BREAK[] PROGMEM = "End Break";
         constexpr char ACCEPT[] PROGMEM = "Accept";
         constexpr char DECLINE[] PROGMEM = "Decline";
@@ -62,7 +61,6 @@ namespace Str {
             "The firmware update could not be completed. The device will "
             "restart and try again.";
 
-        constexpr char HELLO_ALPHA_VERSION_PREFIX[] PROGMEM = "Alpha Version ";
         constexpr char HELLO_VERSION_PREFIX[] PROGMEM = "Version ";
         constexpr char HELLO_TITLE_TEXT[] PROGMEM = "Chastity Lockbox";
 
@@ -199,9 +197,11 @@ namespace Str {
         constexpr char INIT_PAIRING_DESC_PREFIX[] PROGMEM =
             "Scan the QR code or enter code: ";
 
-        constexpr char ENROL_ALPHA_TITLE[] PROGMEM = "Enrol in Alpha";
-        constexpr char ENROL_ALPHA_DESC[] PROGMEM =
-            "Get alpha updates before they are released to the public.";
+        // The box belongs to an account. Its ID (utils/supportId.h) follows.
+        constexpr char ALREADY_PAIRED_TITLE[] PROGMEM = "Already Paired";
+        constexpr char ALREADY_PAIRED_DESC_PREFIX[] PROGMEM =
+            "This Lockbox is linked to an account. Not your account? Contact "
+            "support with this ID: ";
 
         constexpr char CALIBRATING_MOTOR_TITLE[] PROGMEM = "Calibrating Motor";
         constexpr char CALIBRATING_MOTOR_DESC[] PROGMEM =
@@ -322,8 +322,6 @@ namespace Str {
         constexpr char HELD_WAITING[] PROGMEM = "WAITING";
         constexpr char HELD_WAITING_FOR[] PROGMEM = "for Chaster";
 
-        // Timer unit defaults
-        constexpr char TIMER_DEFAULT[] PROGMEM = "10 minutes";
         // The Lock Timer page (home > Lock): its title, over the dial. Its
         // hints are the shared Back and Lock labels (rad-app#3399).
         constexpr char TIMER_TITLE[] PROGMEM = "Lock Timer";
@@ -334,6 +332,33 @@ namespace Str {
         constexpr char WIFI_SETUP_UNAVAILABLE_DESC[] PROGMEM =
             "Wi-Fi setup could not be opened just now. Leave this page and "
             "try again.";
+        // The same page while the box joins the network saved on the phone,
+        // and after it could not (ui/wifiJoinText.h).
+        constexpr char WIFI_JOINING_TITLE[] PROGMEM = "Connecting to Wi-Fi";
+        constexpr char WIFI_JOINING_DESC[] PROGMEM =
+            "The lockbox is joining your network. This can take half a "
+            "minute.";
+        constexpr char WIFI_WRONG_PASSWORD_TITLE[] PROGMEM =
+            "Wrong Wi-Fi Password";
+        constexpr char WIFI_WRONG_PASSWORD_DESC[] PROGMEM =
+            "Check the password on your phone and save it again. Scan the "
+            "code if your phone has left 'Lockbox Setup'.";
+        constexpr char WIFI_NOT_FOUND_TITLE[] PROGMEM =
+            "Wi-Fi Network Not Found";
+        constexpr char WIFI_NOT_FOUND_DESC[] PROGMEM =
+            "Move closer to your router, or choose another network on your "
+            "phone. The lockbox needs 2.4 GHz Wi-Fi.";
+        constexpr char WIFI_NOT_JOINED_TITLE[] PROGMEM =
+            "Could Not Join Wi-Fi";
+        constexpr char WIFI_NOT_JOINED_DESC[] PROGMEM =
+            "Check the password on your phone, or move closer to your "
+            "router. The lockbox needs WPA2 or WPA3.";
+        // The same page after its setup network has closed by itself.
+        constexpr char WIFI_SETUP_CLOSED_TITLE[] PROGMEM =
+            "Wi-Fi Setup Closed";
+        constexpr char WIFI_SETUP_CLOSED_DESC[] PROGMEM =
+            "The 'Lockbox Setup' network is switched off now. Turn the dial "
+            "to switch it on again.";
 
         // The timer page could not be drawn, or the timer's end could not be
         // saved. The box does not lock.
@@ -488,7 +513,6 @@ namespace Str {
         constexpr char REMOVE_OWNER[] PROGMEM = "Remove Owner";
         constexpr char BLUETOOTH_ONLY[] PROGMEM = "Bluetooth Only";
         constexpr char UPDATE_DEVICE[] PROGMEM = "Update Device";
-        constexpr char ENROL_IN_ALPHA[] PROGMEM = "Enrol in Alpha";
         constexpr char VOTE_LINK[] PROGMEM = "Vote Link";
         constexpr char UNLOCK[] PROGMEM = "Unlock";
         constexpr char MENU[] PROGMEM = "Menu";
@@ -698,8 +722,6 @@ namespace Str {
             "https://docs.researchanddesire.com/calibration";
         constexpr char DOCS_UPDATES[] PROGMEM =
             "https://docs.researchanddesire.com/updates";
-        constexpr char DOCS_ENROL_ALPHA[] PROGMEM =
-            "https://docs.researchanddesire.com/enrol-in-alpha";
     }  // namespace Url
 
     // ── Error screen text
@@ -739,6 +761,28 @@ namespace Str {
         constexpr char HTTPS_PREFIX[] PROGMEM = "https://";
     }  // namespace Wifi
 
+    // ── The phone's page after Save (ui/wifiJoinText.h) ────────────────────
+    namespace Portal {
+        constexpr char JOINING_TITLE[] PROGMEM = "Connecting";
+        constexpr char JOINING_NAME[] PROGMEM = "The lockbox is joining ";
+        constexpr char JOINING_DESC[] PROGMEM =
+            "This can take half a minute. Lockbox Setup closes once it is "
+            "connected.";
+        constexpr char JOINED_TITLE[] PROGMEM = "Connected";
+        constexpr char JOINED_DESC[] PROGMEM = "The lockbox is on your Wi-Fi.";
+        constexpr char WRONG_PASSWORD_DESC[] PROGMEM =
+            "Check the password and save it again.";
+        constexpr char NOT_FOUND_DESC[] PROGMEM =
+            "Move the lockbox closer to your router, or choose another "
+            "network. The lockbox needs 2.4 GHz Wi-Fi.";
+        constexpr char NOT_JOINED_DESC[] PROGMEM =
+            "Check the password, or move the lockbox closer to your router. "
+            "The lockbox needs WPA2 or WPA3.";
+        constexpr char NO_NETWORK_TITLE[] PROGMEM = "No Network";
+        constexpr char NO_NETWORK_DESC[] PROGMEM =
+            "Choose a network, or type its name.";
+    }  // namespace Portal
+
     // ── Input event labels (for setNotIdle)
     // ─────────────────────────────────────
     namespace Input {
@@ -753,12 +797,12 @@ namespace Str {
         constexpr char MQTT_DATA[] PROGMEM = "MQTT_EVENT_DATA";
         constexpr char STATE_MACHINE[] PROGMEM = "stateMachine";
         constexpr char UNLOCK_TIMER[] PROGMEM = "UnlockTimer";
+        constexpr char WIFI_JOIN[] PROGMEM = "Wi-Fi setup page";
     }  // namespace Input
 
     // ── Debug / diagnostic labels
     // ───────────────────────────────────────────────
     namespace Debug {
-        constexpr char ALPHA_BADGE[] PROGMEM = "alpha";
         constexpr char GUARD_PASS[] PROGMEM = "[PASS]";
         constexpr char GUARD_FAIL[] PROGMEM = "[DO NOT PASS]";
         constexpr char ALPHANUMERIC_CHARS[] PROGMEM =

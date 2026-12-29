@@ -42,6 +42,9 @@ class Motor {
     static bool isStateLocked();
     static bool isPaddleLocked();
     static bool isPaddleUnlocked();
+    // Whether any of the three paddle sensors sees a magnet. None does when
+    // the paddle is all the way open (utils/openedPaddle.h).
+    static bool isMagnetAtPaddle();
     bool isCalibrated = false;
 };
 

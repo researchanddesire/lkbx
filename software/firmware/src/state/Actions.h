@@ -18,6 +18,7 @@
 #include "services/wm.h"
 #include "tasks/TaskParams.h"
 #include "tasks/TaskStart.h"
+#include "utils/localLock.h"
 #include "utils/naturalUnlock.h"
 #include "utils/syncState.h"
 
@@ -27,6 +28,9 @@ auto setLocalPlay = []() {
         ownerSession::dropEndedLocked();
         preferences.begin(Keys::base, false);
         preferences.putBool(Keys::Base::isLocalPlay, true);
+        preferences.end();
+        preferences.begin(Keys::session, false);
+        dropSessionRules(preferences);
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }

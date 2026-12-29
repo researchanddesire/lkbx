@@ -56,7 +56,7 @@ void test_an_open_box_with_no_session_changes_its_wifi() {
     const BoxState box = openBox();
     for (const char* operation : {"wifi.configure", "wifi.connect", "wifi.forget"})
         assertVerdict(Verdict::allowed,
-                      bleSession::wifiChangeVerdict(operation, box));
+                      bleSession::wifiChangeVerdict(operation, box, false));
 }
 
 void test_a_locked_box_keeps_its_wifi() {
@@ -65,7 +65,7 @@ void test_a_locked_box_keeps_its_wifi() {
     box.storedLocked = true;
     for (const char* operation : {"wifi.configure", "wifi.connect", "wifi.forget"})
         assertVerdict(Verdict::sessionHeld,
-                      bleSession::wifiChangeVerdict(operation, box));
+                      bleSession::wifiChangeVerdict(operation, box, false));
 }
 
 void test_a_held_session_keeps_its_wifi_on_a_break() {
@@ -75,14 +75,27 @@ void test_a_held_session_keeps_its_wifi_on_a_break() {
     box.state = "locked.break";
     box.sessionHeld = true;
     assertVerdict(Verdict::sessionHeld,
-                  bleSession::wifiChangeVerdict("wifi.forget", box));
+                  bleSession::wifiChangeVerdict("wifi.forget", box, false));
 }
 
 void test_an_unreadable_lock_state_refuses_the_change() {
     BoxState box = openBox();
     box.storageRead = false;
     assertVerdict(Verdict::storageBusy,
-                  bleSession::wifiChangeVerdict("wifi.configure", box));
+                  bleSession::wifiChangeVerdict("wifi.configure", box, false));
+}
+
+void test_a_network_the_box_is_joining_is_not_changed_under_it() {
+    BoxState box = openBox();
+    for (const char* operation : {"wifi.configure", "wifi.connect", "wifi.forget"})
+        assertVerdict(Verdict::joining,
+                      bleSession::wifiChangeVerdict(operation, box, true));
+    assertVerdict(Verdict::allowed,
+                  bleSession::wifiChangeVerdict("wifi.scan", box, true));
+    // A lock is the reason that lasts.
+    box.storedLocked = true;
+    assertVerdict(Verdict::sessionHeld,
+                  bleSession::wifiChangeVerdict("wifi.configure", box, true));
 }
 
 void test_scans_and_other_operations_are_not_this_rules_business() {
@@ -93,7 +106,7 @@ void test_scans_and_other_operations_are_not_this_rules_business() {
     for (const char* operation : {"wifi.scan", "system.restart", "ota.begin",
                                   "device.name", "input.press"})
         assertVerdict(Verdict::allowed,
-                      bleSession::wifiChangeVerdict(operation, box));
+                      bleSession::wifiChangeVerdict(operation, box, false));
 }
 
 // A box that is switched to Bluetooth only: a scan turns Wi-Fi on as well.
@@ -111,12 +124,14 @@ void test_refusals_carry_rad_ble_codes_and_a_message() {
     TEST_ASSERT_EQUAL_STRING("invalid_state",
                              bleSession::code(Verdict::sessionHeld));
     TEST_ASSERT_EQUAL_STRING("busy", bleSession::code(Verdict::storageBusy));
+    TEST_ASSERT_EQUAL_STRING("busy", bleSession::code(Verdict::joining));
     TEST_ASSERT_EQUAL_STRING("invalid_state",
                              bleSession::code(Verdict::wifiOff));
     TEST_ASSERT_EQUAL_STRING("", bleSession::code(Verdict::allowed));
     TEST_ASSERT_TRUE(strlen(bleSession::message(Verdict::sessionHeld)) > 0);
     TEST_ASSERT_TRUE(strlen(bleSession::message(Verdict::storageBusy)) > 0);
     TEST_ASSERT_TRUE(strlen(bleSession::message(Verdict::wifiOff)) > 0);
+    TEST_ASSERT_TRUE(strlen(bleSession::message(Verdict::joining)) > 0);
 }
 
 int main(int, char**) {
@@ -128,6 +143,7 @@ int main(int, char**) {
     RUN_TEST(test_a_locked_box_keeps_its_wifi);
     RUN_TEST(test_a_held_session_keeps_its_wifi_on_a_break);
     RUN_TEST(test_an_unreadable_lock_state_refuses_the_change);
+    RUN_TEST(test_a_network_the_box_is_joining_is_not_changed_under_it);
     RUN_TEST(test_scans_and_other_operations_are_not_this_rules_business);
     RUN_TEST(test_what_needs_wifi_is_more_than_what_changes_it);
     RUN_TEST(test_refusals_carry_rad_ble_codes_and_a_message);

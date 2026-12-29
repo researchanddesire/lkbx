@@ -20,8 +20,10 @@
 #include "ui/countdownFrame.h"
 #include "ui/lockoutTimeLine.h"
 #include "ui/timeLine.h"
+#include "utils/calibration.h"
 #include "utils/clearDisplay.h"
 #include "utils/clockCorrection.h"
+#include "utils/openedPaddle.h"
 #include "utils/printableText.h"
 #include "utils/stringFormat.h"
 
@@ -85,18 +87,8 @@ void LKBX::runHello(LKBX *plkbx) {
     constexpr int logoHeight = 50;
     constexpr int textPadding = 16;
 
-    // Check if alpha version
-    bool isAlpha = false;
-    if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
-        preferences.begin(Keys::base);
-        isAlpha = preferences.getBool(Keys::Base::isAlpha, false);
-        preferences.end();
-        xSemaphoreGive(preferencesMutex);
-    }
-
     // Build version string
-    String versionText = isAlpha ? Str::Screen::HELLO_ALPHA_VERSION_PREFIX
-                                 : Str::Screen::HELLO_VERSION_PREFIX;
+    String versionText = Str::Screen::HELLO_VERSION_PREFIX;
     versionText += currentVersionString;
 
     DisplayFrame frame(frameDiag::Part::PAGE);
@@ -261,13 +253,14 @@ void LKBX::startBootStep(bootStep::Step step) {
                                     &TaskHandles::syncLockState)) {
                 // No memory for the task: carry on as after a failed pull,
                 // through the delay task, instead of waiting here forever.
+                openWithoutLock();
                 bootHttpDone = true;
                 delayTimeout = 1000;
             }
             break;
         case Step::UPDATE_INSTALL:
             // Leaves through the "could not start" page when there is no
-            // memory for the task (LKBX.wifi.cpp).
+            // memory for the task; a start goes on (LKBX.wifi.cpp).
             startUpdateInstall();
             break;
         case Step::NONE:
@@ -277,12 +270,10 @@ void LKBX::startBootStep(bootStep::Step step) {
 
 void LKBX::delayTask(void *pvParameters) {
     LKBX *plkbx = (LKBX *)pvParameters;
-    long lastLoopTime = millis();
+    long waitingSince = millis();
     while (true) {
-        long now = millis();
+        long elapsed = millis() - waitingSince;
         hardwareHealthHeartbeat(plkbx->sm->is("home.idle"_s));
-        long elapsed = now - lastLoopTime;
-        lastLoopTime = now;
 
         if (delayTimeout > 0) {
             delayTimeout -= elapsed;
@@ -295,6 +286,8 @@ void LKBX::delayTask(void *pvParameters) {
         // The task of the boot step a page asked for.
         plkbx->serviceBootSteps();
 
+        // What a message from the dashboard makes the box do.
+        plkbx->serviceSyncHandover();
         // A Chaster session's question runs here, one step per pass, so
         // asking never depends on memory for a task of its own. So does the
         // state read from the dashboard.
@@ -317,6 +310,10 @@ void LKBX::delayTask(void *pvParameters) {
         // A box that stopped advertising without a client starts again.
         serviceBleAdvertising();
 
+        // Only this wait counts for a timed step. The work above can have
+        // moved the paddle for two seconds, and the step that follows it (the
+        // look at the paddle, two seconds later) would be due at once.
+        waitingSince = millis();
         doze::pause(100);
     }
 }
@@ -379,6 +376,20 @@ void LKBX::startPreflight() const {
     // movement since that unlock, whatever asked for it, has replaced it.
     const naturalUnlock::Opening opening =
         naturalUnlock::tracker.take(motor.lockId);
+
+    // After an unlock, a backplate that is pulled off at once passes the
+    // paddle's sensors. What the paddle did during the movement counts then
+    // (utils/openedPaddle.h). The check of a lock goes by the sensors alone.
+    if ((opening.underWay || !locked) &&
+        openedPaddle::isBackplatePassing(
+            paddleLocked, backplateClosed,
+            openedPaddle::watch.sawOpen(motor.lockId))) {
+        ESP_LOGI(PREFLIGHT_TAG,
+                 "The paddle opened and the backplate is off already: the "
+                 "magnets at the paddle's sensors are the backplate's");
+        paddleLocked = false;
+    }
+
     switch (naturalUnlock::checkPaddle(opening.underWay, locked,
                                        paddleLocked)) {
         case naturalUnlock::Check::OPENED:
@@ -1110,7 +1121,8 @@ void LKBX::calibrateTask(void *pvParameters) {
 
 void LKBX::calibrateButton() {
     bool pressed = false;
-    bool switchPins = false;
+    // The press showed on the motor's pin, not on the button's.
+    bool pressedOnMotorPin = false;
 
     // make Motor::A and Buttons::buttonEnter inputs
     pinMode(Pins::MOTOR::A, INPUT);
@@ -1133,14 +1145,14 @@ void LKBX::calibrateButton() {
             // therefore, do not change.
             pressed = true;
             presses++;
-            switchPins = false;
+            pressedOnMotorPin = false;
             ESP_LOGD(CALIBRATE_TAG, "Button Pin pressed, not switching pins");
         } else if (motorState != motorInitialState) {
             // When asked to press the button, the motor pin changed!
             // therefore, change the pins.
             pressed = true;
             presses++;
-            switchPins = true;
+            pressedOnMotorPin = true;
             ESP_LOGD(CALIBRATE_TAG, "Motor Pin pressed, switching pins");
         }
 
@@ -1150,19 +1162,21 @@ void LKBX::calibrateButton() {
         vTaskDelay(250 / portTICK_PERIOD_MS);
     }
 
+    // The two pins are where an earlier calibration put them (initPinConfig),
+    // so the press says whether to keep them or to change them over.
+    const bool swapped =
+        calibration::judgeButton(Pins::isButtonSwapped(), pressedOnMotorPin);
+
     // get preferences and save this
     if (xSemaphoreTake(preferencesMutex, portMAX_DELAY) == pdTRUE) {
         preferences.begin(Keys::base, false);
-        preferences.putBool(Keys::Base::isButtonInverted, switchPins);
+        preferences.putBool(Keys::Base::isButtonInverted, swapped);
         preferences.putBool(Keys::Base::isButtonCalibrated, true);
         preferences.end();
         xSemaphoreGive(preferencesMutex);
     }
 
-    if (switchPins) {
-        Pins::MOTOR::A = 12;
-        Pins::Buttons::buttonEnter = 46;
-    }
+    Pins::setButtonSwapped(swapped);
 
     pinMode(Pins::MOTOR::A, OUTPUT);
     pinMode(Pins::Buttons::buttonEnter, INPUT);

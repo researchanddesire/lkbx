@@ -24,6 +24,8 @@ struct Context {
     bool ready = true;
     // The wearer chose Unlock in the lock menu.
     bool unlockChosen = false;
+    // The stored session is an offer that waits for the wearer's answer.
+    bool offered = true;
     // What the transition into "locked.asking" said the box is asking.
     AskAction asked = AskAction::UNLOCK;
     int unlocks = 0;        // the motor opened to end the session
@@ -42,6 +44,8 @@ struct Fixture {
             return asksBeforeUnlock(c.chaster, c.dashboard);
         };
         auto acceptNaturalUnlock = [](Context& c) { return c.ready; };
+        auto isLockOffered = [](Context& c) { return c.offered; };
+        auto isLocked = [](Context&) { return true; };
         auto choseAskUnlock = [](Context& c) { return c.unlockChosen; };
         auto isError = [](ErrorT expected) {
             return [expected](const auto& e) { return e.error == expected; };
@@ -327,6 +331,8 @@ void test_dashboard_break_opens_from_every_locked_page() {
     assertDashboardBreakOpensFrom("locked.timer"_s);
     assertDashboardBreakOpensFrom("lockMenu"_s);
     assertDashboardBreakOpensFrom("locked.breakPreflight"_s);
+    assertDashboardBreakOpensFrom("wmConfig"_s);
+    assertDashboardBreakOpensFrom("locking.errorUnlock"_s);
     // The pages that ignored it.
     assertDashboardBreakOpensFrom("locked.ready"_s);
     assertDashboardBreakOpensFrom("locked.ready.addTime"_s);
@@ -358,6 +364,15 @@ void test_new_offer_is_shown_from_the_new_pages() {
     machine.set_current_states("locked.askAnswer"_s);
     TEST_ASSERT_TRUE(machine.process_event(LockOffered{}));
     TEST_ASSERT_TRUE(machine.is("acceptLock"_s));
+    TEST_ASSERT_EQUAL_INT(2, c.paddleOpens);
+
+    // An offer that has been answered opens nothing (rad-app#3630).
+    c.offered = false;
+    machine.set_current_states("locked.asking"_s);
+    TEST_ASSERT_FALSE(machine.process_event(LockOffered{}));
+    machine.set_current_states("locked.askAnswer"_s);
+    TEST_ASSERT_FALSE(machine.process_event(LockOffered{}));
+    TEST_ASSERT_TRUE(machine.is("locked.askAnswer"_s));
     TEST_ASSERT_EQUAL_INT(2, c.paddleOpens);
 }
 

@@ -10,6 +10,7 @@ void runSleepTests();
 void setUp() {
     idleState = IdleState::NOT_IDLE;
     lastInteraction = 0;
+    lastTouch = 0;
     _mock_millis = 0;
     sleepFake = {};
 }
@@ -54,6 +55,35 @@ void test_setNotIdle_bumps_timestamp_when_already_not_idle() {
     callerSetNotIdle(9000);
     TEST_ASSERT_EQUAL_UINT32(9000, lastInteraction);
     TEST_ASSERT_EQUAL(IdleState::NOT_IDLE, idleState);
+}
+
+// ---------------------------------------------------------------------------
+// lastTouch: somebody is at the box. A message or a new page also lights the
+// screen, and must not open the Wi-Fi setup network again
+// (utils/setupNetwork.h, rad-app#3639).
+// ---------------------------------------------------------------------------
+
+void test_a_button_counts_as_a_touch() {
+    idleState = IdleState::PSEUDO_SLEEP;
+    _mock_millis = 5000;
+    setTouched("button");
+    TEST_ASSERT_EQUAL_UINT32(5000, lastTouch);
+    TEST_ASSERT_EQUAL_UINT32(5000, lastInteraction);
+    TEST_ASSERT_EQUAL(IdleState::NOT_IDLE, idleState);
+}
+
+void test_the_dial_the_paddle_and_the_cable_count_as_touches() {
+    callerSetNotIdleISR(8000);
+    TEST_ASSERT_EQUAL_UINT32(8000, lastTouch);
+}
+
+void test_a_message_that_lights_the_screen_is_no_touch() {
+    idleState = IdleState::PSEUDO_SLEEP;
+    lastTouch = 1000;
+    callerSetNotIdle(5000);
+    TEST_ASSERT_EQUAL(IdleState::NOT_IDLE, idleState);
+    TEST_ASSERT_EQUAL_UINT32(5000, lastInteraction);
+    TEST_ASSERT_EQUAL_UINT32(1000, lastTouch);
 }
 
 // ---------------------------------------------------------------------------
@@ -123,6 +153,9 @@ int main() {
     RUN_TEST(test_setNotIdle_from_other_TU_updates_lastInteraction);
     RUN_TEST(test_setNotIdleISR_from_other_TU_wakes_idleState);
     RUN_TEST(test_setNotIdle_bumps_timestamp_when_already_not_idle);
+    RUN_TEST(test_a_button_counts_as_a_touch);
+    RUN_TEST(test_the_dial_the_paddle_and_the_cable_count_as_touches);
+    RUN_TEST(test_a_message_that_lights_the_screen_is_no_touch);
     RUN_TEST(test_idleTarget_not_idle_when_fresh);
     RUN_TEST(test_idleTarget_idle_at_threshold);
     RUN_TEST(test_idleTarget_pseudo_sleep_at_threshold);

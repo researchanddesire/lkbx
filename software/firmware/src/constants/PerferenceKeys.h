@@ -49,7 +49,6 @@ namespace Keys {
     }
 
     namespace Base {
-        constexpr char isAlpha[] = "isAlpha";
         constexpr char hasBeenOnboarded[] = "hasOnboarded";
 
         constexpr char isLocalPlay[] = "isLocalPlay";
