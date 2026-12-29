@@ -339,6 +339,29 @@ void test_a_new_break_inside_the_echo_floor_is_still_held_off(void) {
     TEST_ASSERT_TRUE(isStaleServerBreak(newBreak, kBoxClosed, newBreak + 1000));
 }
 
+void test_what_is_left_of_the_echo_floor(void) {
+    TEST_ASSERT_EQUAL_UINT64(kServerBreakCooldownFloorMs,
+                             serverBreakEchoLeft(kBoxClosed, kBoxClosed));
+    TEST_ASSERT_EQUAL_UINT64(
+        1, serverBreakEchoLeft(kBoxClosed,
+                               kBoxClosed + kServerBreakCooldownFloorMs - 1));
+    TEST_ASSERT_EQUAL_UINT64(
+        0, serverBreakEchoLeft(kBoxClosed,
+                               kBoxClosed + kServerBreakCooldownFloorMs));
+    TEST_ASSERT_EQUAL_UINT64(0, serverBreakEchoLeft(0, 2000));
+}
+
+void test_which_break_inside_the_echo_floor_may_be_new(void) {
+    // Dated clearly after the box closed, or not dated at all.
+    TEST_ASSERT_TRUE(mayBeANewBreak(kBoxClosed + 6 * 1000, kBoxClosed));
+    TEST_ASSERT_TRUE(mayBeANewBreak(0, kBoxClosed));
+    // The one the box has ended, also when Chaster dates it a moment late.
+    TEST_ASSERT_FALSE(mayBeANewBreak(kBreakBegan, kBoxClosed));
+    TEST_ASSERT_FALSE(mayBeANewBreak(kBoxClosed, kBoxClosed));
+    TEST_ASSERT_FALSE(
+        mayBeANewBreak(kBoxClosed + kBreakDateMarginMs, kBoxClosed));
+}
+
 // --- evaluateBreakPreflight -------------------------------------------------
 
 void test_preflight_allows_after_interval(void) {
@@ -419,6 +442,8 @@ int runUnityTests(void) {
     RUN_TEST(test_a_break_without_a_start_is_left_to_the_echo_floor);
     RUN_TEST(test_a_first_break_is_never_already_taken);
     RUN_TEST(test_a_new_break_inside_the_echo_floor_is_still_held_off);
+    RUN_TEST(test_what_is_left_of_the_echo_floor);
+    RUN_TEST(test_which_break_inside_the_echo_floor_may_be_new);
     RUN_TEST(test_preflight_allows_after_interval);
     RUN_TEST(test_preflight_too_soon_inside_interval);
     RUN_TEST(test_preflight_refuses_wearer_when_keyholder_only);

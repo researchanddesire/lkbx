@@ -27,6 +27,7 @@
 #include "utils/lockReportReconcile.h"
 #include "utils/naturalUnlock.h"
 #include "utils/offeredLock.h"
+#include "utils/secondLook.h"
 #include "utils/syncEffect.h"
 #include "utils/getEfuseMac.h"
 #include "utils/voteLink.h"
@@ -250,6 +251,10 @@ struct SyncOutcome {
     // The dashboard reports a break this box has already taken and closed
     // (utils/breakTiming.h). The caller must not open for it again.
     bool breakAlreadyTaken = false;
+    // The dashboard reports a break that runs, and by its date it can have
+    // begun after the box's last one (mayBeANewBreak). When the box lets it go
+    // by all the same, it looks again later (utils/secondLook.h).
+    bool breakMayBeNew = false;
     // What the caller must route: nothing, a timer repaint, a freeze change, or
     // the motor sequence. See classifySyncEffect.
     SyncEffect effect = SyncEffect::NONE;
@@ -435,11 +440,16 @@ static SyncResult saveState(SyncMessage lockSession,
             sameSession, onBreak, lockSession.lockState.c_str());
         // A break the box is on now is not one it has finished: the
         // dashboard's messages about it (an end request among them) apply.
+        const uint64_t savedBreakLast =
+            preferences.getULong64(Keys::Session::breakLast, 0);
         outcome->breakAlreadyTaken =
             sameSession && !onBreak &&
-            isServerBreakAlreadyTaken(
-                lockSession.breakStart,
-                preferences.getULong64(Keys::Session::breakLast, 0));
+            isServerBreakAlreadyTaken(lockSession.breakStart, savedBreakLast);
+        // One the dashboard already asks to end is not worth opening for.
+        outcome->breakMayBeNew =
+            sameSession && !onBreak &&
+            lockSession.lockState == Str::Protocol::BREAK &&
+            mayBeANewBreak(lockSession.breakStart, savedBreakLast);
     }
     if (keepLocalDeadline(sameSession, lockSession.lockState.c_str(),
                           lockSession.lockEnd, savedLockEnd)) {
@@ -656,12 +666,16 @@ static String declineOfferedLockSession() {
     return pending ? id : String();
 }
 
-// Whether a SERVER-pushed break should be suppressed because the device finished
-// a break too recently (the stale-"break" echo of one just ended). Only the
-// fixed floor applies: the wearer's break interval is a rule for the wearer's
-// own button, and a keyholder may open the lock inside it. Does NOT gate
-// user-initiated breaks or boot-time resume — only the server-sync call sites.
-static bool serverBreakOnCooldown() {
+// A break the box has let go by and looks at again (LKBX::serviceStateRead).
+inline SecondLook breakSecondLook;
+
+// How long a SERVER-pushed break is still suppressed because the device
+// finished a break too recently (the stale-"break" echo of one just ended), in
+// ms; 0 when it is not. Only the fixed floor applies: the wearer's break
+// interval is a rule for the wearer's own button, and a keyholder may open the
+// lock inside it. Does NOT gate user-initiated breaks or boot-time resume —
+// only the server-sync call sites.
+static uint64_t serverBreakCooldownLeft() {
     uint64_t breakLast = 0;
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) == pdTRUE) {
         preferences.begin(Keys::session);
@@ -675,19 +689,27 @@ static bool serverBreakOnCooldown() {
     uint64_t now =
         ((uint64_t)tv.tv_sec) * 1000 + ((uint64_t)tv.tv_usec) / 1000;
 
-    return isServerBreakEcho(breakLast, now);
+    return serverBreakEchoLeft(breakLast, now);
 }
 
 // Whether a break the dashboard reports must not open the box: it is the echo
-// of the break just ended (serverBreakOnCooldown) or a break the box has
+// of the break just ended (serverBreakCooldownLeft) or a break the box has
 // already taken and closed (SyncOutcome::breakAlreadyTaken). Asked wherever
 // the dashboard's word arrives: the MQTT sync, the read at boot, and the reads
 // after a reconnect and after a first connection that came late
 // (applyReconciledOutcome in LKBX.wifi.cpp). The boot's read had no such
 // check, so a box that restarted while the dashboard still showed a finished
 // break opened again.
+//
+// Within the minute the box cannot tell the echo from a break that somebody
+// has just started. So one that may be new is noted here, for all of these
+// places, and the box asks again when the minute is over.
 static bool serverBreakIsStale(const SyncOutcome& outcome) {
-    return outcome.breakAlreadyTaken || serverBreakOnCooldown();
+    if (outcome.breakAlreadyTaken) return true;
+    const uint64_t left = serverBreakCooldownLeft();
+    if (left == 0) return false;
+    if (outcome.breakMayBeNew) breakSecondLook.want(millis(), left);
+    return true;
 }
 
 // Applies the dashboard's answer to a state request. Shared by the pull that

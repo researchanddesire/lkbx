@@ -81,6 +81,39 @@ class DashboardBreaks(unittest.TestCase):
         named = calls(r"handOver\(SyncEffect::BREAK")
         self.assertEqual(named, [])
 
+    def test_a_break_that_came_too_early_is_looked_at_again(self):
+        # Noted where every one of those places asks, so none can forget it.
+        text = code(SOURCE / "utils/syncState.h")
+        rule = text[text.index("static bool serverBreakIsStale("):]
+        rule = rule[:rule.index("\n}")]
+        self.assertRegex(
+            rule,
+            r"if \(outcome\.breakAlreadyTaken\) return true;\s*"
+            r"const uint64_t left = serverBreakCooldownLeft\(\);\s*"
+            r"if \(left == 0\) return false;\s*"
+            r"if \(outcome\.breakMayBeNew\) "
+            r"breakSecondLook\.want\(millis\(\), left\);\s*"
+            r"return true;$")
+        self.assertEqual(
+            [name for name, _ in calls(r"breakSecondLook\.want\(")],
+            ["serverBreakIsStale"])
+        # Never for a box that is on a break, nor for one that is to end.
+        may_be_new = re.search(r"outcome->breakMayBeNew =([^;]*);", text)[1]
+        for condition in ("sameSession", "!onBreak",
+                          "lockSession.lockState == Str::Protocol::BREAK &&",
+                          "mayBeANewBreak(lockSession.breakStart,"):
+            self.assertIn(condition, may_be_new)
+        # The delay task asks for the read, before it looks for one to start.
+        looks = calls(r"breakSecondLook\.due\(")
+        self.assertEqual([name for name, _ in looks],
+                         ["LKBX::serviceStateRead"])
+        read = code(SOURCE / "state/LKBX.wifi.cpp")
+        self.assertRegex(
+            read,
+            r"breakSecondLook\.due\(now, lockedReport::tracker\.isPending\(\)\)"
+            r"\) \{[^{}]*stateReadPlan\.want\(\);\s*\}\s*"
+            r"if \(!stateReadPlan\.due\(now\)\) return;")
+
 
 if __name__ == "__main__":
     unittest.main()
