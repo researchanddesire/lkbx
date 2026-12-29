@@ -1,9 +1,9 @@
 #ifndef LOCKBOX_VERSION_H
 #define LOCKBOX_VERSION_H
 
-#define VERSION "2.0.5"
+#define VERSION "2.0.6"
 #define MAJOR_VERSION 2
 #define MINOR_VERSION 0
-#define PATCH_VERSION 5
+#define PATCH_VERSION 6
 
 #endif  // LOCKBOX_VERSION_H
