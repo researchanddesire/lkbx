@@ -1,5 +1,8 @@
 #include "utils/update.h"
 
+#include <atomic>
+
+#include "services/newVersion.h"
 #include "services/tlsTurn.h"
 
 namespace {
@@ -10,6 +13,8 @@ bool pendingFirmwareAttemptRecorded = false;
 // The application image hash the offer's verified signature vouches for. Set
 // only by a check whose offer passed provenance::stageUpdate.
 std::string pendingSignedApplicationSha256;
+// The dashboard has answered in this start.
+std::atomic<bool> dashboardAnswered{false};
 
 std::string runningFirmwareHash() {
     const esp_partition_t *running = esp_ota_get_running_partition();
@@ -333,10 +338,12 @@ bool updateSoftware() {
         return false;
     }
 
-    // Keep the retry marker across reboot. It is cleared only after the new
-    // version/build completes the server health check, so a bootloader fallback
-    // to the old image cannot immediately retry the same broken release.
+    // Keep the retry marker across reboot. It is cleared only once the new
+    // version/build has completed the server health check and its trial, so
+    // the box can't go back to this image and install the same broken release
+    // again at once.
     markPendingFirmwareInstalled();
+    newVersion::installedUpdate();
     ESP_LOGI(OTA_TAG, "Firmware hop installed; rebooting");
     delay(250);
     ESP.restart();
@@ -374,8 +381,12 @@ bool confirmRunningFirmwareIfPending() {
 }
 
 void finalizeHealthyFirmwareBoot() {
-    if (confirmRunningFirmwareIfPending()) {
-        clearCompletedFirmwareAttemptIfRunning();
-    }
+    if (!confirmRunningFirmwareIfPending()) return;
+    dashboardAnswered = true;
+    if (!newVersion::onTrial()) clearCompletedFirmwareAttemptIfRunning();
+}
+
+void finalizeSettledFirmware() {
+    if (dashboardAnswered) clearCompletedFirmwareAttemptIfRunning();
 }
 

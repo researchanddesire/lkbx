@@ -59,6 +59,9 @@ bool prepareSoftwareUpdate();
 bool updateSoftware();
 
 bool confirmRunningFirmwareIfPending();
+// The dashboard has answered in this start.
 void finalizeHealthyFirmwareBoot();
+// The running version is not on trial any more (services/newVersion.h).
+void finalizeSettledFirmware();
 
 #endif  // SOFTWARE_UPDATE_H

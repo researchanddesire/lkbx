@@ -10,8 +10,10 @@
 #include "memoryDiag.h"
 #include "memoryWatch.h"
 #include "mqtt.h"
+#include "newVersion.h"
 #include "ownerSession.h"
 #include "tasks/TaskParams.h"
+#include "utils/update.h"
 #include "wm.h"
 
 void initActivityLogTask() {
@@ -42,6 +44,9 @@ void initActivityLogTask() {
                     // clock.
                     ownerSession::serviceTime();
                     localEnds::serviceTime();
+                    // A version that is new on the box has shown that it
+                    // runs here.
+                    if (newVersion::service()) finalizeSettledFirmware();
                     // The memory picture, once a minute, for the log.
                     serviceMemoryWatch();
                     serviceMemoryDiag();
@@ -58,6 +63,7 @@ void initActivityLogTask() {
     // in setup(), before TLS and the page tasks take memory, so starting
     // again is the way out, as for the delay task.
     ESP_LOGE(TASKDEBUG_TAG, "Could not start the activity log task; restarting");
+    newVersion::startFailed();
     delay(1000);
     esp_restart();
 }
