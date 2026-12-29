@@ -208,6 +208,7 @@ The core logic lives in `src/state/LKBX.h`. The state machine has ~62 states wit
 - **Logging:** `StateLogger` traces all events, guards, actions, and state changes
 - **Events:** `ButtonPress`, `BackPress`, `LongPress`, `Lock`, `Unlock`, `Break`, `ForceUpdate`, `WifiConnected`, `Done`, `Error`
 - **Guards:** `isLocked()`, `isPaddleLocked()`, `isOnline()`, `isCalibrated()`, `isEmergencyBlocked()`
+- **Size of the table:** every line nests the compiler's templates two levels deeper. GCC stops at 900 by itself and the table is past that, so `src/CMakeLists.txt` allows 1800, room for about 440 more lines. `template instantiation depth exceeds maximum` means this limit, not a fault in the new line.
 
 ### FreeRTOS Tasks
 

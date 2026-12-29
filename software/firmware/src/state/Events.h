@@ -58,6 +58,10 @@ struct ButtonPress {};
 struct LongPress {};
 struct DoublePress {};
 struct WifiConnected {};
+// The box began to join the network saved on the phone's setup page, or could
+// not join it. The setup network's task sends it (services/wm.cpp) and the
+// Wi-Fi setup page on screen draws itself again (WifiJoinTransitions.inc).
+struct WifiJoinChanged {};
 struct Done {};
 // Only physical pin detection can advance calibration to motor movement.
 struct ButtonCalibrated {};

@@ -94,6 +94,8 @@ class LKBX {
     // A plain page: a heading, a few lines and its buttons.
     void drawNotice(const char *title, const String &body, const Action &right,
                     const Action &left);
+    // The buttons of the Wi-Fi setup page on the screen.
+    setupHints::Hints wifiSetupHints();
     void drawAskAnswer();
     // The newest question: its number and what it asks (nextAskOrder). Only
     // the newest question may answer; an older one's result is dropped.
@@ -342,6 +344,8 @@ class LKBX {
                              hints.right, hints.left);
                 requestWifiPortal();
             };
+
+            auto drawWifiJoin = [](LKBX &o) { o.drawWifiJoin(); };
 
             auto drawWifiErrorNetworkQR = [](LKBX &o) {
                 const setupHints::Hints hints =
@@ -930,6 +934,9 @@ class LKBX {
                 "pairing.wifi"_s + backPress = "home.settings"_s,
                 "pairing.wifi"_s + wifiConnected = "pairing"_s,
 
+                // All six Wi-Fi setup pages say how joining goes.
+#include "WifiJoinTransitions.inc"
+
                 // Bluetooth pairing and Forget Bluetooth (Settings); the pages
                 // and the welcome page's window are in the shared fragment.
 #include "BlePairingTransitions.inc"
@@ -1253,8 +1260,14 @@ class LKBX {
     // tries until one read has completed (serviceStateRead).
     void confirmServerClear() { stateReadPlan.want(); }
     // Shown over the Wi-Fi setup page when its portal could not be opened,
-    // so the page does not offer a network that is not there.
+    // or has closed by itself, so the page does not offer a network that is
+    // not there. drawWifiSetup brings the QR code back.
     void drawWifiSetupUnavailable();
+    void drawWifiSetupClosed();
+    void drawWifiSetup();
+    // The same page while the box joins the network saved on the phone, and
+    // after it could not (services/setupJoin.h).
+    void drawWifiJoin();
 
     BufferedDisplay &display;
     AiEsp32RotaryEncoder &encoder;
