@@ -58,6 +58,10 @@ void recordEmergency();
 bool readPage(std::uint32_t after, std::size_t limit, char *out,
               std::size_t size);
 
+// The number of the newest event. 0 when there is none, or when the log could
+// not be read.
+std::uint32_t newestEvent();
+
 }  // namespace eventLog
 
 #endif  // LOCKBOX_EVENT_LOG_H

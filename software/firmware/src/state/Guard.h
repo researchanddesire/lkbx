@@ -7,6 +7,7 @@
 #include "../constants/LogTags.h"
 #include "Events.h"
 #include "WiFi.h"
+#include "services/ownerSession.h"
 #include "services/serverOnline.h"
 #include "services/settings.h"
 #include "services/wm.h"
@@ -278,6 +279,8 @@ static auto asksDashboardBeforeUnlock = []() {
         preferences.begin(Keys::base);
         local = preferences.getBool(Keys::Base::isLocalPlay, false);
         preferences.end();
+        // The dashboard does not know the session of the box's owner.
+        local = local || ownerSession::holdsLocked();
         xSemaphoreGive(preferencesMutex);
     }
 
@@ -310,7 +313,9 @@ static auto isLocalPlay = []() {
 static auto isReadyToUnlock = []() {
     // Local deadlines are created from this clock and corrected with it when
     // NTP arrives. Their elapsed duration does not require a network time sync.
-    if ((!isTimeSynced && !isLocalPlay()) || !isLockedTimer() || isEmergencyBlocked()) return false;
+    // The end of an owner's session is made on the box as well.
+    const bool ownersSession = ownerSession::holds();
+    if ((!isTimeSynced && !isLocalPlay() && !ownersSession) || !isLockedTimer() || isEmergencyBlocked()) return false;
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE) return false;
     preferences.begin(Keys::session);
     const bool isFrozen = preferences.getBool(Keys::Session::isFrozen, false);
@@ -329,7 +334,9 @@ static auto isReadyToUnlock = []() {
     struct timeval tv{};
     lockboxGetTimeOfDay(&tv, nullptr);
     const uint64_t now = uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
-    return end != 0 && end <= now && state != Str::Protocol::PENDING;
+    // An end that has not followed the clock yet does not count.
+    return end != 0 && lostClock::timeIsUp(end, now) &&
+           state != Str::Protocol::PENDING;
 };
 
 // True when the box is ready to unlock and says so on its Ready to unlock

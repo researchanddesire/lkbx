@@ -5,17 +5,28 @@
 void LKBX::checkOfferedLock() {
     String id;
     String savedState;
+    // Set for a session of the box's owner, also when it has just ended
+    // (services/ownerSession.h). The dashboard does not know it.
+    String ownerApp;
     if (xSemaphoreTake(preferencesMutex, portTICK_PERIOD_MS * 1000) != pdTRUE) return;
-    const bool loaded = preferences.getSessionIdentity(id, savedState);
+    const bool loaded =
+        preferences.getSessionIdentity(id, savedState, &ownerApp);
+    const bool ownersSession = ownerSession::holdsLocked();
     xSemaphoreGive(preferencesMutex);
     if (!loaded) return;
 
+    const bool byOwner =
+        lockbox::security::kOwnerControlEnabled && !ownerApp.isEmpty();
     const uint32_t now = millis();
     // An offer received during boot/calibration can miss its first event.
-    // Retry when the state machine reaches a screen that handles offers.
-    if (!id.isEmpty() && savedState == Str::Protocol::PENDING && !sm->is("acceptLock"_s)) {
-        // The dashboard's offer (services/eventLog).
-        eventLog::SourceScope cloudSource(eventLog::EventSource::cloud);
+    // Retry when the state machine reaches a screen that handles offers, and
+    // when the display was too busy for the page.
+    if (!id.isEmpty() && savedState == Str::Protocol::PENDING &&
+        !(sm->is("acceptLock"_s) && offerShownMs != 0)) {
+        // The dashboard's offer (services/eventLog), or the owner's.
+        eventLog::SourceScope offerSource(byOwner
+                                              ? eventLog::EventSource::bluetooth
+                                              : eventLog::EventSource::cloud);
         sm->process_event(LockOffered{});
     }
     if (sm->is("acceptLock"_s) && savedState == Str::Protocol::PENDING) {
@@ -24,9 +35,27 @@ void LKBX::checkOfferedLock() {
             offerStartedMs = now;
             decisionPublishedMs = now - 10000;
         }
-        if (offeredLockTimedOut(offerStartedMs, now)) sm->process_event(Decline{});
+        if (offeredLockTimedOut(offerStartedMs, now)) {
+            // Noted first: the page that goes would count as declined.
+            ownerSession::end(ownerSession::End::TIMEOUT);
+            sm->process_event(Decline{});
+        }
     } else {
         offerSessionId = "";
+    }
+
+    // The owner reads the answer over Bluetooth, and nothing here is reported
+    // to the dashboard. What is left of a session that has ended goes a moment
+    // later: the reports about its end need to know whose it was.
+    if (byOwner) {
+        decisionReport::tracker.clear();
+        if (ownersSession) {
+            ownerHeldMs = now;
+        } else if (uint32_t(now - ownerHeldMs) >= 3000 &&
+                   ownerSession::tidy()) {
+            confirmServerClear();
+        }
+        return;
     }
 
     // An offer on screen is reported every ten seconds, each time as a new

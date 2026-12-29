@@ -11,6 +11,8 @@
 
 #include "constants/LogTags.h"
 #include "constants/PerferenceKeys.h"
+#include "services/localEnds.h"
+#include "services/ownerSession.h"
 #include "services/settings.h"
 #include "utils/localLock.h"
 
@@ -39,15 +41,6 @@ int64_t localTimerCreatedMonotonicMs = 0;
 uint32_t localTimerAppliedThrough = 0;
 uint32_t localTimerApplyVersion = 0;
 bool localTimerSaveInProgress = false;
-
-uint64_t addSignedDelta(uint64_t value, int64_t delta) {
-    if (delta >= 0) {
-        return value + static_cast<uint64_t>(delta);
-    }
-
-    uint64_t backward = static_cast<uint64_t>(-delta);
-    return backward >= value ? 0 : value - backward;
-}
 
 uint32_t latestCorrectionIdLocked() {
     return latestEventId;
@@ -117,6 +110,18 @@ bool storeCorrectionEvent(const ClockSnapshot& snapshot, const char* source,
              now.monotonicMs);
 
     return true;
+}
+
+// The pending corrections up to `latestSeen` have been dealt with.
+void finishCorrections(uint32_t latestSeen, bool moved) {
+    portENTER_CRITICAL(&correctionMux);
+    if (latestSeen > localTimerAppliedThrough) {
+        localTimerAppliedThrough = latestSeen;
+    }
+    if (moved) {
+        localTimerApplyVersion++;
+    }
+    portEXIT_CRITICAL(&correctionMux);
 }
 
 }  // namespace
@@ -207,18 +212,18 @@ bool saveLocalLockTimerDuration(uint64_t durationMs) {
         return false;
     }
 
+    ownerSession::dropEndedLocked();
+
     // The deadline goes in first and is read back. The flags that make this a
     // local timed lock follow only once it is stored, so a failed write can
     // never leave a timed lock without an end.
-    preferences.begin(Keys::session, false);
     const bool stored =
-        preferences.putULong64(Keys::Session::lockEnd, lockEndDatetime) ==
-            sizeof(uint64_t) &&
-        preferences.getULong64(Keys::Session::lockEnd, 0) == lockEndDatetime;
-    if (stored) dropSessionRules(preferences);
-    preferences.end();
+        localEnds::storeTimerLocked(lockEndDatetime, durationMs);
 
     if (stored) {
+        preferences.begin(Keys::session, false);
+        dropSessionRules(preferences);
+        preferences.end();
         preferences.begin(Keys::base, false);
         preferences.putBool(Keys::Base::isLocalPlay, true);
         preferences.putBool(Keys::Base::isLockTimer, true);
@@ -288,59 +293,51 @@ bool processPendingLocalTimerClockCorrections() {
     bool isLockTimer = preferences.getBool(Keys::Base::isLockTimer, false);
     preferences.end();
 
-    if (!isLocalPlay || !isLockTimer) {
+    const bool ownersSession =
+        !isLocalPlay && isLockTimer && ownerSession::holdsLocked();
+    if (!ownersSession && !localEnds::anyLocked()) {
         xSemaphoreGive(preferencesMutex);
         return false;
     }
 
-    preferences.begin(Keys::session, false);
-    uint64_t oldLockEnd = preferences.getULong64(Keys::Session::lockEnd, 0);
-    if (oldLockEnd == 0) {
-        preferences.end();
-        xSemaphoreGive(preferencesMutex);
-        return false;
-    }
-
-    // A timer of this run was made on the clock that jumped. For one from
-    // before this start, the end itself says which clock it was made on.
-    int64_t totalDeltaMs = 0;
-    uint8_t appliedCount = 0;
+    // An end from this run of the box was made on the clock that jumped. For
+    // one from before this start, the end itself says which clock it was made
+    // on (utils/lostClock.h, utils/ownerSession.h).
+    const bool madeInThisRun = createdMonotonicMs != 0;
+    int64_t jumps[kMaxCorrectionEvents]{};
+    size_t count = 0;
     for (uint8_t i = 0; i < pendingCount; i++) {
-        const bool moves =
-            createdMonotonicMs == 0
-                ? storedEndMovesWithClock(oldLockEnd)
-                : createdMonotonicMs <= pending[i].eventMonotonicMs;
-        if (moves) {
-            totalDeltaMs += pending[i].jumpMs;
-            appliedCount++;
+        if (madeInThisRun && createdMonotonicMs > pending[i].eventMonotonicMs) {
+            continue;
         }
+        jumps[count++] = pending[i].jumpMs;
     }
-
-    uint64_t newLockEnd = oldLockEnd;
-    if (totalDeltaMs != 0) {
-        newLockEnd = addSignedDelta(oldLockEnd, totalDeltaMs);
-        preferences.putULong64(Keys::Session::lockEnd, newLockEnd);
-    }
-    preferences.end();
+    bool moved = false;
+    const bool stored =
+        ownersSession
+            ? ownerSession::moveTimesLocked(jumps, count, madeInThisRun, moved)
+            : localEnds::moveLocked(jumps, count, madeInThisRun, moved);
     xSemaphoreGive(preferencesMutex);
+    // What flash did not take is still pending at the next look.
+    if (!stored) return false;
+    finishCorrections(latestSeen, moved);
+    return moved;
+}
 
+ClockMark markClock() {
+    ClockMark mark;
     portENTER_CRITICAL(&correctionMux);
-    if (latestSeen > localTimerAppliedThrough) {
-        localTimerAppliedThrough = latestSeen;
-    }
-    if (totalDeltaMs != 0) {
-        localTimerApplyVersion++;
-    }
+    mark.latestCorrection = latestCorrectionIdLocked();
     portEXIT_CRITICAL(&correctionMux);
+    mark.monotonicMs = currentMonotonicMs();
+    return mark;
+}
 
-    if (totalDeltaMs != 0) {
-        ESP_LOGI(CLOCK_CORRECTION_TAG,
-                 "Adjusted local lockEnd by %lldms using %u correction(s): "
-                 "%llu -> %llu",
-                 totalDeltaMs, appliedCount, oldLockEnd, newLockEnd);
-    }
-
-    return totalDeltaMs != 0;
+void adoptClockMark(const ClockMark& mark) {
+    portENTER_CRITICAL(&correctionMux);
+    localTimerCreatedMonotonicMs = mark.monotonicMs;
+    localTimerAppliedThrough = mark.latestCorrection;
+    portEXIT_CRITICAL(&correctionMux);
 }
 
 uint32_t localTimerCorrectionVersion() {

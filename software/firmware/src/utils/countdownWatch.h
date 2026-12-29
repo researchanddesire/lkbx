@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "lostClock.h"
+
 // A locked page has a countdown task. It draws the time left, and at the
 // deadline it does the things that matter: it releases a local timer, moves a
 // session to Ready to unlock, or ends the emergency lockout. Its stack is one
@@ -53,7 +55,7 @@ inline CountdownDue countdownDue(const CountdownView &view) {
     // A hold never applies to the lockout: emergency unlock keeps its own
     // clock.
     const bool held = view.frozen && !view.lockout;
-    if (!held && view.endMs <= view.nowMs) {
+    if (!held && lostClock::countedDown(view.endMs, view.nowMs)) {
         return view.lockout ? CountdownDue::LOCKOUT_OVER
                             : CountdownDue::TIMER_EXPIRED;
     }

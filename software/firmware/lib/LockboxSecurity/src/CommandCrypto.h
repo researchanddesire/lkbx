@@ -14,6 +14,15 @@ namespace lockbox::security {
 constexpr std::size_t HMAC_SHA256_BYTES = 32;
 constexpr std::size_t COMMAND_AES_BLOCK = 16;
 
+inline bool constantTimeEqual(const std::uint8_t* left, const std::uint8_t* right,
+                              std::size_t length) {
+    std::uint8_t difference = 0;
+    for (std::size_t index = 0; index < length; ++index) {
+        difference |= left[index] ^ right[index];
+    }
+    return difference == 0;
+}
+
 #if defined(ARDUINO_ARCH_ESP32)
 
 inline bool hmacSha256(const std::uint8_t* key, std::size_t keyLength,

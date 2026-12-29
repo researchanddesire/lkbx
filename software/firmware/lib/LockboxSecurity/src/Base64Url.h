@@ -58,12 +58,19 @@ inline bool isBase64UrlOfLength(const char* text, std::size_t length,
     return length % 4 != 1 && (accumulator & ((1u << bits) - 1u)) == 0;
 }
 
-inline std::string base64UrlEncode(const std::uint8_t* data,
-                                   std::size_t length) {
+// How many characters base64UrlEncode writes for this many bytes.
+constexpr std::size_t base64UrlEncodedLength(std::size_t bytes) {
+    return (bytes * 4 + 2) / 3;
+}
+
+// Writes base64UrlEncodedLength(length) characters without a terminator, and
+// takes no memory of its own. False, with nothing written, when they do not
+// fit.
+inline bool base64UrlEncode(const std::uint8_t* data, std::size_t length,
+                            char* output, std::size_t capacity) {
     static const char alphabet[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    std::string text;
-    text.reserve((length * 4 + 2) / 3);
+    if (base64UrlEncodedLength(length) > capacity) return false;
     std::uint32_t accumulator = 0;
     int bits = 0;
     for (std::size_t index = 0; index < length; ++index) {
@@ -71,10 +78,17 @@ inline std::string base64UrlEncode(const std::uint8_t* data,
         bits += 8;
         while (bits >= 6) {
             bits -= 6;
-            text.push_back(alphabet[(accumulator >> bits) & 0x3F]);
+            *output++ = alphabet[(accumulator >> bits) & 0x3F];
         }
     }
-    if (bits > 0) text.push_back(alphabet[(accumulator << (6 - bits)) & 0x3F]);
+    if (bits > 0) *output = alphabet[(accumulator << (6 - bits)) & 0x3F];
+    return true;
+}
+
+inline std::string base64UrlEncode(const std::uint8_t* data,
+                                   std::size_t length) {
+    std::string text(base64UrlEncodedLength(length), '\0');
+    base64UrlEncode(data, length, text.data(), text.size());
     return text;
 }
 

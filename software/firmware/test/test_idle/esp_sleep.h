@@ -16,4 +16,8 @@ inline int esp_sleep_enable_timer_wakeup(uint64_t us) {
     sleepFake.timerUs = us;
     return sleepFake.wakeError ? -1 : ESP_OK;
 }
+constexpr int ESP_SLEEP_WAKEUP_EXT0 = 2;
+constexpr int ESP_SLEEP_WAKEUP_EXT1 = 3;
+constexpr int ESP_SLEEP_WAKEUP_TIMER = 4;
+inline int esp_sleep_get_wakeup_cause() { return sleepFake.wakeCause; }
 inline void esp_deep_sleep_start() { ++sleepFake.deepSleeps; }

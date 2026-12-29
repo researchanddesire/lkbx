@@ -10,6 +10,7 @@
 #include "constants/Pins.h"
 #include "constants/strings.h"
 #include "services/machine.h"
+#include "services/owner.h"
 #include "services/rad_ble.h"
 #include "state/LKBX.h"
 #include "structs/Version.h"
@@ -43,6 +44,12 @@ class MyCallbacks : public NimBLECharacteristicCallbacks {
 
     void onWrite(NimBLECharacteristic* pCharacteristic,
                  NimBLEConnInfo& /* connInfo */) override {
+        // A box with an owner takes signed requests only, and this
+        // characteristic has no signatures.
+        if (boxOwner::exists()) {
+            ESP_LOGW(NIMBLE_TAG, "Rejected BLE write: the box has an owner");
+            return;
+        }
         const auto rawValue = pCharacteristic->getValue();
         const std::string_view value(rawValue.c_str(), rawValue.length());
         if (!lockbox::security::validLegacyMessage(value)) {
@@ -68,12 +75,14 @@ class MyCallbacks : public NimBLECharacteristicCallbacks {
 class MyServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* /* pServer */,
                    NimBLEConnInfo& connInfo) override {
+        forgetOwnerRequests(connInfo);
         radBleServer.onConnect(connInfo.getConnHandle());
     }
 
     void onDisconnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo,
                       int /* reason */) override {
         radBleServer.onDisconnect(connInfo.getConnHandle());
+        forgetOwnerRequests(connInfo);
         // Restart advertising so the user can retry without rebooting
         if (!isBlePaused()) pServer->startAdvertising();
     }
@@ -90,6 +99,14 @@ class MyServerCallbacks : public NimBLEServerCallbacks {
 
     void onAuthenticationComplete(NimBLEConnInfo& connInfo) override {
         radBleServer.onAuthenticationComplete(connInfo);
+    }
+
+ private:
+    // A challenge or a question belongs to one connection, and NimBLE gives
+    // the number of a connection that ended to a later one.
+    static void forgetOwnerRequests(const NimBLEConnInfo& connInfo) {
+        if (lockbox::security::kOwnerControlEnabled)
+            boxOwner::forgetConnection(connInfo.getConnHandle());
     }
 };
 

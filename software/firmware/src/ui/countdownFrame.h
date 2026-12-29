@@ -28,12 +28,13 @@ enum class Layout : uint8_t {
     LOCKOUT_NOTICE,  // the same line when it is a sentence
     HELD_TIME,       // the held page: the paused time over the reason
     HELD_TEXT,       // the held page: a sentence over the reason
+    NOTED_TIME,      // the time over a sentence, where it stands otherwise
 };
 
 struct Band {
     Layout layout = Layout::TIME;
     char line[64] = "";
-    // Only on the held page.
+    // The second line: why the time is held, or what it lacks.
     char reason[kFreezeReasonDisplayBytes] = "";
 
     void write(Layout wanted, const char *text, const char *why = "") {
@@ -49,6 +50,7 @@ struct Band {
         return layout == Layout::LOCKOUT_TIME ||
                layout == Layout::LOCKOUT_NOTICE;
     }
+    bool twoLines() const { return held() || layout == Layout::NOTED_TIME; }
 
     bool operator==(const Band &other) const {
         return layout == other.layout && strcmp(line, other.line) == 0 &&

@@ -189,6 +189,33 @@ void test_break_sleep_is_capped_at_a_day_and_never_wraps() {
     TEST_ASSERT_EQUAL_UINT64(1, soonerSleepDelayMs(1, 5));
 }
 
+// A box that holds a session of its owner writes down how much time is left.
+// It cannot do that in deep sleep, so it never sleeps longer than four hours
+// in one go; what it would wake up for anyway stays as it is.
+void test_a_sleep_with_a_time_to_keep_comes_in_legs() {
+    TEST_ASSERT_EQUAL_UINT64(4 * kHour, kNoteWakeMs);
+    const uint64_t delays[] = {1, 60000, kNoteWakeMs};
+    for (uint64_t delay : delays) {
+        TEST_ASSERT_EQUAL_UINT64(delay, nextSleepLeg(delay, true).wakeAfterMs);
+        TEST_ASSERT_FALSE(nextSleepLeg(delay, true).forNote);
+    }
+    // Longer than that, or until a press.
+    const uint64_t longer[] = {kNoteWakeMs + 1, 24 * kHour, 7 * 24 * kHour, 0};
+    for (uint64_t delay : longer) {
+        TEST_ASSERT_EQUAL_UINT64(kNoteWakeMs,
+                                 nextSleepLeg(delay, true).wakeAfterMs);
+        TEST_ASSERT_TRUE(nextSleepLeg(delay, true).forNote);
+    }
+}
+
+void test_any_other_box_sleeps_in_one_go() {
+    const uint64_t delays[] = {0, 1, kNoteWakeMs, kNoteWakeMs + 1, 24 * kHour};
+    for (uint64_t delay : delays) {
+        TEST_ASSERT_EQUAL_UINT64(delay, nextSleepLeg(delay, false).wakeAfterMs);
+        TEST_ASSERT_FALSE(nextSleepLeg(delay, false).forNote);
+    }
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_only_inactive_timer_sleeps_indefinitely);
@@ -203,5 +230,7 @@ int main() {
     RUN_TEST(test_hidden_dashboard_timer_wakes_nothing);
     RUN_TEST(test_left_over_break_record_wakes_nothing);
     RUN_TEST(test_break_sleep_is_capped_at_a_day_and_never_wraps);
+    RUN_TEST(test_a_sleep_with_a_time_to_keep_comes_in_legs);
+    RUN_TEST(test_any_other_box_sleeps_in_one_go);
     return UNITY_END();
 }

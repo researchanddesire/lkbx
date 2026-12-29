@@ -132,11 +132,25 @@ void test_both_notices_fit_the_locked_page_and_the_lockout_band() {
     expectInTheLockoutBand(clock);
 }
 
+// Under the time left of an owner's session once the box has lost its clock.
+// The time it goes on with can be more than is really left, and only the
+// dashboard's time brings the real end back. Without Wi-Fi the wearer has to
+// see to that; a box that is on Wi-Fi only waits for it.
+void test_a_lost_clock_says_how_the_real_time_comes_back() {
+    TEST_ASSERT_EQUAL_STRING("Clock lost. Connect Wi-Fi to set it.",
+                             timeLine::clockLostText(false));
+    TEST_ASSERT_EQUAL_STRING("Clock lost. Waiting for the time.",
+                             timeLine::clockLostText(true));
+    expectCentredInsideTheMargins(measure(timeLine::clockLostText(false)));
+    expectCentredInsideTheMargins(measure(timeLine::clockLostText(true)));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_a_hidden_timer_reads_time_hidden_whatever_the_clock_and_wifi);
     RUN_TEST(test_a_visible_timer_with_a_verified_clock_shows_the_time);
     RUN_TEST(test_an_unverified_clock_asks_for_wifi_only_while_wifi_is_down);
     RUN_TEST(test_both_notices_fit_the_locked_page_and_the_lockout_band);
+    RUN_TEST(test_a_lost_clock_says_how_the_real_time_comes_back);
     return UNITY_END();
 }

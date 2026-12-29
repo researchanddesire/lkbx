@@ -87,15 +87,6 @@ inline bool commandGateAccepted(CommandGateResult result) {
            result == CommandGateResult::opened;
 }
 
-inline bool constantTimeEqual(const std::uint8_t* left, const std::uint8_t* right,
-                              std::size_t length) {
-    std::uint8_t difference = 0;
-    for (std::size_t index = 0; index < length; ++index) {
-        difference |= left[index] ^ right[index];
-    }
-    return difference == 0;
-}
-
 // Holding a key means every command must be a valid envelope. Holding none
 // leaves unenrolled behaviour unchanged, unless signatures are required: a box
 // with a burned eFuse key refuses plain JSON even before it holds a key. The
