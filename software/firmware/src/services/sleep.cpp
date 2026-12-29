@@ -17,7 +17,11 @@
 // The box sleeps until it has to write down the time left, and this button
 // wakes it as well. -1 when the next wake is a start like any other. Only deep
 // sleep keeps the value; every other restart sets it back.
-RTC_DATA_ATTR static int noteWakeButton = -1;
+//
+// RTC_SLOW_ATTR and not RTC_DATA_ATTR, which comes in front of the variables
+// ESP-IDF keeps the running clock in: they would move, and a box would start
+// an update that is built that way with a clock that reads any date.
+RTC_SLOW_ATTR static int noteWakeButton = -1;
 
 static bool keepsTime() {
     return ownerSession::keepsTime() || localEnds::keepsTime();
